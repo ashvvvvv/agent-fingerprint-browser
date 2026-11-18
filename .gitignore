@@ -1,0 +1,26 @@
+# Environment variables & local secrets
+.env
+*.env
+.env.*
+!.env.example
+
+# Browser profile & manager runtime data
+profile/
+_fp_manager/
+data/
+
+# Remote desktop connection files & backups
+*.rdp
+*.bak*
+
+# Python bytecode & virtual environments
+__pycache__/
+*.py[cod]
+*.pyc
+.venv/
+venv/
+
+# Logs & OS metadata
+*.log
+.DS_Store
+Thumbs.db

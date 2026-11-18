@@ -1,0 +1,83 @@
+---
+name: remote-shared-browser
+description: Coordinate, inspect, and operate isolated multi-workspace enterprise Chrome environments shared with the human operator via the fp_browser MCP toolset.
+---
+
+# Remote Shared Multi-Workspace Enterprise Browser (`fp_browser` v2)
+
+The AI agent shares persistent, isolated Chrome workspaces (`env-01`, `env-02`, ...) with the human operator on a shared remote desktop (accessible via Web noVNC or RDP, with workspace configuration managed through the built-in multi-workspace console). Each workspace maintains its own isolated profile directory, cookies, storage, language, timezone, and optional proxy configuration, visually distinguished on the shared desktop by a color-coded window border and top status capsule.
+
+## Configuration
+
+`fp_browser_mcp.py` resolves the controlled CDP gateway URL in the following order:
+1. Environment variable `FP_BROWSER_CDP_URL` (preferred, e.g. `https://cdp.example.com/<CDP_TOKEN>`) or `BROWSER_CDP_URL`.
+2. Fallback configuration key `browser.cdp_url` in `~/.hermes/config.yaml` (or `$HERMES_HOME/config.yaml`).
+
+## 1. Preferred Toolset & Safety Rules
+
+Always prefer the **`fp_browser` MCP tools** (registered in Hermes as `mcp__fp_browser__fp_*`, or `fp_*` in standard MCP clients) over generic browser tools when operating remote shared workspaces:
+
+| MCP Tool Name | Hermes Tool Name | Purpose |
+| :--- | :--- | :--- |
+| `fp_list_envs` | `mcp__fp_browser__fp_list_envs` | List authorized workspaces, border colors, running state, `availability`, lease status, and handoff state. |
+| `fp_claim_env` | `mcp__fp_browser__fp_claim_env` | Claim an exclusive workspace lease (`env_id` or `"auto"`) and start the workspace in the background without stealing desktop focus. |
+| `fp_observe` | `mcp__fp_browser__fp_observe` | Read-only workspace snapshot returning a 5-line HUD header, `@eN` interactive refs, and optional out-of-band `[N]` visual marks (`mode="som"`). |
+| `fp_act` | `mcp__fp_browser__fp_act` | Execute single or batched native actions (`click`, `type`, `fill`, `press`, `scroll`, `navigate`, `switch_tab`, `back_or_close_popup`) with automatic micro-settle and popup tab following. |
+| `fp_verify_readonly` | `mcp__fp_browser__fp_verify_readonly` | Independent hardware-enforced read-only inspection (`mode="som"`), automatically acquiring and releasing a short-lived `readonly` lease. |
+| `fp_request_handoff` | `mcp__fp_browser__fp_request_handoff` | Pause automation on `env_id`, focus its color-coded window (with a `#DC2626` pending border), and request human assistance on the remote desktop. |
+| `fp_release_env` | `mcp__fp_browser__fp_release_env` | Release the exclusive workspace lease when your task finishes. |
+
+### Prohibited Legacy Operations
+1. **Never use DOM-injected visual annotation overlays (`browser_vision(..., annotate=True)`)**: DOM-injected overlays mutate live page nodes. Whenever visual layout or unlabeled controls need inspection, call `fp_observe(env_id=..., mode="som")`, which renders `[N]` boxes strictly out-of-band on PNG bytes in Python (`[N]` matches `@eN`).
+2. **Never call `POST <CDP_URL>/profiles/<env_id>/activate` during concurrent or multi-workspace tasks**: Mutating the global default target causes concurrent workers (`delegate_task` or parallel subagents) to collide on the same window. Always pass `env_id` explicitly to `fp_*` tools; `fp_browser` isolates each workspace via per-environment Capability Leases in memory without exposing credentials.
+3. **Preserve user tabs & session data**: Never clear cookies/storage or close tabs that the human operator opened prior to your task. Use `back_or_close_popup` to safely return from popup tabs opened during your task.
+
+---
+
+## 2. Three-Tier Targeting & Batch Execution
+
+Every `fp_observe` response begins with a 5-line HUD header disclosing active tab, CSS viewport (`css=WxH`), screenshot resolution (`IMAGE: WxH`), delta changes (`+ [NEW]`), and `COMPLIANCE_GATE`:
+
+1. **Tier 1 — Semantic Reference (`ref="@eN"`)**: Preferred for standard buttons, links, and form inputs listed in `fp_observe`. Automatically scrolls into view and verifies live geometry (`STALE_REF` prompts a clean re-observe instead of mis-clicking).
+2. **Tier 2 — Out-of-Band Visual Tag (`mark=N`)**: Matches the `[N]` badge rendered by `fp_observe(mode="som")` (`mark=5` targets the exact same element as `ref="@e5"`).
+3. **Tier 3 — Explicit Coordinates (`x`, `y`, `coord_space`)**: For canvas controls or unindexed icons, pass named numeric `x` (horizontal from left) and `y` (vertical from top) **together with a required `coord_space`**:
+   - `"norm_1000"`: Normalized `0..1000` coordinates relative to the viewport.
+   - `"image_px"`: Pixel coordinates measured on the most recent screenshot (`IMAGE: WxH`).
+   - `"viewport_css"`: Direct CSS viewport pixel coordinates (`css=WxH`).
+   *(Unnamed `[x, y]` arrays and `coord_space="auto"` are rejected to prevent coordinate-space ambiguity.)*
+
+### Batching Sequential Steps
+Combine predictable form or search flows into one `fp_act` call to minimize round trips:
+```json
+{
+  "env_id": "env-01",
+  "actions": [
+    {"type": "fill", "ref": "@e3", "text": "quarterly report"},
+    {"type": "click", "ref": "@e4"}
+  ],
+  "observe_after": "compact"
+}
+```
+If an intermediate step triggers a top-level navigation, opens a new `target="_blank"` tab (automatically followed via CDP `sessionId` without stealing X11 window focus), or triggers a dialog, `fp_act` safely halts remaining steps (`stopped_at_step`) and returns the new page snapshot.
+
+---
+
+## 3. Network Resilience & Human-in-the-Loop Compliance
+
+1. **Transient Network / Proxy Jitter**:
+   - `fp_observe` and `fp_act(navigate)` automatically retry transient proxy/connection errors (`ERR_TIMED_OUT`, `ERR_CONNECTION_*`, `ERR_PROXY_*`, HTTP `502/503/504`, or unready blank frames) up to 3 times with exponential backoff (`1.2s -> 2.5s -> 4.0s`).
+   - Do **not** trigger human handoff on a single transient network hiccup; only request assistance if retries remain unsuccessful.
+2. **Verification Challenges, 2FA, Login Expiry & High-Impact Actions**:
+   - When the HUD header reports `[COMPLIANCE_GATE: handoff_required (reason=...)]` (such as a human verification challenge / CAPTCHA / Turnstile, 2FA/OTP prompt, or expired login session), **never** attempt to click, solve, wait out, or work around the challenge.
+   - Likewise, pause before irreversible high-impact operations (payments, account/security changes, deletions).
+   - Immediately call `fp_request_handoff(env_id=..., reason=..., message=...)` and inform the user which workspace (`env_id` and window border color) is awaiting their action on the shared remote desktop (via Web noVNC or RDP). Once the user finishes and clicks **"完成接管"**, resume normal inspection.
+   - While a workspace is in `handoff_pending`, automated read/write and screenshot requests to that workspace return `423 ENV_HANDOFF_PENDING` to protect credential entry privacy and keyboard focus, while other workspaces (`env-02`, etc.) continue operating normally in the background.
+
+---
+
+## 4. Multi-Agent Coordination Pattern
+
+When operating across multiple accounts or workspaces concurrently:
+1. **Coordinator**: Call `fp_list_envs()` to check `agent_enabled` and `availability == "free"`, then assign **one distinct `env_id` per worker subagent**.
+2. **Worker**: Call `fp_claim_env(env_id=..., owner=...)` -> `fp_observe` / `fp_act` -> `fp_release_env(env_id=...)` when finished.
+3. **Independent Verification**: Call `fp_verify_readonly(env_id=..., mode="som")` to capture an independent, non-intrusive read-only verification snapshot without disturbing desktop focus.

@@ -1,0 +1,5137 @@
+#!/usr/bin/env python3
+"""Multi-profile manager & authenticated proxy relay for fingerprint-browser (PID 1)."""
+
+import asyncio
+import base64
+import ctypes
+from datetime import datetime, timedelta, timezone
+import html
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import signal
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+PROFILE_ROOT = Path("/profile")
+MANAGER_DIR = PROFILE_ROOT / "_fp_manager"
+ENVS_DIR = MANAGER_DIR / "envs"
+PROFILES_FILE = MANAGER_DIR / "profiles.json"
+
+MANAGER_HOST = os.environ.get("FP_MANAGER_HOST", "0.0.0.0")
+MANAGER_PORT = int(os.environ.get("FP_MANAGER_PORT", "9300"))
+PUBLIC_GATEWAY_URL = (
+    os.environ.get("PUBLIC_GATEWAY_URL", "").strip()
+    or "https://your-cdp-domain.example.com"
+).rstrip("/")
+DEFAULT_SEED = int(os.environ.get("FP_SEED", "10042001"))
+DEFAULT_PLATFORM = os.environ.get("FP_PLATFORM", "windows")
+DEFAULT_LANG = os.environ.get("FP_LANG", "en-US")
+DEFAULT_TIMEZONE = os.environ.get("FP_TIMEZONE", "UTC")
+GL_BACKEND = os.environ.get("GL_BACKEND", "gl")
+CHROME_BIN = "/opt/fp-chromium/chrome"
+SINGBOX_BIN = os.environ.get("SINGBOX_BIN", "/usr/local/bin/sing-box")
+SINGBOX_TMP_DIR = Path("/tmp")
+
+CDP_PORT_MIN = 19201
+CDP_PORT_MAX = 19299
+ENV_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+ALLOWED_PLATFORMS = {"windows", "macos", "linux"}
+ALLOWED_PROXY_SCHEMES = {
+    "http",
+    "https",
+    "socks4",
+    "socks4a",
+    "socks5",
+    "socks5h",
+    "ss",
+    "vless",
+    "vmess",
+    "trojan",
+    "hysteria2",
+    "hy2",
+    "tuic",
+}
+ALWAYS_MASK_SCHEMES = {
+    "ss",
+    "vless",
+    "vmess",
+    "trojan",
+    "hysteria2",
+    "hy2",
+    "tuic",
+}
+SS_SUPPORTED_METHODS = {
+    "2022-blake3-aes-128-gcm": 16,
+    "2022-blake3-aes-256-gcm": 32,
+    "2022-blake3-chacha20-poly1305": 32,
+    "aes-128-gcm": 0,
+    "aes-192-gcm": 0,
+    "aes-256-gcm": 0,
+    "chacha20-ietf-poly1305": 0,
+    "xchacha20-ietf-poly1305": 0,
+    "none": 0,
+    "aes-128-ctr": 0,
+    "aes-192-ctr": 0,
+    "aes-256-ctr": 0,
+    "aes-128-cfb": 0,
+    "aes-192-cfb": 0,
+    "aes-256-cfb": 0,
+    "rc4-md5": 0,
+    "chacha20-ietf": 0,
+    "xchacha20": 0,
+}
+SCHEME_PREFIX_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]{0,15})://")
+DECOR_BIN = "/usr/local/bin/fp_decor.py"
+
+PALETTE_LIST = [
+    ("blue", "晴空蓝", "#2563EB"),
+    ("emerald", "薄荷绿", "#059669"),
+    ("amber", "琥珀橙", "#D97706"),
+    ("violet", "鸢尾紫", "#7C3AED"),
+    ("rose", "珊瑚粉", "#E11D48"),
+    ("cyan", "碧海青", "#0891B2"),
+    ("lime", "青柠绿", "#65A30D"),
+    ("indigo", "靛青蓝", "#4F46E5"),
+]
+COLOR_MAP = {k: h for k, _label, h in PALETTE_LIST}
+
+
+def normalize_color(val: str | None, fallback_idx: int = 0) -> str:
+    v = (val or "").strip()
+    if v.lower() in COLOR_MAP:
+        return v.lower()
+    if re.match(r"^#[0-9a-fA-F]{6}$", v):
+        return v.upper()
+    return PALETTE_LIST[fallback_idx % len(PALETTE_LIST)][0]
+
+
+def resolve_color_hex(val: str | None) -> str:
+    v = (val or "").strip()
+    if v.lower() in COLOR_MAP:
+        return COLOR_MAP[v.lower()]
+    if re.match(r"^#[0-9a-fA-F]{6}$", v):
+        return v.upper()
+    return "#2563EB"
+
+
+def hex_to_skcolor(hex_rgb: str) -> int:
+    val = 0xFF000000 | int(hex_rgb.lstrip("#"), 16)
+    return val - 0x100000000 if val >= 0x80000000 else val
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def utc_offset_iso(seconds: float) -> str:
+    return (datetime.now(timezone.utc) + timedelta(seconds=max(0.0, seconds))).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+HANDOFF_REASON_LABELS = {
+    "login_expired": "登录失效",
+    "2fa_required": "二次验证",
+    "captcha_challenge": "人机验证",
+    "high_risk_confirm": "高危确认",
+    "manual_assist": "人工协助",
+}
+REASON_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+
+class ConflictError(Exception):
+    def __init__(self, message: str, error_code: str = "CONFLICT", extra: dict | None = None):
+        super().__init__(message)
+        self.error_code = error_code
+        self.extra = extra or {}
+
+
+class LockedError(Exception):
+    def __init__(self, message: str, error_code: str = "LOCKED", extra: dict | None = None):
+        super().__init__(message)
+        self.error_code = error_code
+        self.extra = extra or {}
+
+
+def _build_active_tab(tabs_list: list[dict]) -> dict | None:
+    if not tabs_list:
+        return None
+    t = tabs_list[0]
+    url = str(t.get("url") or "")
+    domain = ""
+    try:
+        domain = urllib.parse.urlsplit(url).hostname or ""
+    except Exception:
+        domain = ""
+    is_blank = url in ("", "about:blank", "chrome://newtab/", "chrome://new-tab-page/")
+    return {
+        "id": str(t.get("id") or ""),
+        "title": str(t.get("title") or "")[:160],
+        "url": url[:512],
+        "domain": domain,
+        "is_blank": is_blank,
+    }
+
+
+def log(msg: str) -> None:
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[fp-manager {ts}] {msg}", flush=True)
+
+
+def _b64_decode_bytes(raw: str) -> bytes:
+    s = (raw or "").strip()
+    if not s:
+        raise ValueError("Base64 内容为空")
+    if "%" in s:
+        s = urllib.parse.unquote(s)
+    s = re.sub(r"\s+", "", s)
+    s = s.replace("-", "+").replace("_", "/")
+    s = s.rstrip("=")
+    if not s or not re.fullmatch(r"[A-Za-z0-9+/]+", s):
+        raise ValueError("无效的 Base64 编码")
+    pad = (4 - (len(s) % 4)) % 4
+    if pad == 3:
+        raise ValueError("无效的 Base64 长度")
+    return base64.b64decode((s + ("=" * pad)).encode("ascii"))
+
+
+def _b64_decode_str(raw: str) -> str:
+    return _b64_decode_bytes(raw).decode("utf-8")
+
+
+def _parse_host_port(hostport: str, default_port: int | None = None) -> tuple[str, int]:
+    hp = (hostport or "").strip().rstrip("/")
+    if not hp:
+        raise ValueError("代理主机名无效")
+    host = ""
+    port: int | None = None
+    if hp.startswith("["):
+        end = hp.find("]")
+        if end == -1:
+            raise ValueError("IPv6 地址缺少闭合括号")
+        host = hp[1:end].strip()
+        rest = hp[end + 1 :].strip()
+        if rest:
+            if not rest.startswith(":") or not rest[1:].isdigit():
+                raise ValueError("代理端口格式无效")
+            port = int(rest[1:])
+    else:
+        if ":" in hp:
+            h_part, p_part = hp.rsplit(":", 1)
+            if not p_part.isdigit():
+                raise ValueError("代理端口格式无效")
+            host = h_part.strip()
+            port = int(p_part)
+        else:
+            host = hp.strip()
+
+    if not host or any(c in host for c in (" ", "\t", "\r", "\n", "/", "?", "#", "@")):
+        raise ValueError("代理主机名无效")
+    if port is None:
+        if default_port is None:
+            raise ValueError("缺少代理端口")
+        port = default_port
+    if not (1 <= port <= 65535):
+        raise ValueError("代理端口超出范围")
+    return host, port
+
+
+def _qfirst(qmap: dict[str, list[str]], *keys: str, default: str = "") -> str:
+    for k in keys:
+        vals = qmap.get(k)
+        if vals and vals[0] != "":
+            return vals[0]
+    return default
+
+
+def _qbool(qmap: dict[str, list[str]], *keys: str, default: bool = False) -> bool:
+    val = _qfirst(qmap, *keys, default="").strip().lower()
+    if not val:
+        return default
+    return val in ("1", "true", "yes", "on")
+
+
+def _build_tls_config(
+    *,
+    enabled: bool,
+    host: str,
+    sni: str = "",
+    insecure: bool = False,
+    alpn: str = "",
+    fp: str = "",
+    reality_pbk: str = "",
+    reality_sid: str = "",
+) -> dict | None:
+    if not enabled and not reality_pbk:
+        return None
+    tls: dict = {"enabled": True}
+    server_name = sni.strip()
+    if not server_name:
+        try:
+            ipaddress.ip_address(host.strip("[]"))
+        except ValueError:
+            server_name = host
+    if server_name:
+        tls["server_name"] = server_name
+    if insecure:
+        tls["insecure"] = True
+    if alpn.strip():
+        alpn_list = [x.strip() for x in alpn.split(",") if x.strip()]
+        if alpn_list:
+            tls["alpn"] = alpn_list
+    if reality_pbk.strip():
+        use_fp = fp.strip() or "chrome"
+        tls["utls"] = {"enabled": True, "fingerprint": use_fp}
+        tls["reality"] = {
+            "enabled": True,
+            "public_key": reality_pbk.strip(),
+            "short_id": reality_sid.strip(),
+        }
+    elif fp.strip():
+        tls["utls"] = {"enabled": True, "fingerprint": fp.strip()}
+    return tls
+
+
+def _build_v2ray_transport(
+    net: str,
+    *,
+    path: str = "",
+    req_host: str = "",
+    service_name: str = "",
+    header_type: str = "",
+) -> dict | None:
+    t = (net or "tcp").strip().lower()
+    if t in ("", "tcp", "raw", "none"):
+        if header_type.strip().lower() == "http":
+            tr: dict = {"type": "http"}
+            if path.strip():
+                tr["path"] = path.strip()
+            if req_host.strip():
+                tr["host"] = [x.strip() for x in req_host.split(",") if x.strip()]
+            return tr
+        return None
+    if t in ("ws", "websocket"):
+        ws_path = path.strip() or "/"
+        early_data = 0
+        if "?ed=" in ws_path or "&ed=" in ws_path:
+            p_split = urllib.parse.urlsplit(ws_path)
+            pq = urllib.parse.parse_qs(p_split.query, keep_blank_values=True)
+            ed_vals = pq.pop("ed", None)
+            if ed_vals and ed_vals[0].isdigit():
+                early_data = int(ed_vals[0])
+            new_q = urllib.parse.urlencode(pq, doseq=True)
+            ws_path = p_split.path or "/"
+            if new_q:
+                ws_path = f"{ws_path}?{new_q}"
+        tr = {"type": "ws", "path": ws_path}
+        if req_host.strip():
+            tr["headers"] = {"Host": req_host.strip()}
+        if early_data > 0:
+            tr["max_early_data"] = early_data
+            tr["early_data_header_name"] = "Sec-WebSocket-Protocol"
+        return tr
+    if t == "grpc":
+        tr = {"type": "grpc"}
+        sn = (service_name or path).strip().lstrip("/")
+        if sn:
+            tr["service_name"] = sn
+        return tr
+    if t in ("h2", "http"):
+        tr = {"type": "http", "path": path.strip() or "/"}
+        if req_host.strip():
+            tr["host"] = [x.strip() for x in req_host.split(",") if x.strip()]
+        return tr
+    if t == "httpupgrade":
+        tr = {"type": "httpupgrade", "path": path.strip() or "/"}
+        if req_host.strip():
+            tr["host"] = req_host.strip()
+        return tr
+    if t == "quic":
+        return {"type": "quic"}
+    raise ValueError(f"不支持的传输层类型 '{t}'")
+
+
+def _validate_ss_method_and_key(method: str, password: str) -> tuple[str, str]:
+    m = method.strip().lower()
+    if m == "chacha20-poly1305":
+        m = "chacha20-ietf-poly1305"
+    if m not in SS_SUPPORTED_METHODS:
+        raise ValueError(f"不支持的 Shadowsocks 加密方式 '{method}'")
+    if m != "none" and not password:
+        raise ValueError("Shadowsocks 密码不能为空")
+    req_key_len = SS_SUPPORTED_METHODS[m]
+    if req_key_len > 0:
+        for part in password.split(":"):
+            try:
+                raw_k = base64.b64decode(part.strip(), validate=True)
+            except Exception as exc:
+                raise ValueError(f"Shadowsocks 2022 密钥必须为有效 Base64 ({m})") from exc
+            if len(raw_k) != req_key_len:
+                raise ValueError(f"Shadowsocks 2022 密钥长度错误: 需要 {req_key_len} 字节，实际 {len(raw_k)} 字节")
+    return m, password
+
+
+def parse_proxy_url(proxy_url: str) -> dict:
+    raw_url = (proxy_url or "").strip()
+    if not raw_url:
+        raise ValueError("代理地址不能为空")
+    if "://***" in raw_url:
+        raise ValueError("请输入完整的代理节点链接，不能提交脱敏占位符")
+    m = SCHEME_PREFIX_RE.match(raw_url)
+    if not m:
+        raise ValueError("代理地址缺少协议前缀 (例如 ss://, vless://, socks5://)")
+    scheme = m.group(1).lower()
+    if scheme not in ALLOWED_PROXY_SCHEMES:
+        raise ValueError(
+            f"不支持的代理协议 '{scheme}'，支持 http / https / socks4 / socks5 / ss / vless / vmess / trojan / hy2 / tuic"
+        )
+
+    after_scheme = raw_url[m.end() :]
+    main_part, _, _fragment = after_scheme.partition("#")
+    if not main_part:
+        raise ValueError("代理地址内容为空")
+
+    # 1. Shadowsocks (SIP002, Legacy Full-Base64, Plaintext; AEAD & Shadowsocks 2022)
+    if scheme == "ss":
+        auth_part, _, query_str = main_part.partition("?")
+        auth_part = auth_part.strip().rstrip("/")
+        qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+        if "@" not in auth_part:
+            decoded = _b64_decode_str(auth_part)
+            if "@" not in decoded or ":" not in decoded:
+                raise ValueError("无效的 ss:// Base64 节点链接")
+            userinfo, hostport = decoded.rsplit("@", 1)
+            method_raw, password = userinfo.split(":", 1)
+        else:
+            raw_userinfo, hostport = auth_part.rsplit("@", 1)
+            unquoted_u = urllib.parse.unquote(raw_userinfo)
+            if ":" in unquoted_u:
+                method_raw, password = unquoted_u.split(":", 1)
+            else:
+                decoded_u = _b64_decode_str(raw_userinfo)
+                if ":" not in decoded_u:
+                    raise ValueError("ss:// 用户信息缺少加密方式与密码分隔符")
+                method_raw, password = decoded_u.split(":", 1)
+
+        host, port = _parse_host_port(hostport)
+        method, password = _validate_ss_method_and_key(method_raw, password)
+        outbound: dict = {
+            "type": "shadowsocks",
+            "tag": "proxy",
+            "server": host,
+            "server_port": port,
+            "method": method,
+            "password": password,
+        }
+        plugin_raw = _qfirst(qmap, "plugin")
+        if plugin_raw:
+            p_name, p_opts = plugin_raw.split(";", 1) if ";" in plugin_raw else (plugin_raw, "")
+            p_name = p_name.strip()
+            if p_name == "simple-obfs":
+                p_name = "obfs-local"
+            if p_name:
+                outbound["plugin"] = p_name
+                if p_opts:
+                    outbound["plugin_opts"] = p_opts
+        if _qbool(qmap, "uot", "udp-over-tcp"):
+            outbound["udp_over_tcp"] = True
+        return {
+            "scheme": scheme,
+            "host": host,
+            "port": port,
+            "has_auth": True,
+            "outbound": outbound,
+        }
+
+    # 2. VMess (V2RayN Base64-JSON & Standard / Shadowrocket URL)
+    if scheme == "vmess":
+        auth_part, has_q, query_str = main_part.partition("?")
+        auth_clean = auth_part.strip().rstrip("/")
+        if "@" not in auth_clean and not has_q:
+            decoded = _b64_decode_str(auth_clean)
+            if decoded.lstrip().startswith("{"):
+                try:
+                    j = json.loads(decoded)
+                except Exception as exc:
+                    raise ValueError("无效的 vmess:// JSON 配置") from exc
+                if not isinstance(j, dict):
+                    raise ValueError("无效的 vmess:// JSON 对象")
+                host_raw = str(j.get("add") or "").strip()
+                port_raw = str(j.get("port") or "").strip()
+                if not port_raw.isdigit():
+                    raise ValueError("vmess:// 端口无效")
+                hp_expr = f"[{host_raw}]:{port_raw}" if (":" in host_raw and not host_raw.startswith("[")) else f"{host_raw}:{port_raw}"
+                host, port = _parse_host_port(hp_expr)
+                uuid = str(j.get("id") or "").strip()
+                if not uuid:
+                    raise ValueError("vmess:// 缺少 UUID (id)")
+                aid_raw = str(j.get("aid") if j.get("aid") is not None else (j.get("alterId") or "0")).strip()
+                aid = int(aid_raw) if aid_raw.isdigit() else 0
+                scy = str(j.get("scy") or j.get("security") or "auto").strip().lower() or "auto"
+                net = str(j.get("net") or "tcp").strip().lower()
+                header_type = str(j.get("type") or "none").strip().lower()
+                req_host = str(j.get("host") or "").strip()
+                path = str(j.get("path") or "").strip()
+                service_name = str(j.get("serviceName") or "").strip()
+                tls_val = str(j.get("tls") or "").strip().lower()
+                tls_enabled = tls_val in ("tls", "1", "true", "yes")
+                sni = str(j.get("sni") or req_host or "").strip()
+                alpn = str(j.get("alpn") or "").strip()
+                fp = str(j.get("fp") or "").strip()
+                insecure = str(j.get("allowInsecure") or j.get("insecure") or "").strip().lower() in ("1", "true", "yes")
+
+                outbound = {
+                    "type": "vmess",
+                    "tag": "proxy",
+                    "server": host,
+                    "server_port": port,
+                    "uuid": uuid,
+                    "security": scy,
+                    "alter_id": aid,
+                }
+                tls_cfg = _build_tls_config(enabled=tls_enabled, host=host, sni=sni, insecure=insecure, alpn=alpn, fp=fp)
+                if tls_cfg:
+                    outbound["tls"] = tls_cfg
+                tr_cfg = _build_v2ray_transport(net, path=path, req_host=req_host, service_name=service_name, header_type=header_type)
+                if tr_cfg:
+                    outbound["transport"] = tr_cfg
+                return {
+                    "scheme": scheme,
+                    "host": host,
+                    "port": port,
+                    "has_auth": True,
+                    "outbound": outbound,
+                }
+            if "@" in decoded:
+                auth_clean = decoded
+            else:
+                raise ValueError("无效的 vmess:// 链接格式")
+
+        qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+        if "@" not in auth_clean:
+            decoded = _b64_decode_str(auth_clean)
+            if "@" not in decoded:
+                raise ValueError("无效的 vmess:// 链接格式")
+            raw_userinfo, hostport = decoded.rsplit("@", 1)
+        else:
+            raw_userinfo, hostport = auth_clean.rsplit("@", 1)
+
+        host, port = _parse_host_port(hostport)
+        u_unq = urllib.parse.unquote(raw_userinfo)
+        if ":" in u_unq:
+            scy, uuid = u_unq.split(":", 1)
+        else:
+            uuid = u_unq
+            scy = _qfirst(qmap, "encryption", "scy", "security_cipher", default="auto")
+        if scy in ("none", "tls", "reality"):
+            scy = "auto"
+        uuid = uuid.strip()
+        if not uuid:
+            raise ValueError("vmess:// 缺少 UUID")
+        aid_str = _qfirst(qmap, "alterId", "aid", default="0")
+        aid = int(aid_str) if aid_str.isdigit() else 0
+        net = _qfirst(qmap, "type", "net", "obfs", default="tcp").lower()
+        if net == "websocket":
+            net = "ws"
+        req_host = _qfirst(qmap, "host", "obfsParam", default="")
+        path = _qfirst(qmap, "path", default="")
+        service_name = _qfirst(qmap, "serviceName", "service_name", default="")
+        sec = _qfirst(qmap, "security", default="").lower()
+        tls_enabled = (sec == "tls") or _qbool(qmap, "tls")
+        sni = _qfirst(qmap, "sni", "peer", default=req_host)
+        alpn = _qfirst(qmap, "alpn", default="")
+        fp = _qfirst(qmap, "fp", default="")
+        insecure = _qbool(qmap, "insecure", "allowInsecure", "allow_insecure", "skip-cert-verify")
+
+        outbound = {
+            "type": "vmess",
+            "tag": "proxy",
+            "server": host,
+            "server_port": port,
+            "uuid": uuid,
+            "security": scy or "auto",
+            "alter_id": aid,
+        }
+        tls_cfg = _build_tls_config(enabled=tls_enabled, host=host, sni=sni, insecure=insecure, alpn=alpn, fp=fp)
+        if tls_cfg:
+            outbound["tls"] = tls_cfg
+        tr_cfg = _build_v2ray_transport(net, path=path, req_host=req_host, service_name=service_name)
+        if tr_cfg:
+            outbound["transport"] = tr_cfg
+        return {
+            "scheme": scheme,
+            "host": host,
+            "port": port,
+            "has_auth": True,
+            "outbound": outbound,
+        }
+
+    # 3. VLESS (Reality, TLS, WS, gRPC, HTTPUpgrade, TCP)
+    if scheme == "vless":
+        auth_part, _, query_str = main_part.partition("?")
+        auth_clean = auth_part.strip().rstrip("/")
+        if "@" not in auth_clean:
+            raise ValueError("vless:// 缺少 UUID@host:port")
+        raw_userinfo, hostport = auth_clean.rsplit("@", 1)
+        uuid = urllib.parse.unquote(raw_userinfo).strip()
+        if not uuid:
+            raise ValueError("vless:// UUID 不能为空")
+        host, port = _parse_host_port(hostport, default_port=443)
+        qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+
+        flow = _qfirst(qmap, "flow").strip()
+        net = _qfirst(qmap, "type", "net", default="tcp")
+        header_type = _qfirst(qmap, "headerType", default="")
+        req_host = _qfirst(qmap, "host", default="")
+        path = _qfirst(qmap, "path", default="")
+        service_name = _qfirst(qmap, "serviceName", "service_name", default="")
+        sec = _qfirst(qmap, "security", default="none").strip().lower()
+        pbk = _qfirst(qmap, "pbk", "publicKey", default="").strip()
+        sid = _qfirst(qmap, "sid", "shortId", default="").strip()
+        if sec == "reality" and not pbk:
+            raise ValueError("vless:// Reality 模式缺少 pbk 公钥参数")
+        tls_enabled = sec in ("tls", "reality") or bool(pbk)
+        sni = _qfirst(qmap, "sni", "peer", "servername", default=req_host)
+        alpn = _qfirst(qmap, "alpn", default="")
+        fp = _qfirst(qmap, "fp", default="")
+        insecure = _qbool(qmap, "insecure", "allowInsecure", "allow_insecure", "skip-cert-verify")
+
+        outbound = {
+            "type": "vless",
+            "tag": "proxy",
+            "server": host,
+            "server_port": port,
+            "uuid": uuid,
+            "packet_encoding": _qfirst(qmap, "packetEncoding", "packet_encoding", default="xudp") or "xudp",
+        }
+        if flow:
+            outbound["flow"] = flow
+        tls_cfg = _build_tls_config(
+            enabled=tls_enabled,
+            host=host,
+            sni=sni,
+            insecure=insecure,
+            alpn=alpn,
+            fp=fp,
+            reality_pbk=pbk if (sec == "reality" or pbk) else "",
+            reality_sid=sid,
+        )
+        if tls_cfg:
+            outbound["tls"] = tls_cfg
+        tr_cfg = _build_v2ray_transport(net, path=path, req_host=req_host, service_name=service_name, header_type=header_type)
+        if tr_cfg:
+            outbound["transport"] = tr_cfg
+        return {
+            "scheme": scheme,
+            "host": host,
+            "port": port,
+            "has_auth": True,
+            "outbound": outbound,
+        }
+
+    # 4. Trojan
+    if scheme == "trojan":
+        auth_part, _, query_str = main_part.partition("?")
+        auth_clean = auth_part.strip().rstrip("/")
+        if "@" not in auth_clean:
+            raise ValueError("trojan:// 缺少 password@host:port")
+        raw_userinfo, hostport = auth_clean.rsplit("@", 1)
+        password = urllib.parse.unquote(raw_userinfo)
+        if not password:
+            raise ValueError("trojan:// 密码不能为空")
+        host, port = _parse_host_port(hostport, default_port=443)
+        qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+
+        net = _qfirst(qmap, "type", "net", default="tcp")
+        req_host = _qfirst(qmap, "host", default="")
+        path = _qfirst(qmap, "path", default="")
+        service_name = _qfirst(qmap, "serviceName", "service_name", default="")
+        sec = _qfirst(qmap, "security", default="tls").strip().lower()
+        pbk = _qfirst(qmap, "pbk", default="").strip()
+        sid = _qfirst(qmap, "sid", default="").strip()
+        tls_enabled = sec != "none"
+        sni = _qfirst(qmap, "sni", "peer", default=req_host)
+        alpn = _qfirst(qmap, "alpn", default="")
+        fp = _qfirst(qmap, "fp", default="")
+        insecure = _qbool(qmap, "insecure", "allowInsecure", "allow_insecure", "skip-cert-verify")
+
+        outbound = {
+            "type": "trojan",
+            "tag": "proxy",
+            "server": host,
+            "server_port": port,
+            "password": password,
+        }
+        tls_cfg = _build_tls_config(
+            enabled=tls_enabled,
+            host=host,
+            sni=sni,
+            insecure=insecure,
+            alpn=alpn,
+            fp=fp,
+            reality_pbk=pbk if sec == "reality" else "",
+            reality_sid=sid,
+        )
+        if tls_cfg:
+            outbound["tls"] = tls_cfg
+        tr_cfg = _build_v2ray_transport(net, path=path, req_host=req_host, service_name=service_name)
+        if tr_cfg:
+            outbound["transport"] = tr_cfg
+        return {
+            "scheme": scheme,
+            "host": host,
+            "port": port,
+            "has_auth": True,
+            "outbound": outbound,
+        }
+
+    # 5. Hysteria2 / hy2
+    if scheme in ("hysteria2", "hy2"):
+        auth_part, _, query_str = main_part.partition("?")
+        auth_clean = auth_part.strip().rstrip("/")
+        if "@" in auth_clean:
+            raw_userinfo, hostport = auth_clean.rsplit("@", 1)
+            password = urllib.parse.unquote(raw_userinfo)
+        else:
+            password = ""
+            hostport = auth_clean
+        host, port = _parse_host_port(hostport, default_port=443)
+        qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+        if not password:
+            password = _qfirst(qmap, "auth", "password")
+        if not password:
+            raise ValueError(f"{scheme}:// 缺少认证密码")
+
+        sni = _qfirst(qmap, "sni", "peer", default="")
+        alpn = _qfirst(qmap, "alpn", default="")
+        insecure = _qbool(qmap, "insecure", "allowInsecure", "allow_insecure", "skip-cert-verify")
+        obfs_type = _qfirst(qmap, "obfs", default="").strip().lower()
+        obfs_pw = _qfirst(qmap, "obfs-password", "obfs_password", default="")
+        up_mbps = _qfirst(qmap, "upmbps", "up_mbps", default="")
+        down_mbps = _qfirst(qmap, "downmbps", "down_mbps", default="")
+
+        outbound = {
+            "type": "hysteria2",
+            "tag": "proxy",
+            "server": host,
+            "server_port": port,
+            "password": password,
+            "tls": _build_tls_config(enabled=True, host=host, sni=sni, insecure=insecure, alpn=alpn),
+        }
+        if obfs_type == "salamander":
+            outbound["obfs"] = {"type": "salamander", "password": obfs_pw}
+        elif obfs_type and obfs_type != "none":
+            raise ValueError(f"不支持的 Hysteria2 混淆类型 '{obfs_type}'")
+        if up_mbps.isdigit() and int(up_mbps) > 0:
+            outbound["up_mbps"] = int(up_mbps)
+        if down_mbps.isdigit() and int(down_mbps) > 0:
+            outbound["down_mbps"] = int(down_mbps)
+        return {
+            "scheme": scheme,
+            "host": host,
+            "port": port,
+            "has_auth": True,
+            "outbound": outbound,
+        }
+
+    # 6. TUIC
+    if scheme == "tuic":
+        auth_part, _, query_str = main_part.partition("?")
+        auth_clean = auth_part.strip().rstrip("/")
+        if "@" not in auth_clean:
+            raise ValueError("tuic:// 缺少 uuid:password@host:port")
+        raw_userinfo, hostport = auth_clean.rsplit("@", 1)
+        u_unq = urllib.parse.unquote(raw_userinfo)
+        if ":" in u_unq:
+            uuid, password = u_unq.split(":", 1)
+        else:
+            uuid, password = u_unq, ""
+        if not uuid:
+            raise ValueError("tuic:// UUID 不能为空")
+        host, port = _parse_host_port(hostport, default_port=443)
+        qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+        if not password:
+            password = _qfirst(qmap, "password", default="")
+
+        sni = _qfirst(qmap, "sni", "peer", default="")
+        alpn = _qfirst(qmap, "alpn", default="")
+        insecure = _qbool(qmap, "insecure", "allowInsecure", "allow_insecure", "skip-cert-verify")
+        cc = _qfirst(qmap, "congestion_control", "cc", default="bbr")
+        udp_mode = _qfirst(qmap, "udp_relay_mode", default="native")
+
+        outbound = {
+            "type": "tuic",
+            "tag": "proxy",
+            "server": host,
+            "server_port": port,
+            "uuid": uuid,
+            "password": password,
+            "congestion_control": cc,
+            "udp_relay_mode": udp_mode,
+            "tls": _build_tls_config(enabled=True, host=host, sni=sni, insecure=insecure, alpn=alpn),
+        }
+        return {
+            "scheme": scheme,
+            "host": host,
+            "port": port,
+            "has_auth": True,
+            "outbound": outbound,
+        }
+
+    # 7. HTTP / HTTPS / SOCKS4 / SOCKS4A / SOCKS5 / SOCKS5H
+    auth_part, _, query_str = main_part.partition("?")
+    auth_clean = auth_part.strip().rstrip("/")
+    username: str | None = None
+    password_opt: str | None = None
+    if "@" in auth_clean:
+        raw_userinfo, hostport = auth_clean.rsplit("@", 1)
+        if ":" in raw_userinfo:
+            u_raw, p_raw = raw_userinfo.split(":", 1)
+            username = urllib.parse.unquote(u_raw)
+            password_opt = urllib.parse.unquote(p_raw)
+        else:
+            username = urllib.parse.unquote(raw_userinfo)
+    else:
+        hostport = auth_clean
+
+    def_port = 443 if scheme == "https" else (8080 if scheme == "http" else 1080)
+    host, port = _parse_host_port(hostport, default_port=def_port)
+    qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+    has_auth = bool(username is not None or password_opt is not None)
+
+    if scheme in ("socks4", "socks4a", "socks5", "socks5h"):
+        ver = "4a" if scheme in ("socks4", "socks4a") else "5"
+        outbound = {
+            "type": "socks",
+            "tag": "proxy",
+            "server": host,
+            "server_port": port,
+            "version": ver,
+        }
+        if username:
+            outbound["username"] = username
+        if ver == "5" and password_opt is not None:
+            outbound["password"] = password_opt
+    else:
+        outbound = {
+            "type": "http",
+            "tag": "proxy",
+            "server": host,
+            "server_port": port,
+        }
+        if username is not None:
+            outbound["username"] = username
+        if password_opt is not None:
+            outbound["password"] = password_opt
+        if scheme == "https":
+            sni = _qfirst(qmap, "sni", "peer", default="")
+            insecure = _qbool(qmap, "insecure", "allowInsecure", "allow_insecure", "skip-cert-verify")
+            outbound["tls"] = _build_tls_config(enabled=True, host=host, sni=sni, insecure=insecure)
+
+    return {
+        "scheme": scheme,
+        "host": host,
+        "port": port,
+        "has_auth": has_auth,
+        "outbound": outbound,
+    }
+
+
+def mask_proxy_url(proxy_url: str) -> str:
+    raw = (proxy_url or "").strip()
+    if not raw:
+        return ""
+    try:
+        cfg = parse_proxy_url(raw)
+        scheme = cfg["scheme"]
+        host = cfg["host"]
+        port = cfg["port"]
+        host_fmt = f"[{host}]" if (":" in host and not host.startswith("[")) else host
+        if scheme in ALWAYS_MASK_SCHEMES or cfg.get("has_auth"):
+            return f"{scheme}://***@{host_fmt}:{port}"
+        return f"{scheme}://{host_fmt}:{port}"
+    except Exception:
+        m = SCHEME_PREFIX_RE.match(raw)
+        if m:
+            return f"{m.group(1).lower()}://***"
+        return "***"
+
+
+def build_singbox_config(listen_port: int, proxy_url: str) -> dict:
+    cfg = parse_proxy_url(proxy_url)
+    return {
+        "log": {"level": "error"},
+        "dns": {
+            "servers": [
+                {"type": "local", "tag": "dns-bootstrap"},
+            ]
+        },
+        "inbounds": [
+            {
+                "type": "http",
+                "tag": "http-in",
+                "listen": "127.0.0.1",
+                "listen_port": int(listen_port),
+            }
+        ],
+        "outbounds": [
+            cfg["outbound"],
+        ],
+        "route": {
+            "final": "proxy",
+            "default_domain_resolver": "dns-bootstrap",
+        },
+    }
+
+
+def _write_0600_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw_bytes = (json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    tmp_path = path.with_name(path.name + ".tmp")
+    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.chmod(fd, 0o600)
+        os.write(fd, raw_bytes)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(tmp_path, path)
+    os.chmod(path, 0o600)
+
+
+def _allocate_ephemeral_loopback_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+class SingBoxRelay:
+    """Loopback HTTP proxy listener backed by sing-box supporting SS/SS2022/VLESS/VMess/Trojan/HY2/TUIC/SOCKS/HTTP."""
+
+    def __init__(self, listen_port: int, proxy_url: str, config_path: Path | None = None):
+        self.listen_port = int(listen_port)
+        self.proxy_url = proxy_url
+        self.cfg = parse_proxy_url(proxy_url)
+        self.config_path = config_path or (SINGBOX_TMP_DIR / f"fp-sb-port-{self.listen_port}.json")
+        self.proc: asyncio.subprocess.Process | None = None
+        self._op_lock = asyncio.Lock()
+        self._stderr_tail: list[str] = []
+        self._stderr_task: asyncio.Task | None = None
+        self._want_running = False
+
+    def _cleanup_files(self) -> None:
+        for p in (self.config_path, self.config_path.with_name(self.config_path.name + ".tmp")):
+            try:
+                p.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    async def _drain_stderr(self, proc: asyncio.subprocess.Process) -> None:
+        if proc.stderr is None:
+            return
+        try:
+            while True:
+                line = await proc.stderr.readline()
+                if not line:
+                    break
+                txt = line.decode("utf-8", "replace").strip()
+                if txt:
+                    self._stderr_tail.append(txt[:240])
+                    if len(self._stderr_tail) > 8:
+                        self._stderr_tail = self._stderr_tail[-8:]
+        except Exception:
+            pass
+
+    async def _terminate_proc_locked(self) -> None:
+        proc = self.proc
+        self.proc = None
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.terminate()
+                await asyncio.wait_for(proc.wait(), timeout=2.5)
+            except asyncio.TimeoutError:
+                try:
+                    proc.kill()
+                    await proc.wait()
+                except Exception:
+                    pass
+            except ProcessLookupError:
+                pass
+        if self._stderr_task is not None:
+            try:
+                await asyncio.wait_for(self._stderr_task, timeout=0.5)
+            except Exception:
+                self._stderr_task.cancel()
+            self._stderr_task = None
+
+    async def _spawn_locked(self, sb_cfg: dict) -> None:
+        _write_0600_json(self.config_path, sb_cfg)
+        self._stderr_tail = []
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                SINGBOX_BIN,
+                "run",
+                "-c",
+                str(self.config_path),
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except Exception:
+            self._cleanup_files()
+            raise
+        self.proc = proc
+        self._stderr_task = asyncio.create_task(self._drain_stderr(proc))
+
+        deadline = time.monotonic() + 4.5
+        ready = False
+        while time.monotonic() < deadline:
+            if proc.returncode is not None:
+                await self._terminate_proc_locked()
+                self._cleanup_files()
+                raise RuntimeError("本地代理中继进程启动失败，请检查节点参数是否有效")
+            try:
+                _r, w = await asyncio.wait_for(
+                    asyncio.open_connection("127.0.0.1", self.listen_port),
+                    timeout=0.25,
+                )
+                w.close()
+                try:
+                    await w.wait_closed()
+                except Exception:
+                    pass
+                ready = True
+                break
+            except Exception:
+                await asyncio.sleep(0.025)
+
+        if not ready:
+            await self._terminate_proc_locked()
+            self._cleanup_files()
+            raise RuntimeError(f"本地代理中继端口 {self.listen_port} 就绪超时")
+
+    async def start(self) -> None:
+        sb_cfg = build_singbox_config(self.listen_port, self.proxy_url)
+        async with self._op_lock:
+            self._want_running = True
+            await self._terminate_proc_locked()
+            await self._spawn_locked(sb_cfg)
+
+    async def update_upstream(self, proxy_url: str) -> None:
+        new_cfg = parse_proxy_url(proxy_url)
+        sb_cfg = build_singbox_config(self.listen_port, proxy_url)
+        async with self._op_lock:
+            self.proxy_url = proxy_url
+            self.cfg = new_cfg
+            if self._want_running:
+                await self._terminate_proc_locked()
+                await self._spawn_locked(sb_cfg)
+
+    async def stop(self) -> None:
+        async with self._op_lock:
+            self._want_running = False
+            await self._terminate_proc_locked()
+            self._cleanup_files()
+
+
+LocalProxyRelay = SingBoxRelay
+
+
+def _probe_via_local_http_proxy(local_port: int, timeout: float = 9.0) -> tuple[str, int]:
+    proxy_url = f"http://127.0.0.1:{local_port}"
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
+    )
+    probes = [
+        ("http://api.ipify.org/?format=json", "json"),
+        ("http://checkip.amazonaws.com/", "text"),
+    ]
+    last_err: str = "连接超时或无响应"
+    for target_url, fmt in probes:
+        t0 = time.monotonic()
+        req = urllib.request.Request(
+            target_url,
+            headers={"User-Agent": "curl/8.0", "Connection": "close"},
+        )
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                raw = resp.read(16384).decode("utf-8", "replace").strip()
+                elapsed_ms = max(1, round((time.monotonic() - t0) * 1000))
+                if fmt == "json":
+                    ip_val = str(json.loads(raw).get("ip") or "").strip()
+                else:
+                    ip_val = raw.splitlines()[0].strip() if raw else ""
+                if ip_val:
+                    return ip_val, elapsed_ms
+        except urllib.error.HTTPError as he:
+            last_err = f"上游代理连接失败 (HTTP {he.code})"
+            if he.code == 502:
+                break
+        except Exception as exc:
+            last_err = str(exc)
+            break
+    raise ConnectionError(last_err)
+
+
+async def test_proxy_connectivity(proxy_url: str) -> dict:
+    cfg = parse_proxy_url(proxy_url)
+    temp_port = _allocate_ephemeral_loopback_port()
+    temp_cfg_path = SINGBOX_TMP_DIR / f"fp-sb-test-{secrets.token_hex(8)}.json"
+    relay = SingBoxRelay(temp_port, proxy_url, config_path=temp_cfg_path)
+    try:
+        await relay.start()
+        ip_val, elapsed_ms = await asyncio.to_thread(_probe_via_local_http_proxy, temp_port, 9.0)
+        return {
+            "ok": True,
+            "exit_ip": ip_val,
+            "exit_info": ip_val,
+            "latency_ms": elapsed_ms,
+            "scheme": cfg["scheme"],
+        }
+    except ValueError:
+        raise
+    except Exception as exc:
+        return {
+            "ok": False,
+            "error": str(exc),
+            "scheme": cfg["scheme"],
+        }
+    finally:
+        await relay.stop()
+
+
+def _http_json_sync(url: str, method: str = "GET", timeout: float = 1.5):
+    req = urllib.request.Request(url, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8", "replace")
+        return json.loads(raw) if raw else {}
+
+
+def _atomic_write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _sanitize_profile_before_launch(user_data_dir: Path, prof: dict | None = None) -> None:
+    user_data_dir.mkdir(parents=True, exist_ok=True)
+    (user_data_dir / "Default").mkdir(parents=True, exist_ok=True)
+    for lock_name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+        lp = user_data_dir / lock_name
+        try:
+            if lp.is_symlink() or lp.exists():
+                lp.unlink()
+        except Exception:
+            pass
+
+    color_hex = resolve_color_hex(prof.get("color") if prof else "blue")
+    sk_color = hex_to_skcolor(color_hex)
+    display_name = f"[{prof['id']}] {prof['name']}" if prof else "env-01"
+
+    prefs_file = user_data_dir / "Default" / "Preferences"
+    try:
+        data = json.loads(prefs_file.read_text(encoding="utf-8")) if prefs_file.is_file() else {}
+        psec = data.setdefault("profile", {})
+        psec["exit_type"] = "Normal"
+        psec["exited_cleanly"] = True
+        psec["name"] = display_name
+        psec["using_default_name"] = False
+        data.setdefault("extensions", {}).setdefault("theme", {})["system_theme"] = 0
+        brw = data.setdefault("browser", {})
+        brw["custom_chrome_frame"] = True
+        brw["theme"] = {
+            "color_scheme2": 1,
+            "follows_system_colors": False,
+            "is_grayscale2": False,
+            "user_color2": sk_color,
+            "color_variant2": 3,
+        }
+        data.setdefault("autogenerated", {}).setdefault("theme", {})["color"] = sk_color
+        _atomic_write_json(prefs_file, data)
+    except Exception as exc:
+        log(f"Preferences 主题与清理跳过 ({prefs_file}): {exc}")
+
+    local_state_file = user_data_dir / "Local State"
+    try:
+        ls_data = json.loads(local_state_file.read_text(encoding="utf-8")) if local_state_file.is_file() else {}
+        dinfo = ls_data.setdefault("profile", {}).setdefault("info_cache", {}).setdefault("Default", {})
+        dinfo["name"] = display_name
+        dinfo["is_using_default_name"] = False
+        dinfo["profile_color_seed"] = sk_color
+        dinfo["profile_highlight_color"] = sk_color
+        _atomic_write_json(local_state_file, ls_data)
+    except Exception as exc:
+        log(f"Local State 主题写入跳过 ({local_state_file}): {exc}")
+
+
+class _X11ClientMessageData(ctypes.Union):
+    _fields_ = [
+        ("b", ctypes.c_char * 20),
+        ("s", ctypes.c_short * 10),
+        ("l", ctypes.c_long * 5),
+    ]
+
+
+class _X11ClientMessageEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("window", ctypes.c_ulong),
+        ("message_type", ctypes.c_ulong),
+        ("format", ctypes.c_int),
+        ("data", _X11ClientMessageData),
+    ]
+
+
+class _X11Event(ctypes.Union):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("xclient", _X11ClientMessageEvent),
+        ("pad", ctypes.c_long * 24),
+    ]
+
+
+_X11_ERR_HANDLER_TYPE = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+_X11_IGNORE_ERR = _X11_ERR_HANDLER_TYPE(lambda _dpy, _err: 0)
+_X11_HANDLE = None
+
+
+def _get_x11_lib():
+    global _X11_HANDLE
+    if _X11_HANDLE is not None:
+        return _X11_HANDLE
+    lib = ctypes.CDLL("libX11.so.6")
+    lib.XSetErrorHandler.argtypes = [_X11_ERR_HANDLER_TYPE]
+    lib.XSetErrorHandler.restype = ctypes.c_void_p
+    lib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    lib.XOpenDisplay.restype = ctypes.c_void_p
+    lib.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    lib.XCloseDisplay.restype = ctypes.c_int
+    lib.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    lib.XDefaultRootWindow.restype = ctypes.c_ulong
+    lib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    lib.XInternAtom.restype = ctypes.c_ulong
+    lib.XChangeProperty.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
+        ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+    ]
+    lib.XChangeProperty.restype = ctypes.c_int
+    lib.XGetWindowProperty.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long, ctypes.c_long,
+        ctypes.c_int, ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    lib.XGetWindowProperty.restype = ctypes.c_int
+    lib.XFree.argtypes = [ctypes.c_void_p]
+    lib.XFree.restype = ctypes.c_int
+    lib.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.POINTER(_X11Event)]
+    lib.XSendEvent.restype = ctypes.c_int
+    lib.XRaiseWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    lib.XRaiseWindow.restype = ctypes.c_int
+    lib.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+    lib.XSetInputFocus.restype = ctypes.c_int
+    lib.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.XSync.restype = ctypes.c_int
+    lib.XSetErrorHandler(_X11_IGNORE_ERR)
+    _X11_HANDLE = lib
+    return lib
+
+
+def _x11_get_ulongs(lib, dpy, wid: int, atom: int, req_type: int) -> list[int]:
+    actual_type = ctypes.c_ulong()
+    actual_fmt = ctypes.c_int()
+    nitems = ctypes.c_ulong()
+    bytes_after = ctypes.c_ulong()
+    data = ctypes.c_void_p()
+    rc = lib.XGetWindowProperty(
+        dpy, wid, atom, 0, 1024, 0, req_type,
+        ctypes.byref(actual_type), ctypes.byref(actual_fmt),
+        ctypes.byref(nitems), ctypes.byref(bytes_after), ctypes.byref(data),
+    )
+    if rc != 0 or not data.value:
+        return []
+    try:
+        if actual_fmt.value == 32 and nitems.value > 0:
+            arr = ctypes.cast(data.value, ctypes.POINTER(ctypes.c_ulong))
+            return [int(arr[i]) for i in range(nitems.value)]
+        return []
+    finally:
+        lib.XFree(data)
+
+
+def _x11_get_bytes(lib, dpy, wid: int, atom: int, req_type: int) -> bytes:
+    actual_type = ctypes.c_ulong()
+    actual_fmt = ctypes.c_int()
+    nitems = ctypes.c_ulong()
+    bytes_after = ctypes.c_ulong()
+    data = ctypes.c_void_p()
+    rc = lib.XGetWindowProperty(
+        dpy, wid, atom, 0, 1024, 0, req_type,
+        ctypes.byref(actual_type), ctypes.byref(actual_fmt),
+        ctypes.byref(nitems), ctypes.byref(bytes_after), ctypes.byref(data),
+    )
+    if rc != 0 or not data.value:
+        return b""
+    try:
+        if actual_fmt.value == 8 and nitems.value > 0:
+            return ctypes.string_at(data.value, nitems.value)
+        return b""
+    finally:
+        lib.XFree(data)
+
+
+def _x11_sync_handoff_sync(head_eid: str | None, profiles_meta: list[dict], focus_head: bool) -> bool:
+    lib = _get_x11_lib()
+    dpy = lib.XOpenDisplay(os.environ.get("DISPLAY", ":99").encode("ascii"))
+    if not dpy:
+        return False
+    try:
+        root = lib.XDefaultRootWindow(dpy)
+        atom_client_list = lib.XInternAtom(dpy, b"_NET_CLIENT_LIST", 0)
+        atom_active_win = lib.XInternAtom(dpy, b"_NET_ACTIVE_WINDOW", 0)
+        atom_wm_pid = lib.XInternAtom(dpy, b"_NET_WM_PID", 0)
+        atom_wm_state = lib.XInternAtom(dpy, b"_NET_WM_STATE", 0)
+        atom_above = lib.XInternAtom(dpy, b"_NET_WM_STATE_ABOVE", 0)
+        atom_fp_head = lib.XInternAtom(dpy, b"_FP_HANDOFF_HEAD", 0)
+
+        XA_ATOM = 4
+        XA_CARDINAL = 6
+        XA_STRING = 31
+        XA_WINDOW = 33
+        XA_WM_CLASS = 67
+        EWMH_MASK = (1 << 20) | (1 << 19)
+
+        head_marker = (head_eid or "-").encode("utf-8")
+        lib.XChangeProperty(dpy, root, atom_fp_head, XA_STRING, 8, 0, head_marker, len(head_marker))
+
+        clients = _x11_get_ulongs(lib, dpy, root, atom_client_list, XA_WINDOW)
+        head_wids: list[int] = []
+        expected_above: list[tuple[int, bool]] = []
+
+        def _send_above(wid: int, add: bool) -> None:
+            ev = _X11Event()
+            ev.xclient.type = 33
+            ev.xclient.serial = 0
+            ev.xclient.send_event = 1
+            ev.xclient.display = dpy
+            ev.xclient.window = wid
+            ev.xclient.message_type = atom_wm_state
+            ev.xclient.format = 32
+            ev.xclient.data.l[0] = 1 if add else 0
+            ev.xclient.data.l[1] = atom_above
+            ev.xclient.data.l[2] = 0
+            ev.xclient.data.l[3] = 2
+            ev.xclient.data.l[4] = 0
+            lib.XSendEvent(dpy, root, 0, EWMH_MASK, ctypes.byref(ev))
+
+        def _send_activate(wid: int) -> None:
+            ev = _X11Event()
+            ev.xclient.type = 33
+            ev.xclient.serial = 0
+            ev.xclient.send_event = 1
+            ev.xclient.display = dpy
+            ev.xclient.window = wid
+            ev.xclient.message_type = atom_active_win
+            ev.xclient.format = 32
+            ev.xclient.data.l[0] = 2
+            ev.xclient.data.l[1] = 0
+            ev.xclient.data.l[2] = 0
+            ev.xclient.data.l[3] = 0
+            ev.xclient.data.l[4] = 0
+            lib.XSendEvent(dpy, root, 0, EWMH_MASK, ctypes.byref(ev))
+            lib.XRaiseWindow(dpy, wid)
+            lib.XSetInputFocus(dpy, wid, 2, 0)
+
+        for wid in clients:
+            wm_class = _x11_get_bytes(lib, dpy, wid, XA_WM_CLASS, 0)
+            wm_low = wm_class.lower()
+            if b"fp-manager-ui" in wm_class:
+                states = _x11_get_ulongs(lib, dpy, wid, atom_wm_state, XA_ATOM)
+                if atom_above not in states:
+                    _send_above(wid, True)
+                continue
+
+            matched_id = None
+            for pm in profiles_meta:
+                udir = pm.get("user_data_dir") or ""
+                if udir and f"({udir})".encode("utf-8") in wm_class:
+                    matched_id = pm["id"]
+                    break
+            if matched_id is None:
+                pids = _x11_get_ulongs(lib, dpy, wid, atom_wm_pid, XA_CARDINAL)
+                if pids:
+                    wpid = pids[0]
+                    for pm in profiles_meta:
+                        if pm.get("pid") and pm["pid"] == wpid:
+                            matched_id = pm["id"]
+                            break
+
+            is_browser = (matched_id is not None) or (b"chromium-browser" in wm_low or b"chrome" in wm_low)
+            if not is_browser:
+                continue
+
+            want_above = bool(head_eid and matched_id == head_eid)
+            states = _x11_get_ulongs(lib, dpy, wid, atom_wm_state, XA_ATOM)
+            has_above = atom_above in states
+            if want_above != has_above:
+                _send_above(wid, want_above)
+            expected_above.append((wid, want_above))
+            if want_above:
+                head_wids.append(wid)
+
+        if focus_head and head_wids:
+            _send_activate(head_wids[-1])
+
+        lib.XSync(dpy, 0)
+
+        for _ in range(16):
+            all_ok = True
+            for wid, want in expected_above:
+                states = _x11_get_ulongs(lib, dpy, wid, atom_wm_state, XA_ATOM)
+                if (atom_above in states) != want:
+                    all_ok = False
+                    break
+            if all_ok and focus_head and head_wids:
+                act = _x11_get_ulongs(lib, dpy, root, atom_active_win, XA_WINDOW)
+                if not act or act[0] not in head_wids:
+                    all_ok = False
+            if all_ok:
+                break
+            time.sleep(0.01)
+
+        return bool(head_wids) if head_eid else True
+    finally:
+        lib.XCloseDisplay(dpy)
+
+
+class ProfileRuntime:
+    def __init__(
+        self,
+        env_id: str,
+        proc: asyncio.subprocess.Process,
+        relay: LocalProxyRelay | None,
+        launched_proxy: str,
+        launched_color: str = "blue",
+    ):
+        self.env_id = env_id
+        self.proc = proc
+        self.relay = relay
+        self.launched_proxy = launched_proxy
+        self.launched_color = launched_color
+        self.started_at = utc_now_iso()
+
+
+class FingerprintManager:
+    def __init__(self) -> None:
+        self.state_lock = asyncio.Lock()
+        self.profile_locks: dict[str, asyncio.Lock] = {}
+        self.runtimes: dict[str, ProfileRuntime] = {}
+        self.state: dict = {}
+        self.shutting_down = False
+        self.decor_proc: asyncio.subprocess.Process | None = None
+        # In-memory Swarm lease, WS presence & Handoff state (never persisted to disk)
+        self.exclusive_leases: dict[str, dict] = {}
+        self.readonly_leases: dict[str, dict[str, dict]] = {}
+        self.implicit_presence: dict[str, dict] = {}
+        self.ws_stats: dict[str, dict] = {}
+        self.handoffs: dict[str, dict] = {}
+        self.handoff_events: dict[str, asyncio.Event] = {}
+        self.handoff_queue: list[str] = []
+
+    def _get_handoff_event(self, env_id: str) -> asyncio.Event:
+        ev = self.handoff_events.get(env_id)
+        if ev is None:
+            ev = asyncio.Event()
+            ev.set()
+            self.handoff_events[env_id] = ev
+        return ev
+
+    def _sweep_expired_locked(self, now_mono: float) -> None:
+        for eid, ls in list(self.exclusive_leases.items()):
+            if ls.get("paused_by_handoff"):
+                if now_mono >= ls.get("handoff_max_expires_mono", now_mono + 1.0):
+                    self.exclusive_leases.pop(eid, None)
+            elif now_mono >= ls["expires_mono"]:
+                self.exclusive_leases.pop(eid, None)
+
+        for eid, ro_map in list(self.readonly_leases.items()):
+            for lid, rls in list(ro_map.items()):
+                if now_mono >= rls["expires_mono"]:
+                    ro_map.pop(lid, None)
+            if not ro_map:
+                self.readonly_leases.pop(eid, None)
+
+        for eid, imp in list(self.implicit_presence.items()):
+            if imp.get("active_ws", 0) <= 0 and now_mono >= imp.get("grace_until", 0.0):
+                self.implicit_presence.pop(eid, None)
+
+    def _compute_availability_locked(self, env_id: str, now_mono: float) -> str:
+        if self.handoffs.get(env_id, {}).get("state") == "pending":
+            return "handoff_pending"
+        if env_id in self.exclusive_leases:
+            return "leased"
+        if self.readonly_leases.get(env_id):
+            return "verifying"
+        imp = self.implicit_presence.get(env_id)
+        if imp and (imp.get("active_ws", 0) > 0 or now_mono < imp.get("grace_until", 0.0)):
+            return "busy_implicit"
+        return "free"
+
+    def _public_lease_locked(self, env_id: str, now_mono: float) -> dict | None:
+        ls = self.exclusive_leases.get(env_id)
+        if ls is None:
+            ro_map = self.readonly_leases.get(env_id)
+            if ro_map:
+                ls = next(iter(ro_map.values()))
+        if ls is None:
+            return None
+        if ls.get("paused_by_handoff"):
+            rem = max(0, int(round(ls.get("handoff_max_expires_mono", now_mono) - now_mono)))
+        else:
+            rem = max(0, int(round(ls["expires_mono"] - now_mono)))
+        lid = ls["lease_id"]
+        return {
+            "lease_id_hint": lid[:9] + "...",
+            "owner": ls["owner"],
+            "role": ls["role"],
+            "mode": ls["mode"],
+            "ttl_sec": ls["ttl_sec"],
+            "purpose": ls.get("purpose", ""),
+            "acquired_at": ls["acquired_at"],
+            "expires_at": utc_offset_iso(rem),
+            "expires_in_sec": rem,
+            "paused_by_handoff": bool(ls.get("paused_by_handoff", False)),
+        }
+
+    def _public_handoff_locked(self, env_id: str) -> dict:
+        h = self.handoffs.get(env_id)
+        if not h:
+            return {
+                "state": "none",
+                "seq": 0,
+                "reason": None,
+                "reason_label": "",
+                "message": "",
+                "requested_by": None,
+                "requested_at": None,
+                "last_resolved_at": None,
+                "is_queue_head": False,
+                "queue_position": None,
+            }
+        out = dict(h)
+        is_pending = out.get("state") == "pending"
+        out["is_queue_head"] = bool(is_pending and self.handoff_queue and self.handoff_queue[0] == env_id)
+        out["queue_position"] = (self.handoff_queue.index(env_id) + 1) if (is_pending and env_id in self.handoff_queue) else None
+        return out
+
+    def _purge_env_agent_state_locked(self, env_id: str, clear_handoff: bool = True) -> str | None:
+        self.exclusive_leases.pop(env_id, None)
+        self.readonly_leases.pop(env_id, None)
+        self.implicit_presence.pop(env_id, None)
+        next_focus_eid: str | None = None
+        if clear_handoff:
+            was_head = bool(self.handoff_queue and self.handoff_queue[0] == env_id)
+            if env_id in self.handoff_queue:
+                self.handoff_queue = [x for x in self.handoff_queue if x != env_id]
+            h = self.handoffs.get(env_id)
+            if h and h.get("state") == "pending":
+                h["state"] = "none"
+                h["reason"] = None
+                h["reason_label"] = ""
+                h["message"] = ""
+                h["last_resolved_at"] = utc_now_iso()
+            self._get_handoff_event(env_id).set()
+            if was_head and self.handoff_queue:
+                next_focus_eid = self.handoff_queue[0]
+        return next_focus_eid
+
+    def _require_agent_profile_locked(self, env_id: str) -> dict:
+        prof = self.find_profile(env_id)
+        if not prof:
+            raise KeyError(f"工作区 '{env_id}' 不存在")
+        if not prof.get("agent_enabled", False):
+            raise PermissionError(f"工作区 '{env_id}' 未授予 Agent 控制权限")
+        return prof
+
+    def _get_profile_lock(self, env_id: str) -> asyncio.Lock:
+        if env_id not in self.profile_locks:
+            self.profile_locks[env_id] = asyncio.Lock()
+        return self.profile_locks[env_id]
+
+    def find_profile(self, env_id: str) -> dict | None:
+        for prof in self.state.get("profiles", []):
+            if prof["id"] == env_id:
+                return prof
+        return None
+
+    def _reconcile_agent_active(self) -> bool:
+        cur = self.state.get("agent_active_id") or ""
+        cur_prof = self.find_profile(cur) if cur else None
+        if cur_prof and cur_prof.get("agent_enabled", False):
+            return False
+        authorized = [p["id"] for p in self.state.get("profiles", []) if p.get("agent_enabled", False)]
+        new_active = authorized[0] if authorized else ""
+        if new_active != cur:
+            self.state["agent_active_id"] = new_active
+            return True
+        return False
+
+    def load_or_init_state(self) -> None:
+        MANAGER_DIR.mkdir(parents=True, exist_ok=True)
+        ENVS_DIR.mkdir(parents=True, exist_ok=True)
+        for stale_sb in SINGBOX_TMP_DIR.glob("fp-sb-*"):
+            try:
+                stale_sb.unlink(missing_ok=True)
+            except Exception:
+                pass
+        if PROFILES_FILE.is_file():
+            data = json.loads(PROFILES_FILE.read_text(encoding="utf-8"))
+            if not data.get("profiles"):
+                raise RuntimeError("profiles.json 为空，拒绝覆写")
+            self.state = data
+        else:
+            now = utc_now_iso()
+            self.state = {
+                "version": 2,
+                "agent_active_id": "env-01",
+                "profiles": [
+                    {
+                        "id": "env-01",
+                        "name": "默认工作区",
+                        "color": "blue",
+                        "agent_enabled": True,
+                        "seed": DEFAULT_SEED,
+                        "platform": DEFAULT_PLATFORM,
+                        "lang": DEFAULT_LANG,
+                        "timezone": DEFAULT_TIMEZONE,
+                        "proxy": "",
+                        "notes": "默认持久化工作区",
+                        "user_data_dir": "/profile",
+                        "cdp_port": 19201,
+                        "auto_start": True,
+                        "created_at": now,
+                    },
+                    {
+                        "id": "env-02",
+                        "name": "工作区 02",
+                        "color": "emerald",
+                        "agent_enabled": False,
+                        "seed": 618392047,
+                        "platform": DEFAULT_PLATFORM,
+                        "lang": DEFAULT_LANG,
+                        "timezone": DEFAULT_TIMEZONE,
+                        "proxy": "",
+                        "notes": "独立工作区 02",
+                        "user_data_dir": str(ENVS_DIR / "env-02"),
+                        "cdp_port": 19202,
+                        "auto_start": False,
+                        "created_at": now,
+                    },
+                    {
+                        "id": "env-03",
+                        "name": "工作区 03",
+                        "color": "amber",
+                        "agent_enabled": False,
+                        "seed": 482910375,
+                        "platform": DEFAULT_PLATFORM,
+                        "lang": DEFAULT_LANG,
+                        "timezone": DEFAULT_TIMEZONE,
+                        "proxy": "",
+                        "notes": "独立工作区 03",
+                        "user_data_dir": str(ENVS_DIR / "env-03"),
+                        "cdp_port": 19203,
+                        "auto_start": False,
+                        "created_at": now,
+                    },
+                ],
+            }
+            self.save_state_sync()
+
+        changed = False
+        legacy_active = self.state.get("agent_active_id") or "env-01"
+        for idx, prof in enumerate(self.state["profiles"]):
+            Path(prof["user_data_dir"]).mkdir(parents=True, exist_ok=True)
+            if not prof.get("color"):
+                prof["color"] = PALETTE_LIST[idx % len(PALETTE_LIST)][0]
+                changed = True
+            if "agent_enabled" not in prof:
+                prof["agent_enabled"] = bool(prof["id"] == "env-01" or prof["id"] == legacy_active)
+                changed = True
+
+        if self._reconcile_agent_active():
+            changed = True
+        if changed:
+            self.save_state_sync()
+
+    def save_state_sync(self) -> None:
+        MANAGER_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = PROFILES_FILE.with_suffix(".json.tmp")
+        content = json.dumps(self.state, ensure_ascii=False, indent=2) + "\n"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, PROFILES_FILE)
+
+    def _allocate_cdp_port(self) -> int:
+        used = {int(p["cdp_port"]) for p in self.state.get("profiles", [])}
+        for port in range(CDP_PORT_MIN, CDP_PORT_MAX + 1):
+            if port not in used:
+                return port
+        raise RuntimeError("可用 CDP 端口已满 (19201-19299)")
+
+    def _next_env_id(self) -> str:
+        existing = {p["id"] for p in self.state.get("profiles", [])}
+        idx = len(existing) + 1
+        while f"env-{idx:02d}" in existing:
+            idx += 1
+        return f"env-{idx:02d}"
+
+    async def _probe_cdp_tabs(self, cdp_port: int) -> tuple[bool, list[dict]]:
+        def _probe():
+            ver = _http_json_sync(f"http://127.0.0.1:{cdp_port}/json/version", timeout=0.8)
+            tabs = _http_json_sync(f"http://127.0.0.1:{cdp_port}/json/list", timeout=0.8)
+            pages = []
+            if isinstance(tabs, list):
+                for t in tabs:
+                    if t.get("type") == "page":
+                        pages.append({
+                            "id": t.get("id", ""),
+                            "title": t.get("title", ""),
+                            "url": t.get("url", ""),
+                        })
+            return bool(ver.get("webSocketDebuggerUrl")), pages
+
+        try:
+            return await asyncio.to_thread(_probe)
+        except Exception:
+            return False, []
+
+    async def _probe_cdp(self, cdp_port: int) -> tuple[bool, int]:
+        ready, pages = await self._probe_cdp_tabs(cdp_port)
+        return ready, len(pages)
+
+    async def focus_profile_window(self, env_id: str, retry_sec: float = 1.6) -> bool:
+        rt = self.runtimes.get(env_id)
+        if not rt or rt.proc.returncode is not None:
+            return False
+        pid = rt.proc.pid
+
+        def _focus():
+            deadline = time.monotonic() + max(0.0, retry_sec)
+            wids: list[str] = []
+            while True:
+                res = subprocess.run(
+                    ["xdotool", "search", "--onlyvisible", "--pid", str(pid)],
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, "DISPLAY": ":99"},
+                    timeout=3,
+                )
+                wids = [w.strip() for w in res.stdout.splitlines() if w.strip()]
+                if wids or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.15)
+            if not wids:
+                return False
+            target_wid = wids[-1]
+            subprocess.run(
+                ["xdotool", "windowraise", target_wid],
+                capture_output=True,
+                env={**os.environ, "DISPLAY": ":99"},
+                timeout=3,
+            )
+            subprocess.run(
+                ["xdotool", "windowactivate", "--sync", target_wid],
+                capture_output=True,
+                env={**os.environ, "DISPLAY": ":99"},
+                timeout=3,
+            )
+            return True
+
+        try:
+            return await asyncio.to_thread(_focus)
+        except Exception:
+            return False
+
+    async def _sync_handoff_x11(self, focus_head: bool = False) -> bool:
+        async with self.state_lock:
+            head_eid = self.handoff_queue[0] if self.handoff_queue else None
+            meta = []
+            for prof in self.state.get("profiles", []):
+                eid = prof["id"]
+                rt = self.runtimes.get(eid)
+                pid = rt.proc.pid if (rt and rt.proc.returncode is None) else None
+                meta.append({
+                    "id": eid,
+                    "user_data_dir": prof.get("user_data_dir", ""),
+                    "pid": pid,
+                })
+        try:
+            return await asyncio.to_thread(_x11_sync_handoff_sync, head_eid, meta, focus_head)
+        except Exception:
+            return False
+
+    async def _guard_handoff_focus_after_bg_launch(self, launched_env_id: str) -> None:
+        for delay in (0.05, 0.45):
+            await asyncio.sleep(delay)
+            async with self.state_lock:
+                head_eid = self.handoff_queue[0] if self.handoff_queue else None
+            if not head_eid or head_eid == launched_env_id:
+                return
+
+            def _is_panel_active() -> bool:
+                try:
+                    aw = subprocess.run(
+                        ["xdotool", "getactivewindow"],
+                        capture_output=True,
+                        text=True,
+                        env={**os.environ, "DISPLAY": ":99"},
+                        timeout=2,
+                    ).stdout.strip()
+                    if not aw:
+                        return False
+                    xp = subprocess.run(
+                        ["xprop", "-id", aw, "WM_CLASS"],
+                        capture_output=True,
+                        text=True,
+                        env={**os.environ, "DISPLAY": ":99"},
+                        timeout=2,
+                    ).stdout
+                    return "fp-manager-ui" in xp
+                except Exception:
+                    return False
+
+            if not await asyncio.to_thread(_is_panel_active):
+                await self.focus_profile_window(head_eid, retry_sec=0.5)
+                await self._sync_handoff_x11(focus_head=True)
+
+    async def _watch_process(self, env_id: str, rt: ProfileRuntime) -> None:
+        code = await rt.proc.wait()
+        log(f"工作区 {env_id} 浏览器进程已退出 (pid={rt.proc.pid}, code={code})，容器保持运行")
+        if rt.relay is not None:
+            await rt.relay.stop()
+        if self.runtimes.get(env_id) is rt:
+            self.runtimes.pop(env_id, None)
+
+    async def start_profile(self, env_id: str, focus_window: bool = False, from_agent: bool = False) -> dict:
+        lock = self._get_profile_lock(env_id)
+        async with lock:
+            prof = self.find_profile(env_id)
+            if not prof:
+                raise KeyError(f"工作区 '{env_id}' 不存在")
+
+            async with self.state_lock:
+                head_handoff = self.handoff_queue[0] if self.handoff_queue else None
+            if from_agent and head_handoff and head_handoff != env_id:
+                focus_window = False
+
+            rt = self.runtimes.get(env_id)
+            if rt and rt.proc.returncode is None:
+                ready, _ = await self._probe_cdp(prof["cdp_port"])
+                if ready:
+                    if focus_window:
+                        await self.focus_profile_window(env_id)
+                    return prof
+
+            user_data_dir = Path(prof["user_data_dir"])
+            _sanitize_profile_before_launch(user_data_dir, prof)
+
+            proxy_url = (prof.get("proxy") or "").strip()
+            relay: LocalProxyRelay | None = None
+            relay_port = int(prof["cdp_port"]) + 1000
+            if proxy_url:
+                relay = LocalProxyRelay(
+                    relay_port,
+                    proxy_url,
+                    config_path=SINGBOX_TMP_DIR / f"fp-sb-{env_id}.json",
+                )
+                await relay.start()
+
+            cmd = [
+                CHROME_BIN,
+                "--hide-crash-restore-bubble",
+                "--no-sandbox",
+                f"--fingerprint={prof['seed']}",
+                f"--fingerprint-platform={prof['platform']}",
+                "--fingerprint-brand=Chrome",
+                f"--lang={prof['lang']}",
+                f"--timezone={prof['timezone']}",
+                "--enable-unsafe-swiftshader",
+                "--use-gl=angle",
+                f"--use-angle={GL_BACKEND}",
+                "--ignore-gpu-blocklist",
+                "--disable-backgrounding-occluded-windows",
+                "--disable-renderer-backgrounding",
+                "--disable-background-timer-throttling",
+                "--start-maximized",
+                "--remote-debugging-address=127.0.0.1",
+                f"--remote-debugging-port={prof['cdp_port']}",
+                f"--user-data-dir={prof['user_data_dir']}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            ]
+            if relay is not None:
+                cmd.append(f"--proxy-server=http://127.0.0.1:{relay_port}")
+                cmd.append("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE ::1")
+            cmd.append("about:blank")
+
+            proc: asyncio.subprocess.Process | None = None
+            try:
+                log_fh = open(f"/tmp/chrome-{env_id}.log", "w", encoding="utf-8", errors="replace")
+                try:
+                    proc = await asyncio.create_subprocess_exec(
+                        *cmd,
+                        stdout=log_fh,
+                        stderr=asyncio.subprocess.STDOUT,
+                        env={**os.environ, "DISPLAY": ":99", "TZ": prof["timezone"]},
+                    )
+                finally:
+                    log_fh.close()
+
+                rt = ProfileRuntime(env_id, proc, relay, proxy_url, prof.get("color", "blue"))
+                self.runtimes[env_id] = rt
+                asyncio.create_task(self._watch_process(env_id, rt))
+
+                deadline = time.monotonic() + 18.0
+                ready = False
+                while time.monotonic() < deadline:
+                    if proc.returncode is not None:
+                        raise RuntimeError(f"工作区 {env_id} 启动失败，退出码={proc.returncode}")
+                    ready, _ = await self._probe_cdp(prof["cdp_port"])
+                    if ready:
+                        break
+                    await asyncio.sleep(0.25)
+
+                if not ready:
+                    raise RuntimeError(f"工作区 {env_id} CDP 端口 {prof['cdp_port']} 就绪超时")
+            except Exception:
+                if proc is not None and proc.returncode is None:
+                    try:
+                        proc.kill()
+                        await proc.wait()
+                    except Exception:
+                        pass
+                if relay is not None:
+                    await relay.stop()
+                self.runtimes.pop(env_id, None)
+                raise
+
+            log(f"工作区 {env_id} 已启动 (pid={proc.pid}, cdp={prof['cdp_port']}, seed={prof['seed']}, proxy={bool(proxy_url)})")
+            if focus_window:
+                await asyncio.sleep(0.25)
+                await self.focus_profile_window(env_id)
+            else:
+                async with self.state_lock:
+                    cur_head = self.handoff_queue[0] if self.handoff_queue else None
+                if cur_head and cur_head != env_id:
+                    asyncio.create_task(self._guard_handoff_focus_after_bg_launch(env_id))
+            return prof
+
+    async def stop_profile(self, env_id: str, preserve_lease: bool = False) -> None:
+        lock = self._get_profile_lock(env_id)
+        async with lock:
+            rt = self.runtimes.get(env_id)
+            if rt:
+                if rt.proc.returncode is None:
+                    try:
+                        rt.proc.terminate()
+                        await asyncio.wait_for(rt.proc.wait(), timeout=6.0)
+                    except asyncio.TimeoutError:
+                        rt.proc.kill()
+                        await rt.proc.wait()
+                    except ProcessLookupError:
+                        pass
+                if rt.relay is not None:
+                    await rt.relay.stop()
+                self.runtimes.pop(env_id, None)
+                log(f"工作区 {env_id} 已停止")
+
+        next_focus: str | None = None
+        if not preserve_lease:
+            async with self.state_lock:
+                next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+                self.ws_stats.pop(env_id, None)
+        if next_focus:
+            await self.focus_profile_window(next_focus)
+        if not preserve_lease:
+            await self._sync_handoff_x11(focus_head=bool(next_focus))
+
+    async def restart_profile(self, env_id: str, from_agent: bool = False, preserve_lease: bool = False) -> dict:
+        await self.stop_profile(env_id, preserve_lease=preserve_lease)
+        return await self.start_profile(env_id, focus_window=(not from_agent), from_agent=from_agent)
+
+    async def open_panel_window(self) -> bool:
+        def _run():
+            subprocess.Popen(["/usr/local/bin/open-fp-panel"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+
+        return await asyncio.to_thread(_run)
+
+    async def serialize_profile(self, prof: dict, active_id: str, include_tabs: bool = False) -> dict:
+        eid = prof["id"]
+        rt = self.runtimes.get(eid)
+        running = rt is not None and rt.proc.returncode is None
+        cdp_ready = False
+        tabs_count = 0
+        tabs_list: list[dict] = []
+        if running:
+            cdp_ready, tabs_list = await self._probe_cdp_tabs(prof["cdp_port"])
+            tabs_count = len(tabs_list)
+        saved_proxy = (prof.get("proxy") or "").strip()
+        needs_restart = False
+        if running and rt is not None:
+            if bool(saved_proxy) != bool(rt.launched_proxy):
+                needs_restart = True
+        agent_enabled = bool(prof.get("agent_enabled", False))
+
+        async with self.state_lock:
+            now_mono = time.monotonic()
+            self._sweep_expired_locked(now_mono)
+            availability = self._compute_availability_locked(eid, now_mono)
+            lease_pub = self._public_lease_locked(eid, now_mono)
+            handoff_pub = self._public_handoff_locked(eid)
+            conn_pub = dict(self.ws_stats.get(eid) or {"active_ws": 0, "readonly_ws": 0, "last_activity_at": None})
+
+        out = {
+            "id": eid,
+            "name": prof["name"],
+            "color": prof.get("color", "blue"),
+            "color_hex": resolve_color_hex(prof.get("color")),
+            "agent_enabled": agent_enabled,
+            "seed": prof["seed"],
+            "platform": prof["platform"],
+            "lang": prof["lang"],
+            "timezone": prof["timezone"],
+            "proxy_masked": mask_proxy_url(saved_proxy),
+            "proxy_configured": bool(saved_proxy),
+            "has_proxy": bool(saved_proxy),
+            "protected": (eid == "env-01"),
+            "notes": prof.get("notes", ""),
+            "user_data_dir": prof["user_data_dir"],
+            "cdp_port": prof["cdp_port"],
+            "auto_start": bool(prof.get("auto_start", False)),
+            "created_at": prof.get("created_at", ""),
+            "running": running,
+            "pid": rt.proc.pid if running and rt else None,
+            "cdp_ready": cdp_ready,
+            "tabs_count": tabs_count,
+            "active_tab": _build_active_tab(tabs_list),
+            "is_agent_active": bool(agent_enabled and active_id and eid == active_id),
+            "needs_restart": needs_restart,
+            "availability": availability,
+            "lease": lease_pub,
+            "connections": conn_pub,
+            "handoff": handoff_pub,
+        }
+        if include_tabs:
+            out["tabs"] = tabs_list
+        return out
+
+    async def serialize_profiles(self) -> dict:
+        async with self.state_lock:
+            active_id = self.state.get("agent_active_id") or ""
+            head_id = self.handoff_queue[0] if self.handoff_queue else None
+            h_queue = list(self.handoff_queue)
+            profs_raw = list(self.state.get("profiles", []))
+        out = []
+        for prof in profs_raw:
+            out.append(await self.serialize_profile(prof, active_id))
+        return {
+            "agent_active_id": active_id or None,
+            "handoff_head_id": head_id,
+            "handoff_queue": h_queue,
+            "public_gateway_url": PUBLIC_GATEWAY_URL,
+            "profiles": out,
+        }
+
+    async def agent_list_profiles(self) -> dict:
+        active_id = self.state.get("agent_active_id") or ""
+        out = []
+        for prof in self.state.get("profiles", []):
+            if prof.get("agent_enabled", False):
+                out.append(await self.serialize_profile(prof, active_id))
+        summary = {
+            "authorized": len(out),
+            "running": sum(1 for p in out if p.get("running")),
+            "free": sum(1 for p in out if p.get("availability") == "free"),
+            "leased": sum(1 for p in out if p.get("availability") == "leased"),
+            "verifying": sum(1 for p in out if p.get("availability") == "verifying"),
+            "busy_implicit": sum(1 for p in out if p.get("availability") == "busy_implicit"),
+            "handoff_pending": sum(1 for p in out if p.get("availability") == "handoff_pending"),
+        }
+        return {
+            "agent_active_id": active_id or None,
+            "authorized_count": len(out),
+            "summary": summary,
+            "profiles": out,
+        }
+
+    async def agent_get_profile(self, env_id: str) -> dict:
+        async with self.state_lock:
+            prof = self._require_agent_profile_locked(env_id)
+            active_id = self.state.get("agent_active_id") or ""
+        return await self.serialize_profile(prof, active_id, include_tabs=True)
+
+    async def open_check_tab(self, env_id: str) -> dict:
+        prof = await self.start_profile(env_id, focus_window=True)
+        port = prof["cdp_port"]
+        target_url = f"http://127.0.0.1:{MANAGER_PORT}/fp-check?env={urllib.parse.quote(env_id)}"
+
+        def _open():
+            try:
+                return _http_json_sync(f"http://127.0.0.1:{port}/json/new?{urllib.parse.quote(target_url, safe='')}", method="PUT", timeout=3.0)
+            except urllib.error.HTTPError:
+                return _http_json_sync(f"http://127.0.0.1:{port}/json/new?{urllib.parse.quote(target_url, safe='')}", method="GET", timeout=3.0)
+
+        tab = await asyncio.to_thread(_open)
+        await self.focus_profile_window(env_id)
+        return {"ok": True, "env_id": env_id, "tab": tab}
+
+    async def create_profile(self, payload: dict) -> dict:
+        async with self.state_lock:
+            env_id = (payload.get("id") or "").strip().lower() or self._next_env_id()
+            if not ENV_ID_RE.match(env_id):
+                raise ValueError("工作区 ID 仅允许小写字母、数字、连字符和下划线（1-32 位）")
+            if self.find_profile(env_id):
+                raise ValueError(f"工作区 ID '{env_id}' 已存在")
+
+            short_num = env_id[4:] if env_id.startswith("env-") else env_id
+            name = (payload.get("name") or "").strip() or f"工作区 {short_num}"
+            seed_raw = payload.get("seed")
+            if seed_raw in (None, "", 0, "0"):
+                seed = secrets.randbelow(899_999_999) + 100_000_000
+            else:
+                seed = int(seed_raw)
+                if seed <= 0:
+                    raise ValueError("Seed 必须为正整数")
+
+            platform = (payload.get("platform") or DEFAULT_PLATFORM).strip().lower()
+            if platform not in ALLOWED_PLATFORMS:
+                raise ValueError("platform 仅支持 windows / macos / linux")
+
+            lang = (payload.get("lang") or DEFAULT_LANG).strip() or DEFAULT_LANG
+            tz = (payload.get("timezone") or DEFAULT_TIMEZONE).strip() or DEFAULT_TIMEZONE
+            proxy = (payload.get("proxy") or "").strip()
+            if proxy:
+                parse_proxy_url(proxy)
+
+            notes = (payload.get("notes") or "").strip()
+            auto_start = bool(payload.get("auto_start", False))
+            agent_enabled = bool(payload.get("agent_enabled", False))
+            cdp_port = self._allocate_cdp_port()
+            user_data_dir = str(ENVS_DIR / env_id)
+            Path(user_data_dir).mkdir(parents=True, exist_ok=True)
+
+            color = normalize_color(payload.get("color"), len(self.state["profiles"]))
+            prof = {
+                "id": env_id,
+                "name": name,
+                "color": color,
+                "agent_enabled": agent_enabled,
+                "seed": seed,
+                "platform": platform,
+                "lang": lang,
+                "timezone": tz,
+                "proxy": proxy,
+                "notes": notes,
+                "user_data_dir": user_data_dir,
+                "cdp_port": cdp_port,
+                "auto_start": auto_start,
+                "created_at": utc_now_iso(),
+            }
+            self.state["profiles"].append(prof)
+            self._reconcile_agent_active()
+            self.save_state_sync()
+
+        if payload.get("start_now"):
+            await self.start_profile(env_id, focus_window=False)
+        return prof
+
+    async def update_profile(self, env_id: str, payload: dict) -> dict:
+        next_focus: str | None = None
+        proxy_changed = False
+        applied_proxy = ""
+        async with self.state_lock:
+            prof = self.find_profile(env_id)
+            if not prof:
+                raise KeyError(f"工作区 '{env_id}' 不存在")
+            if "name" in payload and (payload["name"] or "").strip():
+                prof["name"] = payload["name"].strip()
+            if "color" in payload and payload["color"] is not None:
+                prof["color"] = normalize_color(str(payload["color"]), 0)
+            if "agent_enabled" in payload:
+                was_enabled = bool(prof.get("agent_enabled", False))
+                new_enabled = bool(payload["agent_enabled"])
+                prof["agent_enabled"] = new_enabled
+                if was_enabled and not new_enabled:
+                    next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+            if "seed" in payload and payload["seed"] not in (None, ""):
+                seed = int(payload["seed"])
+                if seed <= 0:
+                    raise ValueError("Seed 必须为正整数")
+                prof["seed"] = seed
+            if "platform" in payload and payload["platform"]:
+                plat = str(payload["platform"]).strip().lower()
+                if plat not in ALLOWED_PLATFORMS:
+                    raise ValueError("platform 仅支持 windows / macos / linux")
+                prof["platform"] = plat
+            if "lang" in payload and (payload["lang"] or "").strip():
+                prof["lang"] = payload["lang"].strip()
+            if "timezone" in payload and (payload["timezone"] or "").strip():
+                prof["timezone"] = payload["timezone"].strip()
+            if "notes" in payload and payload["notes"] is not None:
+                prof["notes"] = str(payload["notes"]).strip()
+            if "auto_start" in payload:
+                prof["auto_start"] = bool(payload["auto_start"])
+            if "proxy" in payload and payload["proxy"] is not None:
+                new_proxy = str(payload["proxy"]).strip()
+                old_proxy = (prof.get("proxy") or "").strip()
+                if old_proxy and new_proxy == mask_proxy_url(old_proxy):
+                    new_proxy = old_proxy
+                elif new_proxy:
+                    parse_proxy_url(new_proxy)
+                if new_proxy != old_proxy:
+                    prof["proxy"] = new_proxy
+                    proxy_changed = True
+                    applied_proxy = new_proxy
+            self._reconcile_agent_active()
+            self.save_state_sync()
+
+        if proxy_changed:
+            lock = self._get_profile_lock(env_id)
+            async with lock:
+                rt = self.runtimes.get(env_id)
+                if rt and rt.proc.returncode is None and rt.relay is not None:
+                    if applied_proxy:
+                        await rt.relay.update_upstream(applied_proxy)
+                        rt.launched_proxy = applied_proxy
+                        log(f"工作区 {env_id} 代理出口已平滑热切换 ({mask_proxy_url(applied_proxy)})")
+                    else:
+                        await rt.relay.stop()
+                        rt.relay = None
+                        log(f"工作区 {env_id} 本地代理中继已停止，重启后恢复本机直连")
+
+        if next_focus:
+            await self.focus_profile_window(next_focus)
+        if "agent_enabled" in payload:
+            await self._sync_handoff_x11(focus_head=bool(next_focus))
+        return prof
+
+    async def delete_profile(self, env_id: str) -> None:
+        if env_id == "env-01":
+            raise ValueError("默认工作区 env-01 绑定主持久化目录，受保护不可删除")
+        rt = self.runtimes.get(env_id)
+        if rt and rt.proc.returncode is None:
+            await self.stop_profile(env_id)
+        next_focus: str | None = None
+        async with self.state_lock:
+            prof = self.find_profile(env_id)
+            if not prof:
+                raise KeyError(f"工作区 '{env_id}' 不存在")
+            next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+            self.handoffs.pop(env_id, None)
+            self.handoff_events.pop(env_id, None)
+            self.ws_stats.pop(env_id, None)
+            udir = Path(prof["user_data_dir"]).resolve()
+            self.state["profiles"] = [p for p in self.state["profiles"] if p["id"] != env_id]
+            self._reconcile_agent_active()
+            self.save_state_sync()
+        envs_root = ENVS_DIR.resolve()
+        if envs_root in udir.parents and udir.exists():
+            shutil.rmtree(udir, ignore_errors=True)
+        if next_focus:
+            await self.focus_profile_window(next_focus)
+        await self._sync_handoff_x11(focus_head=bool(next_focus))
+
+    async def activate_for_agent(
+        self,
+        env_id: str,
+        auto_start: bool = True,
+        allow_auto_grant: bool = False,
+        req_lease_id: str | None = None,
+    ) -> dict:
+        async with self.state_lock:
+            now_mono = time.monotonic()
+            self._sweep_expired_locked(now_mono)
+            prof = self.find_profile(env_id)
+            if not prof:
+                raise KeyError(f"工作区 '{env_id}' 不存在")
+            if not prof.get("agent_enabled", False):
+                if allow_auto_grant:
+                    prof["agent_enabled"] = True
+                else:
+                    raise PermissionError(f"工作区 '{env_id}' 未开启 Agent 控制权限")
+            if not allow_auto_grant:
+                if self.handoffs.get(env_id, {}).get("state") == "pending":
+                    raise LockedError(f"工作区 '{env_id}' 正等待人工处理，无法切换为默认路由", "ENV_HANDOFF_PENDING", {"env_id": env_id})
+                ex = self.exclusive_leases.get(env_id)
+                if ex and not (req_lease_id and secrets.compare_digest(req_lease_id, ex["lease_id"])):
+                    raise LockedError(f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定", "ENV_LEASED", {"env_id": env_id, "owner": ex["owner"]})
+                if self.readonly_leases.get(env_id) and not ex:
+                    raise LockedError(f"工作区 '{env_id}' 正在执行只读巡检", "ENV_VERIFYING", {"env_id": env_id})
+            self.state["agent_active_id"] = env_id
+            self.save_state_sync()
+        if auto_start:
+            await self.start_profile(env_id, focus_window=False, from_agent=(not allow_auto_grant))
+        return {
+            "ok": True,
+            "agent_active_id": env_id,
+            "cdp_port": prof["cdp_port"],
+            "name": prof["name"],
+            "seed": prof["seed"],
+        }
+
+    async def ensure_active(self) -> dict:
+        async with self.state_lock:
+            self._reconcile_agent_active()
+            active_id = self.state.get("agent_active_id") or ""
+        if not active_id:
+            raise PermissionError("当前没有已开启 Agent 控制权限的浏览器工作区")
+        prof = await self.start_profile(active_id, focus_window=False)
+        return {"ok": True, "env_id": active_id, "cdp_port": prof["cdp_port"]}
+
+    async def ensure_running(self, env_id: str) -> dict:
+        prof = await self.start_profile(env_id, focus_window=False)
+        return {"ok": True, "env_id": env_id, "cdp_port": prof["cdp_port"]}
+
+    async def agent_authorize_cdp(
+        self,
+        env_id: str | None,
+        req_lease_id: str | None = None,
+        touch: bool = True,
+    ) -> dict:
+        req_lid = (req_lease_id or "").strip()
+        async with self.state_lock:
+            now_mono = time.monotonic()
+            self._sweep_expired_locked(now_mono)
+            if env_id:
+                prof = self._require_agent_profile_locked(env_id)
+                target_id = env_id
+            else:
+                if self._reconcile_agent_active():
+                    self.save_state_sync()
+                active_id = self.state.get("agent_active_id") or ""
+                prof = self.find_profile(active_id) if active_id else None
+                if not prof or not prof.get("agent_enabled", False):
+                    raise PermissionError("当前没有已授予 Agent 权限的浏览器工作区，请先在工作台开启权限")
+                target_id = active_id
+
+            if self.handoffs.get(target_id, {}).get("state") == "pending":
+                raise LockedError(
+                    f"工作区 '{target_id}' 正等待人工处理，已冻结一切 CDP 访问与截屏",
+                    "ENV_HANDOFF_PENDING",
+                    {"env_id": target_id, "handoff": self._public_handoff_locked(target_id)},
+                )
+
+            ex = self.exclusive_leases.get(target_id)
+            ro_map = self.readonly_leases.get(target_id) or {}
+            if req_lid:
+                if ex and secrets.compare_digest(req_lid, ex["lease_id"]):
+                    if touch and not ex.get("paused_by_handoff"):
+                        ex["expires_mono"] = now_mono + ex["ttl_sec"]
+                    effective_mode = "exclusive"
+                elif req_lid in ro_map:
+                    if touch:
+                        ro_map[req_lid]["expires_mono"] = now_mono + ro_map[req_lid]["ttl_sec"]
+                    effective_mode = "readonly"
+                else:
+                    raise LockedError(
+                        "提供的租约已过期或无效，请重新申领",
+                        "LEASE_EXPIRED",
+                        {"env_id": target_id},
+                    )
+            else:
+                if ex is not None:
+                    raise LockedError(
+                        f"工作区 '{target_id}' 已被 '{ex['owner']}' 独占锁定，拒绝无租约访问",
+                        "ENV_LEASED",
+                        {"env_id": target_id, "owner": ex["owner"]},
+                    )
+                if ro_map:
+                    raise LockedError(
+                        f"工作区 '{target_id}' 正在执行只读巡检，拒绝无租约访问",
+                        "ENV_VERIFYING",
+                        {"env_id": target_id},
+                    )
+                effective_mode = "implicit"
+
+        started = await self.start_profile(target_id, focus_window=False, from_agent=True)
+        rt = self.runtimes.get(target_id)
+        return {
+            "ok": True,
+            "env_id": target_id,
+            "cdp_port": started["cdp_port"],
+            "pid": rt.proc.pid if rt and rt.proc.returncode is None else None,
+            "mode": effective_mode,
+        }
+
+    async def agent_ensure_active(self, req_lease_id: str | None = None) -> dict:
+        return await self.agent_authorize_cdp(None, req_lease_id=req_lease_id)
+
+    async def agent_ensure_running(self, env_id: str, req_lease_id: str | None = None) -> dict:
+        return await self.agent_authorize_cdp(env_id, req_lease_id=req_lease_id)
+
+    async def agent_claim_profile(self, env_id: str | None, payload: dict) -> dict:
+        mode = str(payload.get("mode") or "exclusive").strip().lower()
+        if mode not in ("exclusive", "readonly"):
+            raise ValueError("mode 仅支持 exclusive 或 readonly")
+        role = str(payload.get("role") or ("verifier" if mode == "readonly" else "worker")).strip().lower()[:24] or "worker"
+        owner = str(payload.get("owner") or role).strip()[:48] or role
+        purpose = str(payload.get("purpose") or "").strip()[:80]
+        default_ttl = 60 if mode == "readonly" else 120
+        try:
+            ttl_sec = int(payload.get("ttl_sec") or default_ttl)
+        except Exception:
+            raise ValueError("ttl_sec 必须为整数")
+        ttl_sec = max(15, min(1800, ttl_sec))
+        req_lid = str(payload.get("lease_id") or "").strip()
+
+        created_fresh = False
+        chosen_id = ""
+        lease_obj: dict = {}
+
+        async with self.state_lock:
+            now_mono = time.monotonic()
+            self._sweep_expired_locked(now_mono)
+
+            if env_id:
+                self._require_agent_profile_locked(env_id)
+                avail = self._compute_availability_locked(env_id, now_mono)
+                if avail == "handoff_pending":
+                    raise LockedError(
+                        f"工作区 '{env_id}' 正等待人工处理，禁止申领租约或截屏",
+                        "ENV_HANDOFF_PENDING",
+                        {"env_id": env_id, "handoff": self._public_handoff_locked(env_id)},
+                    )
+                chosen_id = env_id
+                if mode == "exclusive":
+                    ex = self.exclusive_leases.get(env_id)
+                    if ex is not None:
+                        if req_lid and secrets.compare_digest(req_lid, ex["lease_id"]):
+                            ex["ttl_sec"] = ttl_sec
+                            ex["expires_mono"] = now_mono + ttl_sec
+                            if purpose:
+                                ex["purpose"] = purpose
+                            lease_obj = ex
+                        else:
+                            raise ConflictError(
+                                f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定",
+                                "ENV_LEASED",
+                                {"env_id": env_id, "lease": self._public_lease_locked(env_id, now_mono)},
+                            )
+                    elif self.readonly_leases.get(env_id):
+                        raise ConflictError(
+                            f"工作区 '{env_id}' 正在执行只读巡检核验",
+                            "ENV_VERIFYING",
+                            {"env_id": env_id},
+                        )
+                    elif avail == "busy_implicit":
+                        raise ConflictError(
+                            f"工作区 '{env_id}' 存在单客户端直连活跃会话",
+                            "ENV_BUSY_IMPLICIT",
+                            {"env_id": env_id},
+                        )
+                    else:
+                        lid = "ls_" + secrets.token_hex(12)
+                        lease_obj = {
+                            "env_id": env_id,
+                            "lease_id": lid,
+                            "owner": owner,
+                            "role": role,
+                            "mode": "exclusive",
+                            "purpose": purpose,
+                            "ttl_sec": ttl_sec,
+                            "acquired_mono": now_mono,
+                            "acquired_at": utc_now_iso(),
+                            "expires_mono": now_mono + ttl_sec,
+                            "paused_by_handoff": False,
+                        }
+                        self.exclusive_leases[env_id] = lease_obj
+                        created_fresh = True
+                else:
+                    ro_map = self.readonly_leases.setdefault(env_id, {})
+                    if req_lid and req_lid in ro_map:
+                        ro_map[req_lid]["ttl_sec"] = ttl_sec
+                        ro_map[req_lid]["expires_mono"] = now_mono + ttl_sec
+                        lease_obj = ro_map[req_lid]
+                    else:
+                        if len(ro_map) >= 5:
+                            raise ConflictError("该工作区并发只读巡检连接已达上限", "TOO_MANY_READONLY_LEASES", {"env_id": env_id})
+                        lid = "ls_" + secrets.token_hex(12)
+                        lease_obj = {
+                            "env_id": env_id,
+                            "lease_id": lid,
+                            "owner": owner,
+                            "role": role,
+                            "mode": "readonly",
+                            "purpose": purpose,
+                            "ttl_sec": ttl_sec,
+                            "acquired_mono": now_mono,
+                            "acquired_at": utc_now_iso(),
+                            "expires_mono": now_mono + ttl_sec,
+                            "paused_by_handoff": False,
+                        }
+                        ro_map[lid] = lease_obj
+                        created_fresh = True
+            else:
+                prefer_id = str(payload.get("prefer_id") or "").strip()
+                raw_excl = payload.get("exclude_ids") or []
+                excl_set = {str(x).strip() for x in raw_excl} if isinstance(raw_excl, list) else set()
+                req_plat = str(payload.get("platform") or "").strip().lower()
+
+                auth_profs = [
+                    p for p in self.state.get("profiles", [])
+                    if p.get("agent_enabled", False)
+                    and p["id"] not in excl_set
+                    and (not req_plat or p.get("platform") == req_plat)
+                ]
+                if not auth_profs:
+                    raise PermissionError("当前没有符合条件且已授予 Agent 权限的工作区")
+
+                def _sort_key(p: dict) -> tuple[int, int]:
+                    is_pref = 0 if (prefer_id and p["id"] == prefer_id) else 1
+                    rt = self.runtimes.get(p["id"])
+                    is_run = 0 if (rt and rt.proc.returncode is None) else 1
+                    return (is_pref, is_run)
+
+                auth_profs.sort(key=_sort_key)
+                for p in auth_profs:
+                    cand_id = p["id"]
+                    av = self._compute_availability_locked(cand_id, now_mono)
+                    if mode == "exclusive" and av == "free":
+                        chosen_id = cand_id
+                        break
+                    if mode == "readonly" and av != "handoff_pending":
+                        chosen_id = cand_id
+                        break
+
+                if not chosen_id:
+                    raise ConflictError(
+                        "当前所有已授权工作区均在忙碌或等待人工处理",
+                        "NO_FREE_ENV",
+                        {},
+                    )
+
+                lid = "ls_" + secrets.token_hex(12)
+                lease_obj = {
+                    "env_id": chosen_id,
+                    "lease_id": lid,
+                    "owner": owner,
+                    "role": role,
+                    "mode": mode,
+                    "purpose": purpose,
+                    "ttl_sec": ttl_sec,
+                    "acquired_mono": now_mono,
+                    "acquired_at": utc_now_iso(),
+                    "expires_mono": now_mono + ttl_sec,
+                    "paused_by_handoff": False,
+                }
+                if mode == "exclusive":
+                    self.exclusive_leases[chosen_id] = lease_obj
+                else:
+                    self.readonly_leases.setdefault(chosen_id, {})[lid] = lease_obj
+                created_fresh = True
+
+            active_id = self.state.get("agent_active_id") or ""
+            target_prof = self.find_profile(chosen_id)
+
+        try:
+            await self.start_profile(chosen_id, focus_window=False, from_agent=True)
+        except Exception:
+            if created_fresh:
+                async with self.state_lock:
+                    if mode == "exclusive" and self.exclusive_leases.get(chosen_id) is lease_obj:
+                        self.exclusive_leases.pop(chosen_id, None)
+                    elif mode == "readonly":
+                        rmap = self.readonly_leases.get(chosen_id)
+                        if rmap:
+                            rmap.pop(lease_obj["lease_id"], None)
+                            if not rmap:
+                                self.readonly_leases.pop(chosen_id, None)
+            raise
+
+        rem_sec = max(0, int(round(lease_obj["expires_mono"] - time.monotonic())))
+        prof_out = await self.serialize_profile(target_prof, active_id, include_tabs=True) if target_prof else None
+        return {
+            "ok": True,
+            "env_id": chosen_id,
+            "lease_id": lease_obj["lease_id"],
+            "owner": lease_obj["owner"],
+            "role": lease_obj["role"],
+            "mode": lease_obj["mode"],
+            "ttl_sec": lease_obj["ttl_sec"],
+            "acquired_at": lease_obj["acquired_at"],
+            "expires_at": utc_offset_iso(rem_sec),
+            "expires_in_sec": rem_sec,
+            "profile": prof_out,
+        }
+
+    async def agent_renew_lease(self, env_id: str, payload: dict) -> dict:
+        req_lid = str(payload.get("lease_id") or "").strip()
+        async with self.state_lock:
+            now_mono = time.monotonic()
+            self._sweep_expired_locked(now_mono)
+            prof = self._require_agent_profile_locked(env_id)
+            if not req_lid:
+                raise ValueError("缺少 lease_id 参数")
+            if self.handoffs.get(env_id, {}).get("state") == "pending":
+                ex = self.exclusive_leases.get(env_id)
+                if ex and secrets.compare_digest(req_lid, ex["lease_id"]):
+                    return {
+                        "ok": True,
+                        "env_id": env_id,
+                        "lease_id": ex["lease_id"],
+                        "mode": ex["mode"],
+                        "ttl_sec": ex["ttl_sec"],
+                        "paused_by_handoff": True,
+                        "expires_in_sec": max(0, int(round(ex.get("handoff_max_expires_mono", now_mono) - now_mono))),
+                    }
+                raise LockedError("工作区正等待人工处理", "ENV_HANDOFF_PENDING", {"env_id": env_id})
+
+            target_ls = None
+            ex = self.exclusive_leases.get(env_id)
+            ro_map = self.readonly_leases.get(env_id) or {}
+            if ex and secrets.compare_digest(req_lid, ex["lease_id"]):
+                target_ls = ex
+            elif req_lid in ro_map:
+                target_ls = ro_map[req_lid]
+            if target_ls is None:
+                raise ConflictError("租约不存在或已过期，请重新申领", "LEASE_EXPIRED", {"env_id": env_id})
+
+            if payload.get("ttl_sec") is not None:
+                target_ls["ttl_sec"] = max(15, min(1800, int(payload["ttl_sec"])))
+            target_ls["expires_mono"] = now_mono + target_ls["ttl_sec"]
+            rem_sec = target_ls["ttl_sec"]
+            active_id = self.state.get("agent_active_id") or ""
+
+        prof_out = await self.serialize_profile(prof, active_id, include_tabs=False)
+        return {
+            "ok": True,
+            "env_id": env_id,
+            "lease_id": target_ls["lease_id"],
+            "owner": target_ls["owner"],
+            "mode": target_ls["mode"],
+            "ttl_sec": target_ls["ttl_sec"],
+            "expires_at": utc_offset_iso(rem_sec),
+            "expires_in_sec": rem_sec,
+            "profile": prof_out,
+        }
+
+    async def agent_release_lease(self, env_id: str, payload: dict) -> dict:
+        req_lid = str(payload.get("lease_id") or "").strip()
+        async with self.state_lock:
+            now_mono = time.monotonic()
+            self._sweep_expired_locked(now_mono)
+            self._require_agent_profile_locked(env_id)
+            if not req_lid:
+                raise ValueError("缺少 lease_id 参数")
+
+            ex = self.exclusive_leases.get(env_id)
+            ro_map = self.readonly_leases.get(env_id) or {}
+            released = False
+            if ex and secrets.compare_digest(req_lid, ex["lease_id"]):
+                self.exclusive_leases.pop(env_id, None)
+                released = True
+            elif req_lid in ro_map:
+                ro_map.pop(req_lid, None)
+                if not ro_map:
+                    self.readonly_leases.pop(env_id, None)
+                released = True
+            elif ex is not None:
+                raise PermissionError("lease_id 不匹配，无权释放其他 Agent 持有的独占租约")
+
+            return {"ok": True, "env_id": env_id, "released": released}
+
+    async def _trigger_handoff_internal(
+        self,
+        env_id: str,
+        payload: dict,
+        req_lease_id: str | None,
+        require_agent_perm: bool,
+    ) -> dict:
+        raw_reason = str(payload.get("reason") or "manual_assist").strip().lower()
+        reason = raw_reason if REASON_KEY_RE.match(raw_reason) else "manual_assist"
+        reason_label = HANDOFF_REASON_LABELS.get(reason, "人工协助")
+        message = str(payload.get("message") or f"请人工处理：{reason_label}").strip()[:80]
+        lease_action = str(payload.get("lease_action") or "pause").strip().lower()
+        want_focus = bool(payload.get("focus", True))
+        req_lid = (req_lease_id or payload.get("lease_id") or "").strip()
+
+        async with self.state_lock:
+            now_mono = time.monotonic()
+            self._sweep_expired_locked(now_mono)
+            if require_agent_perm:
+                prof = self._require_agent_profile_locked(env_id)
+            else:
+                prof = self.find_profile(env_id)
+                if not prof:
+                    raise KeyError(f"工作区 '{env_id}' 不存在")
+
+            ex = self.exclusive_leases.get(env_id)
+            if require_agent_perm and ex is not None:
+                if not req_lid or not secrets.compare_digest(req_lid, ex["lease_id"]):
+                    raise LockedError(
+                        f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定，无权发起挂起",
+                        "ENV_LEASED",
+                        {"env_id": env_id, "owner": ex["owner"]},
+                    )
+
+            # Immediately drop all readonly verifier leases so no background inspection lingers
+            self.readonly_leases.pop(env_id, None)
+            self.implicit_presence.pop(env_id, None)
+
+            requested_by = str(payload.get("owner") or (ex["owner"] if ex else "agent")).strip()[:48]
+            if ex is not None:
+                if lease_action == "release":
+                    self.exclusive_leases.pop(env_id, None)
+                else:
+                    ex["paused_by_handoff"] = True
+                    ex["handoff_max_expires_mono"] = now_mono + 1800.0
+
+            cur_h = self.handoffs.get(env_id) or {"seq": 0, "last_resolved_at": None}
+            new_seq = int(cur_h.get("seq", 0)) + 1 if cur_h.get("state") != "pending" else int(cur_h.get("seq", 1))
+            h_state = {
+                "state": "pending",
+                "seq": new_seq,
+                "reason": reason,
+                "reason_label": reason_label,
+                "message": message,
+                "requested_by": requested_by,
+                "requested_at": utc_now_iso(),
+                "last_resolved_at": cur_h.get("last_resolved_at"),
+            }
+            self.handoffs[env_id] = h_state
+            self._get_handoff_event(env_id).clear()
+            if env_id not in self.handoff_queue:
+                self.handoff_queue.append(env_id)
+            is_queue_head = (self.handoff_queue[0] == env_id)
+            active_id = self.state.get("agent_active_id") or ""
+
+        await self.start_profile(env_id, focus_window=False, from_agent=True)
+        focused = False
+        suppressed_reason = None
+        if want_focus:
+            if is_queue_head:
+                focused = await self.focus_profile_window(env_id)
+            else:
+                suppressed_reason = "queued_behind_active_handoff"
+        x11_ok = await self._sync_handoff_x11(focus_head=bool(want_focus and is_queue_head))
+        if want_focus and is_queue_head and x11_ok:
+            focused = True
+
+        prof_out = await self.serialize_profile(prof, active_id, include_tabs=False)
+        res = {
+            "ok": True,
+            "env_id": env_id,
+            "focused": focused,
+            "queue_position": (self.handoff_queue.index(env_id) + 1) if env_id in self.handoff_queue else 1,
+            "handoff": h_state,
+            "profile": prof_out,
+        }
+        if suppressed_reason:
+            res["suppressed_reason"] = suppressed_reason
+        return res
+
+    async def _resume_handoff_internal(self, env_id: str, require_agent_perm: bool) -> dict:
+        next_focus_eid: str | None = None
+        async with self.state_lock:
+            now_mono = time.monotonic()
+            self._sweep_expired_locked(now_mono)
+            if require_agent_perm:
+                prof = self._require_agent_profile_locked(env_id)
+            else:
+                prof = self.find_profile(env_id)
+                if not prof:
+                    raise KeyError(f"工作区 '{env_id}' 不存在")
+
+            was_head = bool(self.handoff_queue and self.handoff_queue[0] == env_id)
+            if env_id in self.handoff_queue:
+                self.handoff_queue = [x for x in self.handoff_queue if x != env_id]
+            if was_head and self.handoff_queue:
+                next_focus_eid = self.handoff_queue[0]
+
+            cur_h = self.handoffs.get(env_id) or {"seq": 0}
+            resolved_iso = utc_now_iso()
+            h_state = {
+                "state": "none",
+                "seq": int(cur_h.get("seq", 0)),
+                "reason": None,
+                "reason_label": "",
+                "message": "",
+                "requested_by": None,
+                "requested_at": None,
+                "last_resolved_at": resolved_iso,
+            }
+            self.handoffs[env_id] = h_state
+            self._get_handoff_event(env_id).set()
+
+            ex = self.exclusive_leases.get(env_id)
+            if ex and ex.get("paused_by_handoff"):
+                ex["paused_by_handoff"] = False
+                ex["expires_mono"] = now_mono + max(int(ex.get("ttl_sec", 120)), 90)
+            active_id = self.state.get("agent_active_id") or ""
+
+        next_focused = False
+        if next_focus_eid:
+            next_focused = await self.focus_profile_window(next_focus_eid)
+        x11_next_ok = await self._sync_handoff_x11(focus_head=bool(next_focus_eid))
+        if next_focus_eid and x11_next_ok:
+            next_focused = True
+
+        prof_out = await self.serialize_profile(prof, active_id, include_tabs=True)
+        return {
+            "ok": True,
+            "env_id": env_id,
+            "resolved": True,
+            "handoff": h_state,
+            "next_handoff_env_id": next_focus_eid,
+            "next_handoff_focused": next_focused,
+            "profile": prof_out,
+        }
+
+    async def agent_wait_resume(self, env_id: str, seq: int = 0, timeout_sec: float = 25.0) -> dict:
+        wait_s = max(0.1, min(28.0, float(timeout_sec)))
+        async with self.state_lock:
+            prof = self._require_agent_profile_locked(env_id)
+            cur_h = self.handoffs.get(env_id) or {"state": "none", "seq": 0}
+            ev = self._get_handoff_event(env_id)
+            already_done = (cur_h.get("state") != "pending") or (seq > 0 and int(cur_h.get("seq", 0)) > seq and cur_h.get("state") != "pending")
+
+        if not already_done:
+            try:
+                await asyncio.wait_for(ev.wait(), timeout=wait_s)
+            except asyncio.TimeoutError:
+                pass
+
+        async with self.state_lock:
+            prof = self._require_agent_profile_locked(env_id)
+            h_after = self._public_handoff_locked(env_id)
+            resolved = h_after.get("state") != "pending"
+            active_id = self.state.get("agent_active_id") or ""
+
+        prof_out = await self.serialize_profile(prof, active_id, include_tabs=resolved)
+        return {
+            "ok": True,
+            "env_id": env_id,
+            "resolved": resolved,
+            "handoff": h_after,
+            "profile": prof_out,
+        }
+
+    async def admin_resume_profile(self, env_id: str) -> dict:
+        return await self._resume_handoff_internal(env_id, require_agent_perm=False)
+
+    async def admin_handoff_profile(self, env_id: str, payload: dict) -> dict:
+        return await self._trigger_handoff_internal(env_id, payload, None, require_agent_perm=False)
+
+    async def admin_force_release(self, env_id: str) -> dict:
+        async with self.state_lock:
+            prof = self.find_profile(env_id)
+            if not prof:
+                raise KeyError(f"工作区 '{env_id}' 不存在")
+            self._purge_env_agent_state_locked(env_id, clear_handoff=False)
+        return {"ok": True, "env_id": env_id, "released": True}
+
+    async def sync_ws_presence(self, payload: dict) -> dict:
+        conn_in = payload.get("connections") if isinstance(payload, dict) else {}
+        if not isinstance(conn_in, dict):
+            conn_in = {}
+        now_mono = time.monotonic()
+        now_iso = utc_now_iso()
+        directives: dict[str, dict] = {}
+
+        async with self.state_lock:
+            self._sweep_expired_locked(now_mono)
+            seen_eids = set(conn_in.keys())
+
+            for eid in list(self.ws_stats.keys()):
+                if eid not in seen_eids:
+                    self.ws_stats.pop(eid, None)
+            for eid, imp in list(self.implicit_presence.items()):
+                if eid not in seen_eids and imp.get("active_ws", 0) > 0:
+                    imp["active_ws"] = 0
+                    imp["grace_until"] = now_mono + 15.0
+
+            for eid, info in conn_in.items():
+                if not isinstance(info, dict):
+                    continue
+                act_ws = int(info.get("active_ws") or 0)
+                ro_ws = int(info.get("readonly_ws") or 0)
+                imp_ws = int(info.get("implicit_ws") or 0)
+                touch_lids = info.get("touch_lease_ids") or []
+
+                prev_stat = self.ws_stats.get(eid) or {}
+                self.ws_stats[eid] = {
+                    "active_ws": act_ws,
+                    "readonly_ws": ro_ws,
+                    "last_activity_at": now_iso if act_ws > 0 else prev_stat.get("last_activity_at"),
+                }
+
+                if imp_ws > 0:
+                    self.implicit_presence[eid] = {
+                        "active_ws": imp_ws,
+                        "grace_until": now_mono + 15.0,
+                        "last_activity_at": now_iso,
+                    }
+                elif eid in self.implicit_presence and self.implicit_presence[eid].get("active_ws", 0) > 0:
+                    self.implicit_presence[eid]["active_ws"] = 0
+                    self.implicit_presence[eid]["grace_until"] = now_mono + 15.0
+
+                ex = self.exclusive_leases.get(eid)
+                ro_map = self.readonly_leases.get(eid) or {}
+                for lid in touch_lids:
+                    if ex and lid == ex["lease_id"] and not ex.get("paused_by_handoff"):
+                        ex["expires_mono"] = now_mono + ex["ttl_sec"]
+                    elif lid in ro_map:
+                        ro_map[lid]["expires_mono"] = now_mono + ro_map[lid]["ttl_sec"]
+
+                prof = self.find_profile(eid)
+                valid_lids = []
+                if ex:
+                    valid_lids.append(ex["lease_id"])
+                valid_lids.extend(ro_map.keys())
+                directives[eid] = {
+                    "agent_enabled": bool(prof and prof.get("agent_enabled", False)),
+                    "handoff_pending": bool(self.handoffs.get(eid, {}).get("state") == "pending"),
+                    "valid_lease_ids": valid_lids,
+                    "has_lock": bool(ex or ro_map),
+                }
+
+        return {"ok": True, "directives": directives}
+
+    async def agent_profile_action(
+        self,
+        env_id: str,
+        action: str,
+        payload: dict | None = None,
+        req_lease_id: str | None = None,
+    ) -> dict:
+        body = payload if isinstance(payload, dict) else {}
+        req_lid = (req_lease_id or body.get("lease_id") or "").strip()
+
+        # Step 2 Priority: ALWAYS enforce existence (404) & agent_enabled (403) before any lock/handoff state!
+        async with self.state_lock:
+            now_mono = time.monotonic()
+            self._sweep_expired_locked(now_mono)
+            self._require_agent_profile_locked(env_id)
+
+        if action == "claim":
+            return await self.agent_claim_profile(env_id, body)
+        if action == "renew":
+            return await self.agent_renew_lease(env_id, body)
+        if action == "release":
+            return await self.agent_release_lease(env_id, body)
+        if action == "handoff":
+            return await self._trigger_handoff_internal(env_id, body, req_lid or None, require_agent_perm=True)
+        if action == "resume":
+            return await self._resume_handoff_internal(env_id, require_agent_perm=True)
+        if action == "activate":
+            return await self.activate_for_agent(env_id, auto_start=True, allow_auto_grant=False, req_lease_id=req_lid or None)
+
+        async with self.state_lock:
+            now_mono = time.monotonic()
+            self._sweep_expired_locked(now_mono)
+            is_pending = (self.handoffs.get(env_id, {}).get("state") == "pending")
+            ex = self.exclusive_leases.get(env_id)
+            ro_map = self.readonly_leases.get(env_id) or {}
+            head_handoff = self.handoff_queue[0] if self.handoff_queue else None
+
+            if action in ("start", "stop", "restart"):
+                if is_pending:
+                    raise LockedError(f"工作区 '{env_id}' 正等待人工处理，禁止启停操作", "ENV_HANDOFF_PENDING", {"env_id": env_id})
+                if ex and not (req_lid and secrets.compare_digest(req_lid, ex["lease_id"])):
+                    raise LockedError(f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定", "ENV_LEASED", {"env_id": env_id, "owner": ex["owner"]})
+                if ro_map and not (ex and req_lid and secrets.compare_digest(req_lid, ex["lease_id"])):
+                    raise LockedError(f"工作区 '{env_id}' 正在执行只读巡检", "ENV_VERIFYING", {"env_id": env_id})
+                preserve_own = bool(ex and req_lid and secrets.compare_digest(req_lid, ex["lease_id"]))
+
+        if action == "start":
+            await self.start_profile(env_id, focus_window=False, from_agent=True)
+            return {"ok": True, "env_id": env_id, "running": True}
+        if action == "stop":
+            await self.stop_profile(env_id, preserve_lease=False)
+            return {"ok": True, "env_id": env_id, "running": False}
+        if action == "restart":
+            await self.restart_profile(env_id, from_agent=True, preserve_lease=preserve_own)
+            return {"ok": True, "env_id": env_id, "running": True}
+        if action == "focus":
+            if head_handoff and head_handoff != env_id:
+                return {
+                    "ok": True,
+                    "env_id": env_id,
+                    "focused": False,
+                    "suppressed_reason": "another_env_handoff_pending",
+                }
+            focused = await self.focus_profile_window(env_id)
+            return {"ok": focused, "env_id": env_id, "focused": focused}
+        raise KeyError(f"未知动作: {action}")
+
+    async def run_decor_loop(self) -> None:
+        if not Path(DECOR_BIN).is_file():
+            return
+        while not self.shutting_down:
+            try:
+                self.decor_proc = await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    DECOR_BIN,
+                    env={**os.environ, "DISPLAY": ":99"},
+                )
+                code = await self.decor_proc.wait()
+                if not self.shutting_down:
+                    log(f"边框装饰进程 fp_decor 退出 (code={code})，2秒后重启")
+                    await asyncio.sleep(2.0)
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                log(f"启动 fp_decor 异常: {exc}")
+                await asyncio.sleep(2.0)
+
+    async def shutdown_all(self) -> None:
+        self.shutting_down = True
+        log("收到停止信号，正在有序关闭所有浏览器工作区以刷写 Cookie 与配置...")
+        if self.decor_proc and self.decor_proc.returncode is None:
+            try:
+                self.decor_proc.terminate()
+                await asyncio.wait_for(self.decor_proc.wait(), timeout=2.0)
+            except Exception:
+                pass
+        ids = list(self.runtimes.keys())
+        await asyncio.gather(*(self.stop_profile(eid) for eid in ids), return_exceptions=True)
+
+
+WEB_UI_HTML = r"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>浏览环境管理</title>
+<style>
+  :root {
+    --bg-sidebar: #f7f7f8;
+    --bg-surface: #ffffff;
+    --bg-subtle: #fafafa;
+    --bg-hover: #f4f4f5;
+    --border: #e4e4e7;
+    --border-row: #f1f1f3;
+    --border-strong: #d4d4d8;
+    --fg: #09090b;
+    --fg-2: #3f3f46;
+    --fg-muted: #71717a;
+    --fg-faint: #a1a1aa;
+    --accent: #18181b;
+    --accent-hover: #27272a;
+    --green: #10b981;
+    --amber: #d97706;
+    --danger: #dc2626;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    --mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--fg);
+    background: var(--bg-surface);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .mono {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* App Shell */
+  .shell {
+    display: flex;
+    height: 100vh;
+    width: 100%;
+    overflow: hidden;
+  }
+
+  /* Left Sidebar */
+  .sidebar {
+    width: 204px;
+    flex: 0 0 204px;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+  .sb-brand {
+    height: 52px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--fg);
+  }
+  .sb-brand svg {
+    width: 16px;
+    height: 16px;
+    color: var(--fg);
+    flex-shrink: 0;
+  }
+  .sb-nav {
+    flex: 1;
+    padding: 12px 10px;
+    overflow-y: auto;
+  }
+  .sb-group-label {
+    padding: 0 8px 6px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--fg-muted);
+    letter-spacing: 0.02em;
+  }
+  .sb-group + .sb-group {
+    margin-top: 18px;
+  }
+  .nav-item {
+    width: 100%;
+    height: 31px;
+    padding: 0 9px;
+    margin-bottom: 2px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-2);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 450;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    text-align: left;
+    text-decoration: none;
+    transition: background 0.1s, color 0.1s;
+  }
+  .nav-item:hover {
+    background: rgba(24, 24, 27, 0.05);
+    color: var(--fg);
+  }
+  .nav-item.active {
+    background: #e9e9ec;
+    color: var(--fg);
+    font-weight: 500;
+  }
+  .nav-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .nav-left svg {
+    width: 14px;
+    height: 14px;
+    color: var(--fg-muted);
+    flex-shrink: 0;
+  }
+  .nav-item.active .nav-left svg {
+    color: var(--fg);
+  }
+  .nav-count {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .sb-footer {
+    padding: 12px 14px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+  .sb-foot-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .sb-foot-val {
+    color: var(--fg-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Main Pane */
+  .main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-surface);
+  }
+  .toolbar {
+    height: 52px;
+    flex: 0 0 52px;
+    padding: 0 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .toolbar-left {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+  .view-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--fg);
+    white-space: nowrap;
+  }
+  .view-meta {
+    font-size: 12px;
+    color: var(--fg-muted);
+    white-space: nowrap;
+  }
+  .toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* Flexbox Search Field: zero absolute positioning, impossible to overlap */
+  .search-box {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    width: 236px;
+    height: 32px;
+    padding: 0 9px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .search-box:focus-within {
+    background: var(--bg-surface);
+    border-color: var(--fg-muted);
+  }
+  .search-ico {
+    width: 14px;
+    height: 14px;
+    flex: 0 0 14px;
+    color: var(--fg-muted);
+  }
+  .search-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    font-family: inherit;
+    font-size: 12.5px;
+    color: var(--fg);
+  }
+  .search-input::placeholder {
+    color: var(--fg-faint);
+  }
+  .kbd-hint {
+    flex: 0 0 auto;
+    padding: 0 5px;
+    height: 17px;
+    line-height: 15px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--fg-faint);
+    font-family: var(--mono);
+    font-size: 10.5px;
+  }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    color: var(--fg-2);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.1s, border-color 0.1s, color 0.1s;
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+    color: var(--fg);
+  }
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+    color: #ffffff;
+  }
+  .btn-sm {
+    height: 27px;
+    padding: 0 10px;
+    font-size: 12px;
+    border-radius: 5px;
+  }
+  .btn-danger-hover:hover:not(:disabled) {
+    color: var(--danger);
+    border-color: #fecaca;
+    background: #fef2f2;
+  }
+  .btn-icon {
+    width: 27px;
+    height: 27px;
+    padding: 0;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .btn-icon:hover {
+    background: var(--bg-hover);
+    border-color: var(--border);
+    color: var(--fg);
+  }
+
+  /* Content Scroll Area */
+  .pane-body {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: auto;
+  }
+
+  /* Data Table */
+  .data-table {
+    width: 100%;
+    min-width: 680px;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  .data-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    height: 35px;
+    padding: 0 12px;
+    background: var(--bg-subtle);
+    border-bottom: 1px solid var(--border);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--fg-muted);
+    text-align: left;
+    white-space: nowrap;
+  }
+  .data-table thead th:first-child { padding-left: 20px; }
+  .data-table thead th:last-child { padding-right: 18px; text-align: right; }
+
+  .data-table tbody tr {
+    border-bottom: 1px solid var(--border-row);
+    transition: background 0.08s;
+  }
+  .data-table tbody tr:hover {
+    background: #fafafa;
+  }
+  .data-table tbody td {
+    height: 58px;
+    padding: 8px 12px;
+    vertical-align: middle;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .data-table tbody td:first-child { padding-left: 20px; }
+  .data-table tbody td:last-child { padding-right: 18px; text-align: right; overflow: visible; }
+
+  /* Table Cells */
+  .env-cell {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+  }
+  .color-bar {
+    width: 3px;
+    height: 28px;
+    border-radius: 1.5px;
+    flex: 0 0 3px;
+  }
+  .env-main {
+    min-width: 0;
+    flex: 1;
+  }
+  .env-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .env-name-btn {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--fg);
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .env-name-btn:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .env-sub {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tag-plain {
+    display: inline-flex;
+    align-items: center;
+    height: 18px;
+    padding: 0 5px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg-subtle);
+    color: var(--fg-muted);
+    font-size: 11px;
+    font-weight: 450;
+    flex-shrink: 0;
+  }
+  .tag-warn {
+    border-color: #fde68a;
+    background: #fffbeb;
+    color: #b45309;
+  }
+  .tag-danger {
+    border-color: #fecaca;
+    background: #fef2f2;
+    color: #dc2626;
+  }
+  .tag-lease {
+    border-color: #bfdbfe;
+    background: #eff6ff;
+    color: #1d4ed8;
+  }
+
+  /* Status Cell */
+  .status-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .dot-on { background: var(--green); }
+  .dot-off { background: #d4d4d8; }
+  .st-on { color: var(--fg); font-weight: 500; }
+  .st-off { color: var(--fg-muted); }
+  .st-tabs { color: var(--fg-muted); font-size: 12px; }
+
+  /* Two-line Spec Cell */
+  .cell-primary {
+    color: var(--fg-2);
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cell-secondary {
+    margin-top: 2px;
+    color: var(--fg-muted);
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Compact Monochrome Switch */
+  .perm-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .switch {
+    position: relative;
+    display: inline-block;
+    width: 30px;
+    height: 17px;
+    flex-shrink: 0;
+  }
+  .switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+    margin: 0;
+  }
+  .switch-track {
+    position: absolute;
+    inset: 0;
+    background: #e4e4e7;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.14s;
+  }
+  .switch-track::before {
+    content: "";
+    position: absolute;
+    width: 13px;
+    height: 13px;
+    left: 2px;
+    top: 2px;
+    background: #ffffff;
+    border-radius: 50%;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+    transition: transform 0.14s;
+  }
+  .switch input:checked + .switch-track {
+    background: var(--accent);
+  }
+  .switch input:checked + .switch-track::before {
+    transform: translateX(13px);
+  }
+
+  .row-actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  /* Empty State */
+  .empty-row td {
+    height: 180px !important;
+    text-align: center !important;
+    color: var(--fg-muted);
+  }
+
+  /* Floating Row Context Menu */
+  .ctx-menu {
+    position: fixed;
+    z-index: 200;
+    min-width: 168px;
+    padding: 4px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    box-shadow: 0 8px 24px rgba(9, 9, 11, 0.08), 0 1px 3px rgba(9, 9, 11, 0.05);
+    display: none;
+  }
+  .ctx-menu.open { display: block; }
+  .ctx-item {
+    width: 100%;
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--fg-2);
+    font-family: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+  }
+  .ctx-item:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .ctx-item.danger { color: var(--danger); }
+  .ctx-item.danger:hover { background: #fef2f2; }
+  .ctx-sep {
+    height: 1px;
+    margin: 4px 0;
+    background: var(--border-row);
+  }
+
+  /* Gateway / API Reference View */
+  .api-view {
+    display: none;
+    padding: 24px;
+    max-width: 980px;
+  }
+  .api-view.active { display: block; }
+  .kv-strip {
+    display: grid;
+    grid-template-columns: 1.05fr 1.45fr 0.75fr 0.85fr;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg-subtle);
+    margin-bottom: 24px;
+  }
+  .kv-cell {
+    padding: 12px 16px;
+    border-right: 1px solid var(--border);
+  }
+  .kv-cell:last-child { border-right: 0; }
+  .kv-k {
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    margin-bottom: 4px;
+  }
+  .kv-v {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sec-block {
+    margin-bottom: 24px;
+  }
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .sec-title {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .sec-desc {
+    margin: 4px 0 12px;
+    font-size: 12.5px;
+    color: var(--fg-muted);
+  }
+  .ep-table {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .ep-table th {
+    height: 32px;
+    padding: 0 12px;
+    background: var(--bg-subtle);
+    border-bottom: 1px solid var(--border);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--fg-muted);
+    text-align: left;
+  }
+  .ep-table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-row);
+    font-size: 12.5px;
+    vertical-align: middle;
+  }
+  .ep-table tr:last-child td { border-bottom: 0; }
+  .mth {
+    display: inline-block;
+    min-width: 42px;
+    text-align: center;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--fg-2);
+  }
+  .route-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* Right Slide-Over Inspector Drawer */
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: rgba(9, 9, 11, 0.22);
+    display: none;
+  }
+  .drawer-backdrop.open { display: block; }
+  .drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 440px;
+    max-width: 100vw;
+    z-index: 101;
+    background: var(--bg-surface);
+    border-left: 1px solid var(--border);
+    box-shadow: -8px 0 28px rgba(9, 9, 11, 0.07);
+    display: flex;
+    flex-direction: column;
+    transform: translateX(100%);
+    transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .drawer.open { transform: translateX(0); }
+  .drawer-head {
+    height: 52px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .drawer-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .drawer-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 20px;
+  }
+  .drawer-foot {
+    height: 56px;
+    padding: 0 20px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  /* Form Elements inside Drawer */
+  .f-sec {
+    padding-bottom: 16px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--border-row);
+  }
+  .f-sec:last-child {
+    border-bottom: 0;
+    margin-bottom: 0;
+    padding-bottom: 0;
+  }
+  .f-sec-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--fg-muted);
+    margin-bottom: 12px;
+  }
+  .f-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .f-row { margin-bottom: 12px; }
+  .f-row:last-child { margin-bottom: 0; }
+  .f-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 5px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--fg-2);
+  }
+  .f-link {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg-muted);
+    font-family: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .f-link:hover { color: var(--fg); }
+
+  .field-input, .field-select {
+    width: 100%;
+    height: 33px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg-surface);
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 12.5px;
+    outline: none;
+    transition: border-color 0.12s;
+  }
+  .field-input.mono { font-family: var(--mono); font-size: 12px; }
+  .field-input:focus, .field-select:focus {
+    border-color: var(--fg-2);
+  }
+  .field-input:disabled {
+    background: var(--bg-subtle);
+    color: var(--fg-muted);
+  }
+  .input-inline {
+    display: flex;
+    gap: 6px;
+  }
+  .proxy-feedback {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--fg-muted);
+    display: none;
+  }
+  .proxy-feedback.show { display: block; }
+  .proxy-feedback.ok { color: #047857; }
+  .proxy-feedback.err { color: var(--danger); }
+
+  /* Color Swatches */
+  .swatches {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .swatch {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    padding: 0;
+    cursor: pointer;
+    position: relative;
+  }
+  .swatch.active {
+    box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 3.5px var(--fg);
+  }
+
+  /* Toggle Rows inside Drawer */
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 0;
+  }
+  .toggle-row-title {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--fg);
+  }
+  .toggle-row-sub {
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    margin-top: 1px;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 300;
+    padding: 8px 14px;
+    border-radius: 6px;
+    background: var(--accent);
+    color: #fafafa;
+    font-size: 12.5px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+    opacity: 0;
+    transform: translateY(6px);
+    pointer-events: none;
+    transition: opacity 0.14s, transform 0.14s;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  @media (max-width: 860px) {
+    .sidebar { width: 168px; flex-basis: 168px; }
+    .search-box { width: 170px; }
+    .kv-strip { grid-template-columns: 1fr 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="sb-brand">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="1.75" y="2.5" width="12.5" height="11" rx="2"/>
+        <line x1="1.75" y1="5.75" x2="14.25" y2="5.75"/>
+      </svg>
+      <span>浏览环境</span>
+    </div>
+
+    <nav class="sb-nav">
+      <div class="sb-group">
+        <div class="sb-group-label">环境列表</div>
+        <button class="nav-item active" data-view="all" onclick="switchView('all')">
+          <span class="nav-left">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="3" rx="0.8"/><rect x="2" y="7" width="12" height="3" rx="0.8"/><rect x="2" y="11.5" width="7.5" height="2" rx="0.6"/></svg>
+            <span>全部环境</span>
+          </span>
+          <span class="nav-count" id="cntAll">0</span>
+        </button>
+        <button class="nav-item" data-view="running" onclick="switchView('running')">
+          <span class="nav-left">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.5"/><polygon points="6.8,5.6 11,8 6.8,10.4" fill="currentColor" stroke="none"/></svg>
+            <span>运行中</span>
+          </span>
+          <span class="nav-count" id="cntRun">0</span>
+        </button>
+        <button class="nav-item" data-view="agent" onclick="switchView('agent')">
+          <span class="nav-left">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M5 5.5h6M5 8.5h6M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z"/></svg>
+            <span>Agent 授权</span>
+          </span>
+          <span class="nav-count" id="cntAgent">0</span>
+        </button>
+      </div>
+
+      <div class="sb-group">
+        <div class="sb-group-label">接入与工具</div>
+        <button class="nav-item" data-view="api" onclick="switchView('api')">
+          <span class="nav-left">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><polyline points="5.5,4.5 2,8 5.5,11.5"/><polyline points="10.5,4.5 14,8 10.5,11.5"/><line x1="9" y1="3" x2="7" y2="13"/></svg>
+            <span>网关接口</span>
+          </span>
+        </button>
+        <a class="nav-item" href="./fp-check" target="_blank" rel="noopener">
+          <span class="nav-left">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.5"/><polyline points="5.5,8.2 7.2,9.9 10.6,6.3"/></svg>
+            <span>本机指纹自检</span>
+          </span>
+          <span class="nav-count"><svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3.5 8.5L8.5 3.5M4.5 3.5h4v4"/></svg></span>
+        </a>
+      </div>
+    </nav>
+
+    <div class="sb-footer">
+      <div class="sb-foot-row">
+        <span>CDP 网关</span>
+        <span class="sb-foot-val mono">:9224</span>
+      </div>
+      <div class="sb-foot-row">
+        <span>默认路由</span>
+        <span class="sb-foot-val mono" id="sbDefaultRoute">-</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <main class="main">
+    <header class="toolbar">
+      <div class="toolbar-left">
+        <h1 class="view-title" id="viewTitle">全部环境</h1>
+        <span class="view-meta" id="viewMeta"></span>
+      </div>
+      <div class="toolbar-right">
+        <label class="search-box" id="searchBoxWrap">
+          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <circle cx="7" cy="7" r="4.6"/>
+            <line x1="10.4" y1="10.4" x2="13.8" y2="13.8"/>
+          </svg>
+          <input id="qInput" class="search-input" type="text" placeholder="搜索名称、ID、备注..." oninput="render()">
+          <kbd class="kbd-hint">/</kbd>
+        </label>
+        <button class="btn" onclick="loadProfiles(true)">刷新</button>
+        <button class="btn btn-primary" onclick="openEditor(null)">新建环境</button>
+      </div>
+    </header>
+
+    <div class="pane-body">
+      <!-- Table View -->
+      <div id="tableView">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>环境</th>
+              <th style="width:126px">状态</th>
+              <th style="width:22%">指纹参数</th>
+              <th style="width:14%">代理网络</th>
+              <th style="width:112px">Agent 权限</th>
+              <th style="width:158px">操作</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+
+      <!-- API / Gateway View -->
+      <div id="apiView" class="api-view">
+        <div class="kv-strip">
+          <div class="kv-cell">
+            <div class="kv-k">网关监听端口</div>
+            <div class="kv-v mono">127.0.0.1:9224</div>
+          </div>
+          <div class="kv-cell">
+            <div class="kv-k">公网接入域名</div>
+            <div class="kv-v mono" id="apiPubUrl">__PUBLIC_GATEWAY_URL__</div>
+          </div>
+          <div class="kv-cell">
+            <div class="kv-k">已授权环境数</div>
+            <div class="kv-v mono" id="apiAuthCnt">0</div>
+          </div>
+          <div class="kv-cell">
+            <div class="kv-k">单地址默认路由</div>
+            <div class="kv-v mono" id="apiDefTarget">-</div>
+          </div>
+        </div>
+
+        <div class="sec-block">
+          <div class="sec-head">
+            <h2 class="sec-title">默认路由目标</h2>
+          </div>
+          <p class="sec-desc">当外部工具固定连接根路径 <span class="mono">/&lt;CDP_TOKEN&gt;</span> 时，网关自动转发至以下已授权环境：</p>
+          <div class="route-bar">
+            <select id="defRouteSelect" class="field-select" style="width:260px"></select>
+            <button class="btn" onclick="saveDefaultRoute()">设为默认路由</button>
+          </div>
+        </div>
+
+        <div class="sec-block">
+          <div class="sec-head">
+            <h2 class="sec-title">HTTP / WebSocket 接入端点</h2>
+          </div>
+          <p class="sec-desc">未开启“Agent 权限”的环境不会出现在发现列表，任何访问请求均直接返回 <span class="mono">403 Forbidden</span>。凭据与代理账密不在接口中暴露。</p>
+          <table class="ep-table">
+            <thead>
+              <tr>
+                <th style="width:76px">方法</th>
+                <th style="width:38%">路径（拼接于 /&lt;CDP_TOKEN&gt; 后）</th>
+                <th>说明</th>
+                <th style="width:74px;text-align:right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="epTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- Row Context Menu -->
+<div id="ctxMenu" class="ctx-menu"></div>
+
+<!-- Slide-Over Inspector / Editor Drawer -->
+<div id="drawerBackdrop" class="drawer-backdrop" onclick="closeEditor()"></div>
+<aside id="drawer" class="drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <h2 class="drawer-title" id="drawerTitle">新建环境</h2>
+    <button class="btn-icon" onclick="closeEditor()" title="关闭 (Esc)">×</button>
+  </div>
+  <form id="envForm" class="drawer-body" onsubmit="submitEditor(event)">
+    <div class="f-sec">
+      <div class="f-sec-title">基本信息</div>
+      <div class="f-grid">
+        <div class="f-row">
+          <label class="f-label" for="fName">环境名称</label>
+          <input id="fName" class="field-input" type="text" required placeholder="例如：工作区 04">
+        </div>
+        <div class="f-row">
+          <label class="f-label" for="fId">环境 ID</label>
+          <input id="fId" class="field-input mono" type="text" placeholder="留空自动分配">
+        </div>
+      </div>
+      <div class="f-row">
+        <label class="f-label">窗口边框标识色</label>
+        <div id="swatchWrap" class="swatches"></div>
+      </div>
+      <div class="f-row">
+        <label class="f-label" for="fNotes">用途备注 <span style="font-weight:400;color:var(--fg-muted)">供人工区分及 Agent 识别用途</span></label>
+        <input id="fNotes" class="field-input" type="text" placeholder="选填，例如：店铺后台巡检 / 数据看板">
+      </div>
+    </div>
+
+    <div class="f-sec">
+      <div class="f-sec-title">浏览器指纹</div>
+      <div class="f-grid">
+        <div class="f-row">
+          <label class="f-label" for="fPlatform">操作系统</label>
+          <select id="fPlatform" class="field-select">
+            <option value="windows">Windows</option>
+            <option value="macos">macOS</option>
+            <option value="linux">Linux</option>
+          </select>
+        </div>
+        <div class="f-row">
+          <label class="f-label" for="fSeed">
+            <span>Fingerprint Seed</span>
+            <button type="button" class="f-link" onclick="rollSeed()">随机生成</button>
+          </label>
+          <input id="fSeed" class="field-input mono" type="number" min="1" max="2147483647" required>
+        </div>
+      </div>
+      <div class="f-grid">
+        <div class="f-row">
+          <label class="f-label" for="fLang">界面语言</label>
+          <input id="fLang" class="field-input mono" type="text" list="langOpts" required placeholder="en-US">
+          <datalist id="langOpts">
+            <option value="en-US"></option>
+            <option value="en-GB"></option>
+            <option value="zh-CN"></option>
+            <option value="ja-JP"></option>
+            <option value="de-DE"></option>
+            <option value="es-ES"></option>
+          </datalist>
+        </div>
+        <div class="f-row">
+          <label class="f-label" for="fTz">时区 (IANA)</label>
+          <input id="fTz" class="field-input mono" type="text" list="tzOpts" required placeholder="UTC">
+          <datalist id="tzOpts">
+            <option value="UTC"></option>
+            <option value="America/New_York"></option>
+            <option value="America/Los_Angeles"></option>
+            <option value="Europe/London"></option>
+            <option value="Europe/Madrid"></option>
+            <option value="Asia/Shanghai"></option>
+            <option value="Asia/Tokyo"></option>
+            <option value="Asia/Singapore"></option>
+          </datalist>
+        </div>
+      </div>
+    </div>
+
+    <div class="f-sec">
+      <div class="f-sec-title">网络代理</div>
+      <div class="f-row">
+        <label class="f-label" for="fProxy">上游代理地址 <span style="font-weight:400;color:var(--fg-muted)">支持 http / socks5 / ss / vless / vmess / trojan / hy2 / tuic，留空直连</span></label>
+        <div class="input-inline">
+          <input id="fProxy" class="field-input mono" type="text" oninput="proxyDirty=true" placeholder="ss://... 或 vless:// / vmess:// / trojan:// / hy2:// / socks5://">
+          <button type="button" class="btn" id="btnProxyTest" onclick="checkProxy()">检测</button>
+        </div>
+        <div id="proxyFeedback" class="proxy-feedback"></div>
+      </div>
+    </div>
+
+    <div class="f-sec">
+      <div class="f-sec-title">权限与启动</div>
+      <div class="toggle-row">
+        <div>
+          <div class="toggle-row-title">允许 Agent 网关控制</div>
+          <div class="toggle-row-sub">开启后可通过受控 CDP 网关发现并连接此环境</div>
+        </div>
+        <label class="switch">
+          <input id="fAgent" type="checkbox">
+          <span class="switch-track"></span>
+        </label>
+      </div>
+      <div class="toggle-row">
+        <div>
+          <div class="toggle-row-title">随容器启动自动运行</div>
+          <div class="toggle-row-sub">容器重启后自动在后台拉起该浏览器窗口</div>
+        </div>
+        <label class="switch">
+          <input id="fAutoStart" type="checkbox">
+          <span class="switch-track"></span>
+        </label>
+      </div>
+    </div>
+  </form>
+  <div class="drawer-foot">
+    <button type="button" class="btn" onclick="closeEditor()">取消</button>
+    <button type="submit" form="envForm" class="btn btn-primary" id="btnSaveEnv">保存</button>
+  </div>
+</aside>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const SWATCH_FALLBACK = [
+  { key: 'blue', hex: '#2563EB', label: '蓝' },
+  { key: 'emerald', hex: '#059669', label: '绿' },
+  { key: 'amber', hex: '#D97706', label: '琥珀' },
+  { key: 'violet', hex: '#7C3AED', label: '紫' },
+  { key: 'rose', hex: '#E11D48', label: '玫红' },
+  { key: 'cyan', hex: '#0891B2', label: '青' },
+  { key: 'indigo', hex: '#4F46E5', label: '靛蓝' },
+  { key: 'teal', hex: '#0D9488', label: '松石' }
+];
+
+const ENDPOINTS = [
+  { m: 'GET', p: '/profiles', d: '列出所有已授权环境（含可用态、活动标签页摘要、租约与挂起状态）' },
+  { m: 'POST', p: '/profiles/claim', d: '池化原子申领空闲已授权环境并返回租约 Capability URL' },
+  { m: 'GET', p: '/profiles/<env_id>', d: '查询单个已授权环境详情、视口尺寸及打开的标签页列表 tabs[]' },
+  { m: 'POST', p: '/profiles/<env_id>/claim', d: '指定环境申领独占或只读巡检租约（另有 /renew、/release）' },
+  { m: 'CDP', p: '/l/<lease_id>/p/<env_id>/json/version', d: '绑定租约直连指定环境 CDP（防并发互踩，支持只读巡检沙箱）' },
+  { m: 'CDP', p: '/p/<env_id>/json/version', d: '按环境 ID 独立直连 CDP（单客户端兼容，空闲态自动放行）' },
+  { m: 'POST', p: '/profiles/<env_id>/handoff', d: '挂起当前环境转人工协同处理（自动置顶红框提醒并冻结 CDP）' },
+  { m: 'POST', p: '/profiles/<env_id>/resume', d: '人工处理完成后恢复环境访问（另有 GET /wait-resume 长轮询）' },
+  { m: 'POST', p: '/profiles/<env_id>/start', d: '启动指定已授权环境（另有 /stop、/restart、/focus、/activate）' }
+];
+
+let state = {
+  profiles: [],
+  palette: SWATCH_FALLBACK,
+  agent_active_id: null,
+  public_gateway_url: ''
+};
+let curView = 'all';
+let editingId = null;
+let proxyDirty = false;
+let pickedColor = 'blue';
+let menuTargetId = null;
+
+function esc(v) {
+  return String(v == null ? '' : v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+async function api(path, opts = {}) {
+  const clean = path.replace(/^\//, '');
+  const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+  const res = await fetch('./' + clean, Object.assign({}, opts, { headers }));
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('请求失败 (' + res.status + ')'));
+  return data;
+}
+
+async function loadProfiles(manual = false) {
+  try {
+    const data = await api('api/profiles', { method: 'GET', headers: {} });
+    state.profiles = data.profiles || [];
+    if (Array.isArray(data.palette) && data.palette.length) state.palette = data.palette;
+    state.agent_active_id = data.agent_active_id || null;
+    if (data.public_gateway_url) state.public_gateway_url = data.public_gateway_url;
+    render();
+    if (manual) toast('列表已刷新');
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function switchView(v) {
+  curView = v;
+  document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.view === v);
+  });
+  const isApi = (v === 'api');
+  document.getElementById('tableView').style.display = isApi ? 'none' : 'block';
+  document.getElementById('apiView').classList.toggle('active', isApi);
+  document.getElementById('searchBoxWrap').style.display = isApi ? 'none' : 'inline-flex';
+  render();
+}
+
+function platLabel(p) {
+  if (p === 'windows') return 'Windows';
+  if (p === 'macos') return 'macOS';
+  if (p === 'linux') return 'Linux';
+  return p || '-';
+}
+
+function render() {
+  const all = state.profiles;
+  const runCnt = all.filter(p => p.running).length;
+  const authList = all.filter(p => p.agent_enabled);
+
+  document.getElementById('cntAll').textContent = all.length;
+  document.getElementById('cntRun').textContent = runCnt;
+  document.getElementById('cntAgent').textContent = authList.length;
+  document.getElementById('sbDefaultRoute').textContent = state.agent_active_id || '未设置';
+
+  const titles = {
+    all: '全部环境',
+    running: '运行中',
+    agent: 'Agent 授权',
+    api: '网关接口'
+  };
+  document.getElementById('viewTitle').textContent = titles[curView] || '全部环境';
+
+  if (curView === 'api') {
+    document.getElementById('viewMeta').textContent = '受控 CDP 协议兼容层';
+    renderApiView(authList);
+    return;
+  }
+
+  const q = (document.getElementById('qInput').value || '').trim().toLowerCase();
+  const rows = all.filter(p => {
+    if (curView === 'running' && !p.running) return false;
+    if (curView === 'agent' && !p.agent_enabled) return false;
+    if (!q) return true;
+    const hay = [p.id, p.name, p.notes, p.platform, p.lang, p.timezone, p.proxy_masked].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+
+  document.getElementById('viewMeta').textContent = rows.length + ' 个环境 · ' + runCnt + ' 个运行中';
+
+  const tbody = document.getElementById('tbody');
+  if (!rows.length) {
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="6">没有符合当前筛选条件的浏览器环境</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = rows.map(p => {
+    const subParts = ['<span class="mono">' + esc(p.id) + '</span>'];
+    if (p.notes) subParts.push(esc(p.notes));
+
+    const tags = [];
+    if (p.protected) tags.push('<span class="tag-plain">主目录</span>');
+    if (p.auto_start) tags.push('<span class="tag-plain">自启</span>');
+    if (p.needs_restart) tags.push('<span class="tag-plain tag-warn">待重启生效</span>');
+    if (p.handoff && p.handoff.state === 'pending') {
+      const hLbl = p.handoff.reason_label ? ('待人工 · ' + p.handoff.reason_label) : '待人工处理';
+      tags.push('<span class="tag-plain tag-danger" title="' + esc(p.handoff.message || hLbl) + '">' + esc(hLbl) + '</span>');
+    } else if (p.availability === 'leased' && p.lease) {
+      tags.push('<span class="tag-plain tag-lease" title="独占租约: ' + esc(p.lease.owner) + '">AI · ' + esc(p.lease.owner) + '</span>');
+    } else if (p.availability === 'verifying') {
+      tags.push('<span class="tag-plain tag-lease">巡检中</span>');
+    }
+
+    const statusHtml = p.running
+      ? '<span class="status-wrap"><span class="dot dot-on"></span><span class="st-on">运行中</span><span class="st-tabs mono">' + (p.tabs_count || 0) + ' 页</span></span>'
+      : '<span class="status-wrap"><span class="dot dot-off"></span><span class="st-off">已停止</span></span>';
+
+    const proxyHtml = p.has_proxy
+      ? '<div class="cell-primary mono" title="' + esc(p.proxy_masked) + '">' + esc(p.proxy_masked) + '</div><div class="cell-secondary">本地中继已挂载</div>'
+      : '<div class="cell-secondary" style="margin-top:0">本机直连</div>';
+
+    const isDef = p.agent_enabled && (p.id === state.agent_active_id);
+    const permHtml =
+      '<div class="perm-wrap">' +
+        '<label class="switch" title="切换 Agent 控制权限">' +
+          '<input type="checkbox" ' + (p.agent_enabled ? 'checked' : '') + ' onchange="togglePerm(\'' + esc(p.id) + '\', this.checked)">' +
+          '<span class="switch-track"></span>' +
+        '</label>' +
+        (isDef ? '<span class="tag-plain">默认</span>' : '') +
+      '</div>';
+
+    const resumeBtn = (p.handoff && p.handoff.state === 'pending')
+      ? '<button class="btn btn-sm btn-primary" onclick="doAct(\'' + esc(p.id) + '\', \'resume\')">完成接管</button>'
+      : '';
+    const actBtns = resumeBtn + (p.running
+      ? '<button class="btn btn-sm" onclick="doAct(\'' + esc(p.id) + '\', \'focus\')">置顶</button>' +
+        '<button class="btn btn-sm btn-danger-hover" onclick="doAct(\'' + esc(p.id) + '\', \'stop\')">停止</button>'
+      : '<button class="btn btn-sm" onclick="doAct(\'' + esc(p.id) + '\', \'start\')">启动</button>');
+
+    return (
+      '<tr>' +
+        '<td>' +
+          '<div class="env-cell">' +
+            '<span class="color-bar" style="background:' + esc(p.color_hex || '#2563EB') + '"></span>' +
+            '<div class="env-main">' +
+              '<div class="env-title-row">' +
+                '<button type="button" class="env-name-btn" onclick="openEditor(\'' + esc(p.id) + '\')">' + esc(p.name) + '</button>' +
+                tags.join('') +
+              '</div>' +
+              '<div class="env-sub">' + subParts.join(' · ') + '</div>' +
+            '</div>' +
+          '</div>' +
+        '</td>' +
+        '<td>' + statusHtml + '</td>' +
+        '<td>' +
+          '<div class="cell-primary">' + esc(platLabel(p.platform)) + ' · <span class="mono">' + esc(p.lang) + '</span></div>' +
+          '<div class="cell-secondary mono">' + esc(p.seed) + ' · ' + esc(p.timezone) + '</div>' +
+        '</td>' +
+        '<td>' + proxyHtml + '</td>' +
+        '<td>' + permHtml + '</td>' +
+        '<td>' +
+          '<div class="row-actions">' +
+            actBtns +
+            '<button type="button" class="btn-icon" onclick="openRowMenu(event, \'' + esc(p.id) + '\')" title="更多操作">···</button>' +
+          '</div>' +
+        '</td>' +
+      '</tr>'
+    );
+  }).join('');
+}
+
+function renderApiView(authList) {
+  document.getElementById('apiAuthCnt').textContent = authList.length + ' / ' + state.profiles.length;
+  document.getElementById('apiDefTarget').textContent = state.agent_active_id || '无';
+  if (state.public_gateway_url) document.getElementById('apiPubUrl').textContent = state.public_gateway_url;
+
+  const sel = document.getElementById('defRouteSelect');
+  if (!authList.length) {
+    sel.innerHTML = '<option value="">当前无已授权环境</option>';
+    sel.disabled = true;
+  } else {
+    sel.disabled = false;
+    sel.innerHTML = authList.map(p =>
+      '<option value="' + esc(p.id) + '"' + (p.id === state.agent_active_id ? ' selected' : '') + '>' +
+      esc(p.name) + ' (' + esc(p.id) + ')' +
+      '</option>'
+    ).join('');
+  }
+
+  document.getElementById('epTbody').innerHTML = ENDPOINTS.map(ep =>
+    '<tr>' +
+      '<td><span class="mth">' + esc(ep.m) + '</span></td>' +
+      '<td class="mono">' + esc(ep.p) + '</td>' +
+      '<td style="color:var(--fg-2)">' + esc(ep.d) + '</td>' +
+      '<td style="text-align:right"><button class="btn btn-sm" onclick="copyText(\'' + esc(ep.p) + '\')">复制</button></td>' +
+    '</tr>'
+  ).join('');
+}
+
+async function copyText(txt) {
+  try {
+    await navigator.clipboard.writeText(txt);
+    toast('已复制: ' + txt);
+  } catch (_) {
+    toast(txt);
+  }
+}
+
+async function saveDefaultRoute() {
+  const val = document.getElementById('defRouteSelect').value;
+  if (!val) return;
+  await doAct(val, 'activate');
+}
+
+async function togglePerm(id, enabled) {
+  try {
+    await api('api/profiles/' + encodeURIComponent(id), {
+      method: 'PATCH',
+      body: JSON.stringify({ agent_enabled: enabled })
+    });
+    toast(enabled ? ('已开启 ' + id + ' 的 Agent 权限') : ('已关闭 ' + id + ' 的 Agent 权限'));
+    await loadProfiles();
+  } catch (e) {
+    toast(e.message);
+    await loadProfiles();
+  }
+}
+
+async function doAct(id, action) {
+  closeRowMenu();
+  const tips = {
+    start: '正在启动 ' + id + '...',
+    stop: '正在停止 ' + id + '...',
+    restart: '正在重启 ' + id + '...',
+    focus: '已置顶 ' + id + ' 窗口',
+    activate: '已将 ' + id + ' 设为默认路由',
+    resume: '已完成接管并恢复 ' + id,
+    'force-release': '已释放 ' + id + ' 的租约锁',
+    'open-check': '已在 ' + id + ' 中打开自检页'
+  };
+  try {
+    if (tips[action]) toast(tips[action]);
+    await api('api/profiles/' + encodeURIComponent(id) + '/' + action, { method: 'POST', body: '{}' });
+    await loadProfiles();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function removeEnv(id) {
+  closeRowMenu();
+  const p = state.profiles.find(x => x.id === id);
+  if (!p) return;
+  if (!confirm('确认永久删除环境“' + p.name + ' (' + id + ')”及其独立缓存与 Cookie 目录？')) return;
+  try {
+    await api('api/profiles/' + encodeURIComponent(id), { method: 'DELETE' });
+    toast('已删除 ' + id);
+    await loadProfiles();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+/* Context Menu */
+function openRowMenu(ev, id) {
+  ev.stopPropagation();
+  const p = state.profiles.find(x => x.id === id);
+  if (!p) return;
+  menuTargetId = id;
+  const menu = document.getElementById('ctxMenu');
+
+  const items = [];
+  items.push('<button class="ctx-item" onclick="closeRowMenu();openEditor(\'' + esc(id) + '\')"><span>编辑配置</span></button>');
+  items.push('<button class="ctx-item" onclick="doAct(\'' + esc(id) + '\', \'open-check\')"><span>打开指纹自检页</span></button>');
+  if (p.handoff && p.handoff.state === 'pending') {
+    items.push('<button class="ctx-item" onclick="doAct(\'' + esc(id) + '\', \'resume\')"><span>完成人工接管</span></button>');
+  }
+  if (p.lease || p.availability === 'verifying') {
+    items.push('<button class="ctx-item" onclick="doAct(\'' + esc(id) + '\', \'force-release\')"><span>强制释放租约</span></button>');
+  }
+  if (p.running) {
+    items.push('<button class="ctx-item" onclick="doAct(\'' + esc(id) + '\', \'restart\')"><span>重启浏览器进程</span></button>');
+  }
+  if (p.agent_enabled && p.id !== state.agent_active_id) {
+    items.push('<button class="ctx-item" onclick="doAct(\'' + esc(id) + '\', \'activate\')"><span>设为默认网关路由</span></button>');
+  }
+  if (!p.protected) {
+    items.push('<div class="ctx-sep"></div>');
+    items.push('<button class="ctx-item danger" onclick="removeEnv(\'' + esc(id) + '\')"><span>删除环境</span></button>');
+  }
+  menu.innerHTML = items.join('');
+  menu.classList.add('open');
+
+  const rect = ev.currentTarget.getBoundingClientRect();
+  const mw = 172;
+  const mh = menu.offsetHeight || 150;
+  let left = rect.right - mw;
+  let top = rect.bottom + 4;
+  if (left < 8) left = 8;
+  if (top + mh > window.innerHeight - 8) top = rect.top - mh - 4;
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+}
+
+function closeRowMenu() {
+  document.getElementById('ctxMenu').classList.remove('open');
+  menuTargetId = null;
+}
+
+/* Drawer Editor */
+function renderSwatches() {
+  const wrap = document.getElementById('swatchWrap');
+  wrap.innerHTML = state.palette.map(c =>
+    '<button type="button" class="swatch' + (c.key === pickedColor ? ' active' : '') + '" ' +
+    'style="background:' + esc(c.hex) + '" title="' + esc(c.label) + '" ' +
+    'onclick="selectSwatch(\'' + esc(c.key) + '\')"></button>'
+  ).join('');
+}
+
+function selectSwatch(k) {
+  pickedColor = k;
+  renderSwatches();
+}
+
+function rollSeed() {
+  document.getElementById('fSeed').value = Math.floor(100000000 + Math.random() * 899999999);
+}
+
+function openEditor(id) {
+  editingId = id;
+  proxyDirty = false;
+  const fb = document.getElementById('proxyFeedback');
+  fb.className = 'proxy-feedback';
+  fb.textContent = '';
+
+  const fId = document.getElementById('fId');
+  if (!id) {
+    document.getElementById('drawerTitle').textContent = '新建环境';
+    const idx = state.profiles.length + 1;
+    document.getElementById('fName').value = '工作区 ' + String(idx).padStart(2, '0');
+    fId.value = '';
+    fId.disabled = false;
+    pickedColor = state.palette[(idx - 1) % state.palette.length].key;
+    document.getElementById('fPlatform').value = 'windows';
+    rollSeed();
+    document.getElementById('fLang').value = 'en-US';
+    document.getElementById('fTz').value = 'UTC';
+    document.getElementById('fProxy').value = '';
+    document.getElementById('fNotes').value = '';
+    document.getElementById('fAgent').checked = false;
+    document.getElementById('fAutoStart').checked = false;
+  } else {
+    const p = state.profiles.find(x => x.id === id);
+    if (!p) return;
+    document.getElementById('drawerTitle').textContent = '编辑环境 · ' + p.id;
+    document.getElementById('fName').value = p.name || '';
+    fId.value = p.id;
+    fId.disabled = true;
+    pickedColor = p.color || 'blue';
+    document.getElementById('fPlatform').value = p.platform || 'windows';
+    document.getElementById('fSeed').value = p.seed;
+    document.getElementById('fLang').value = p.lang || 'en-US';
+    document.getElementById('fTz').value = p.timezone || 'UTC';
+    document.getElementById('fProxy').value = p.proxy_masked || '';
+    document.getElementById('fNotes').value = p.notes || '';
+    document.getElementById('fAgent').checked = !!p.agent_enabled;
+    document.getElementById('fAutoStart').checked = !!p.auto_start;
+  }
+  renderSwatches();
+  document.getElementById('drawerBackdrop').classList.add('open');
+  document.getElementById('drawer').classList.add('open');
+  setTimeout(() => document.getElementById('fName').focus(), 60);
+}
+
+function closeEditor() {
+  document.getElementById('drawerBackdrop').classList.remove('open');
+  document.getElementById('drawer').classList.remove('open');
+  editingId = null;
+  proxyDirty = false;
+}
+
+async function checkProxy() {
+  const raw = document.getElementById('fProxy').value.trim();
+  const fb = document.getElementById('proxyFeedback');
+  const btn = document.getElementById('btnProxyTest');
+  if (!raw) {
+    fb.className = 'proxy-feedback show';
+    fb.textContent = '未填写代理，将使用宿主机网络直连。';
+    return;
+  }
+  btn.disabled = true;
+  fb.className = 'proxy-feedback show';
+  fb.textContent = '正在检测代理连通性...';
+  try {
+    const reqBody = (editingId && !proxyDirty) ? { env_id: editingId } : { proxy: raw };
+    const r = await api('api/test-proxy', { method: 'POST', body: JSON.stringify(reqBody) });
+    if (r.ok) {
+      fb.className = 'proxy-feedback show ok';
+      fb.textContent = '连通正常 · 出口 ' + (r.exit_ip || r.exit_info || '已响应') + ' (' + r.latency_ms + ' ms)';
+    } else {
+      fb.className = 'proxy-feedback show err';
+      fb.textContent = '连接失败：' + (r.error || '未知错误');
+    }
+  } catch (e) {
+    fb.className = 'proxy-feedback show err';
+    fb.textContent = '检测出错：' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function submitEditor(ev) {
+  ev.preventDefault();
+  const payload = {
+    name: document.getElementById('fName').value.trim(),
+    color: pickedColor,
+    platform: document.getElementById('fPlatform').value,
+    seed: Number(document.getElementById('fSeed').value),
+    lang: document.getElementById('fLang').value.trim(),
+    timezone: document.getElementById('fTz').value.trim(),
+    notes: document.getElementById('fNotes').value.trim(),
+    agent_enabled: document.getElementById('fAgent').checked,
+    auto_start: document.getElementById('fAutoStart').checked
+  };
+  if (!editingId || proxyDirty) {
+    payload.proxy = document.getElementById('fProxy').value.trim();
+  }
+  const btn = document.getElementById('btnSaveEnv');
+  btn.disabled = true;
+  try {
+    if (!editingId) {
+      const cid = document.getElementById('fId').value.trim();
+      if (cid) payload.id = cid;
+      await api('api/profiles', { method: 'POST', body: JSON.stringify(payload) });
+      toast('环境已创建');
+    } else {
+      await api('api/profiles/' + encodeURIComponent(editingId), { method: 'PATCH', body: JSON.stringify(payload) });
+      toast('配置已保存');
+    }
+    closeEditor();
+    await loadProfiles();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* Global Listeners & Keyboard Shortcuts */
+document.addEventListener('click', () => closeRowMenu());
+document.addEventListener('keydown', ev => {
+  const tag = (ev.target && ev.target.tagName) || '';
+  const inField = (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT');
+  if (ev.key === 'Escape') {
+    closeRowMenu();
+    closeEditor();
+    if (inField) ev.target.blur();
+  } else if (ev.key === '/' && !inField && curView !== 'api') {
+    ev.preventDefault();
+    document.getElementById('qInput').focus();
+  }
+});
+
+loadProfiles();
+setInterval(() => {
+  if (!editingId && !menuTargetId) loadProfiles();
+}, 4000);
+</script>
+</body>
+</html>
+"""
+
+
+FP_CHECK_HTML = r"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>浏览器指纹参数核验</title>
+<style>
+  :root {
+    --border: #e4e4e7;
+    --border-row: #f1f1f3;
+    --fg: #09090b;
+    --fg-2: #3f3f46;
+    --fg-muted: #71717a;
+    --bg-subtle: #fafafa;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    --mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 36px 24px;
+    background: #ffffff;
+    color: var(--fg);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  .head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding-bottom: 14px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+  }
+  h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--fg-2);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #10b981; }
+  .dot.err { background: #dc2626; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1px solid var(--border);
+  }
+  th, td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-row);
+    text-align: left;
+    vertical-align: top;
+  }
+  tr:last-child th, tr:last-child td { border-bottom: 0; }
+  th {
+    width: 210px;
+    background: var(--bg-subtle);
+    border-right: 1px solid var(--border);
+    color: var(--fg-muted);
+    font-weight: 500;
+    font-size: 12px;
+  }
+  td {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--fg);
+    word-break: break-all;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>浏览器指纹参数核验</h1>
+    <span class="status" id="stWrap"><span class="dot" id="stDot"></span><span id="stTxt">检测中...</span></span>
+  </div>
+  <table><tbody id="tbl"></tbody></table>
+</div>
+<script>
+(async () => {
+  const envParam = new URLSearchParams(location.search).get('env') || '当前实例';
+  const glCanvas = document.createElement('canvas');
+  const gl = glCanvas.getContext('webgl') || glCanvas.getContext('experimental-webgl');
+  let vendor = 'N/A', renderer = 'N/A';
+  if (gl) {
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    vendor = dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+    renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  }
+
+  const c2d = document.createElement('canvas');
+  c2d.width = 240; c2d.height = 48;
+  const ctx = c2d.getContext('2d');
+  ctx.textBaseline = 'top';
+  ctx.font = '15px Arial';
+  ctx.fillStyle = '#2563eb';
+  ctx.fillRect(10, 8, 90, 24);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillText('FP-Canvas-Check-99', 14, 12);
+  const dataUrl = c2d.toDataURL();
+  let hash = 2166136261;
+  for (let i = 0; i < dataUrl.length; i++) {
+    hash ^= dataUrl.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const canvasHash = '0x' + (hash >>> 0).toString(16).padStart(8, '0');
+
+  let rtcCands = [];
+  try {
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    pc.createDataChannel('chk');
+    pc.onicecandidate = e => { if (e.candidate && e.candidate.candidate) rtcCands.push(e.candidate.candidate); };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await new Promise(r => setTimeout(r, 450));
+    pc.close();
+  } catch (_) {}
+
+  const wd = navigator.webdriver;
+  document.getElementById('stDot').className = wd ? 'dot err' : 'dot';
+  document.getElementById('stTxt').textContent = wd ? 'webdriver = true (异常)' : 'webdriver = false (正常)';
+
+  const rows = [
+    ['环境标识', envParam],
+    ['navigator.webdriver', String(navigator.webdriver)],
+    ['navigator.platform', navigator.platform],
+    ['navigator.userAgent', navigator.userAgent],
+    ['硬件并发 / 内存', navigator.hardwareConcurrency + ' Cores / ' + (navigator.deviceMemory || '?') + ' GB'],
+    ['语言列表', navigator.language + ' · ' + JSON.stringify(navigator.languages)],
+    ['时区与本地时间', Intl.DateTimeFormat().resolvedOptions().timeZone + ' · ' + new Date().toISOString()],
+    ['屏幕与色深', screen.width + 'x' + screen.height + ' · colorDepth=' + screen.colorDepth + ' · DPR=' + devicePixelRatio],
+    ['色彩偏好', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'],
+    ['WebGL 渲染器', vendor + ' | ' + renderer],
+    ['Canvas 摘要', canvasHash],
+    ['WebRTC 候选数', rtcCands.length + (rtcCands.length ? ' (请核查)' : ' (未泄露局域网候选)')]
+  ];
+  document.getElementById('tbl').innerHTML = rows.map(([k, v]) => '<tr><th>' + k + '</th><td>' + v + '</td></tr>').join('');
+})();
+</script>
+</body>
+</html>
+"""
+
+
+class AsyncHTTPServer:
+    def __init__(self, mgr: FingerprintManager):
+        self.mgr = mgr
+
+    async def _send_json(self, writer: asyncio.StreamWriter, status: int, data: dict) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        reason = {
+            200: "OK",
+            201: "Created",
+            400: "Bad Request",
+            403: "Forbidden",
+            404: "Not Found",
+            409: "Conflict",
+            423: "Locked",
+            500: "Internal Server Error",
+        }.get(status, "OK")
+        hdr = (
+            f"HTTP/1.1 {status} {reason}\r\n"
+            f"Content-Type: application/json; charset=utf-8\r\n"
+            f"Content-Length: {len(body)}\r\n"
+            f"Cache-Control: no-store\r\n"
+            f"Connection: close\r\n\r\n"
+        ).encode("ascii")
+        writer.write(hdr + body)
+        await writer.drain()
+
+    async def _send_text(self, writer: asyncio.StreamWriter, status: int, ctype: str, text: str) -> None:
+        body = text.encode("utf-8")
+        reason = "OK" if status == 200 else "Error"
+        hdr = (
+            f"HTTP/1.1 {status} {reason}\r\n"
+            f"Content-Type: {ctype}\r\n"
+            f"Content-Length: {len(body)}\r\n"
+            f"Cache-Control: no-store\r\n"
+            f"Connection: close\r\n\r\n"
+        ).encode("ascii")
+        writer.write(hdr + body)
+        await writer.drain()
+
+    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            raw_head = b""
+            while b"\r\n\r\n" not in raw_head and len(raw_head) < 65536:
+                chunk = await asyncio.wait_for(reader.read(4096), timeout=10.0)
+                if not chunk:
+                    return
+                raw_head += chunk
+            sep = raw_head.find(b"\r\n\r\n")
+            if sep == -1:
+                return
+            head_txt = raw_head[:sep].decode("latin-1")
+            body_buf = raw_head[sep + 4 :]
+            lines = head_txt.split("\r\n")
+            parts = lines[0].split(" ", 2)
+            if len(parts) < 2:
+                return
+            method, full_target = parts[0].upper(), parts[1]
+            headers = {}
+            for line in lines[1:]:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    headers[k.strip().lower()] = v.strip()
+            clen = int(headers.get("content-length", "0") or "0")
+            while len(body_buf) < clen and clen <= 1048576:
+                chunk = await asyncio.wait_for(reader.read(min(16384, clen - len(body_buf))), timeout=10.0)
+                if not chunk:
+                    break
+                body_buf += chunk
+            raw_body = body_buf[:clen] if clen else b""
+            parsed = urllib.parse.urlsplit(full_target)
+            path = parsed.path
+
+            if method == "GET" and path in ("/", "/index.html"):
+                rendered_ui = WEB_UI_HTML.replace(
+                    "__PUBLIC_GATEWAY_URL__",
+                    html.escape(PUBLIC_GATEWAY_URL, quote=True),
+                )
+                await self._send_text(writer, 200, "text/html; charset=utf-8", rendered_ui)
+            elif method == "GET" and path == "/fp-check":
+                await self._send_text(writer, 200, "text/html; charset=utf-8", FP_CHECK_HTML)
+            elif method == "GET" and path == "/api/health":
+                run_cnt = sum(1 for rt in self.mgr.runtimes.values() if rt.proc.returncode is None)
+                auth_cnt = sum(1 for p in self.mgr.state.get("profiles", []) if p.get("agent_enabled"))
+                await self._send_json(writer, 200, {
+                    "ok": True,
+                    "total": len(self.mgr.state.get("profiles", [])),
+                    "running": run_cnt,
+                    "agent_authorized": auth_cnt,
+                    "agent_active_id": self.mgr.state.get("agent_active_id") or None,
+                    "handoff_pending": len(self.mgr.handoff_queue),
+                })
+            elif method == "GET" and path == "/api/taskbar":
+                run_cnt = sum(1 for rt in self.mgr.runtimes.values() if rt.proc.returncode is None)
+                tot_cnt = len(self.mgr.state.get("profiles", []))
+                pend_cnt = len(self.mgr.handoff_queue)
+                tb_label = f" 浏览环境  {run_cnt}/{tot_cnt} "
+                if pend_cnt > 0:
+                    tb_label = f" 浏览环境  {run_cnt}/{tot_cnt} · 待人工({pend_cnt}) "
+                await self._send_text(
+                    writer, 200, "text/plain; charset=utf-8",
+                    tb_label,
+                )
+            elif method == "POST" and path == "/api/internal/ws-sync":
+                payload = json.loads(raw_body.decode("utf-8") or "{}")
+                await self._send_json(writer, 200, await self.mgr.sync_ws_presence(payload))
+            elif method == "GET" and path == "/api/profiles":
+                await self._send_json(writer, 200, await self.mgr.serialize_profiles())
+            elif method == "POST" and path == "/api/profiles":
+                payload = json.loads(raw_body.decode("utf-8") or "{}")
+                prof = await self.mgr.create_profile(payload)
+                pub_prof = await self.mgr.serialize_profile(prof, self.mgr.state.get("agent_active_id") or "")
+                await self._send_json(writer, 201, {"ok": True, "profile": pub_prof})
+            elif method == "POST" and path == "/api/test-proxy":
+                payload = json.loads(raw_body.decode("utf-8") or "{}")
+                target_proxy = str(payload.get("proxy") or "").strip()
+                ref_eid = str(payload.get("env_id") or "").strip()
+                if (not target_proxy or "://***" in target_proxy) and ref_eid:
+                    ref_prof = self.mgr.find_profile(ref_eid)
+                    if not ref_prof:
+                        raise KeyError(f"工作区 '{ref_eid}' 不存在")
+                    target_proxy = str(ref_prof.get("proxy") or "").strip()
+                res = await test_proxy_connectivity(target_proxy)
+                await self._send_json(writer, 200, res)
+            elif method == "POST" and path == "/api/panel/open":
+                ok = await self.mgr.open_panel_window()
+                await self._send_json(writer, 200, {"ok": ok})
+            # Legacy internal routes + Agent permission-enforced routes
+            elif method == "GET" and path == "/api/ensure-active":
+                await self._send_json(writer, 200, await self.mgr.ensure_active())
+            elif method == "GET" and path.startswith("/api/ensure-running/"):
+                eid = urllib.parse.unquote(path[len("/api/ensure-running/") :].strip("/"))
+                await self._send_json(writer, 200, await self.mgr.ensure_running(eid))
+            elif method == "POST" and path == "/api/agent/authorize-cdp":
+                payload = json.loads(raw_body.decode("utf-8") or "{}")
+                res = await self.mgr.agent_authorize_cdp(
+                    payload.get("env_id") or None,
+                    payload.get("lease_id") or headers.get("x-lease-id") or None,
+                )
+                await self._send_json(writer, 200, res)
+            elif method == "GET" and path == "/api/agent/profiles":
+                await self._send_json(writer, 200, await self.mgr.agent_list_profiles())
+            elif method == "POST" and path == "/api/agent/profiles/claim":
+                payload = json.loads(raw_body.decode("utf-8") or "{}")
+                if headers.get("x-lease-id") and "lease_id" not in payload:
+                    payload["lease_id"] = headers["x-lease-id"]
+                await self._send_json(writer, 200, await self.mgr.agent_claim_profile(None, payload))
+            elif method == "GET" and path == "/api/agent/ensure-active":
+                await self._send_json(writer, 200, await self.mgr.agent_ensure_active(headers.get("x-lease-id")))
+            elif method == "GET" and path.startswith("/api/agent/ensure-running/"):
+                eid = urllib.parse.unquote(path[len("/api/agent/ensure-running/") :].strip("/"))
+                await self._send_json(writer, 200, await self.mgr.agent_ensure_running(eid, headers.get("x-lease-id")))
+            elif path.startswith("/api/agent/profiles/"):
+                rest = [urllib.parse.unquote(s) for s in path[len("/api/agent/profiles/") :].strip("/").split("/") if s]
+                if len(rest) == 1 and method == "GET":
+                    await self._send_json(writer, 200, await self.mgr.agent_get_profile(rest[0]))
+                elif len(rest) == 2 and method == "GET" and rest[1] == "wait-resume":
+                    qmap = urllib.parse.parse_qs(parsed.query)
+                    seq_val = int((qmap.get("seq") or ["0"])[0] or 0)
+                    tmo_val = float((qmap.get("timeout") or ["25"])[0] or 25.0)
+                    await self._send_json(writer, 200, await self.mgr.agent_wait_resume(rest[0], seq=seq_val, timeout_sec=tmo_val))
+                elif len(rest) == 2 and method == "POST":
+                    payload = json.loads(raw_body.decode("utf-8") or "{}")
+                    res = await self.mgr.agent_profile_action(rest[0], rest[1], payload, headers.get("x-lease-id"))
+                    await self._send_json(writer, 200, res)
+                else:
+                    await self._send_json(writer, 404, {"error": "路由不存在"})
+            elif path.startswith("/api/profiles/"):
+                rest = [urllib.parse.unquote(s) for s in path[len("/api/profiles/") :].strip("/").split("/") if s]
+                if len(rest) == 1 and method == "GET":
+                    prof = self.mgr.find_profile(rest[0])
+                    if not prof:
+                        raise KeyError(f"工作区 '{rest[0]}' 不存在")
+                    await self._send_json(writer, 200, await self.mgr.serialize_profile(prof, self.mgr.state.get("agent_active_id") or "", include_tabs=True))
+                elif len(rest) == 1 and method in ("PATCH", "PUT"):
+                    payload = json.loads(raw_body.decode("utf-8") or "{}")
+                    prof = await self.mgr.update_profile(rest[0], payload)
+                    pub_prof = await self.mgr.serialize_profile(prof, self.mgr.state.get("agent_active_id") or "")
+                    await self._send_json(writer, 200, {"ok": True, "profile": pub_prof})
+                elif len(rest) == 1 and method == "DELETE":
+                    await self.mgr.delete_profile(rest[0])
+                    await self._send_json(writer, 200, {"ok": True})
+                elif len(rest) == 2 and method == "POST":
+                    eid, action = rest
+                    if action == "start":
+                        await self.mgr.start_profile(eid, focus_window=True)
+                        await self._send_json(writer, 200, {"ok": True})
+                    elif action == "stop":
+                        await self.mgr.stop_profile(eid)
+                        await self._send_json(writer, 200, {"ok": True})
+                    elif action == "restart":
+                        await self.mgr.restart_profile(eid)
+                        await self._send_json(writer, 200, {"ok": True})
+                    elif action == "focus":
+                        focused = await self.mgr.focus_profile_window(eid)
+                        await self._send_json(writer, 200, {"ok": focused})
+                    elif action == "activate":
+                        res = await self.mgr.activate_for_agent(eid, auto_start=True, allow_auto_grant=True)
+                        await self._send_json(writer, 200, res)
+                    elif action == "resume":
+                        res = await self.mgr.admin_resume_profile(eid)
+                        await self._send_json(writer, 200, res)
+                    elif action == "handoff":
+                        payload = json.loads(raw_body.decode("utf-8") or "{}")
+                        res = await self.mgr.admin_handoff_profile(eid, payload)
+                        await self._send_json(writer, 200, res)
+                    elif action == "force-release":
+                        res = await self.mgr.admin_force_release(eid)
+                        await self._send_json(writer, 200, res)
+                    elif action == "open-check":
+                        res = await self.mgr.open_check_tab(eid)
+                        await self._send_json(writer, 200, res)
+                    else:
+                        await self._send_json(writer, 404, {"error": f"未知动作: {action}"})
+                else:
+                    await self._send_json(writer, 404, {"error": "路由不存在"})
+            else:
+                await self._send_json(writer, 404, {"error": "Not Found"})
+        except PermissionError as exc:
+            await self._send_json(writer, 403, {"ok": False, "error": str(exc), "error_code": "FORBIDDEN"})
+        except KeyError as exc:
+            await self._send_json(writer, 404, {"ok": False, "error": str(exc).strip("'"), "error_code": "NOT_FOUND"})
+        except ValueError as exc:
+            await self._send_json(writer, 400, {"ok": False, "error": str(exc), "error_code": "BAD_REQUEST"})
+        except ConflictError as exc:
+            await self._send_json(writer, 409, {"ok": False, "error": str(exc), "error_code": exc.error_code, **exc.extra})
+        except LockedError as exc:
+            await self._send_json(writer, 423, {"ok": False, "error": str(exc), "error_code": exc.error_code, **exc.extra})
+        except Exception as exc:
+            log(f"HTTP 处理异常: {exc}")
+            await self._send_json(writer, 500, {"ok": False, "error": str(exc)})
+        finally:
+            try:
+                if not writer.is_closing():
+                    writer.close()
+            except Exception:
+                pass
+
+
+async def main() -> int:
+    mgr = FingerprintManager()
+    mgr.load_or_init_state()
+
+    loop = asyncio.get_running_loop()
+    stop_event = asyncio.Event()
+
+    def _on_signal(sig_name: str):
+        log(f"捕获信号 {sig_name}")
+        stop_event.set()
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, _on_signal, sig.name)
+
+    http_srv = AsyncHTTPServer(mgr)
+    server = await asyncio.start_server(http_srv.handle, host=MANAGER_HOST, port=MANAGER_PORT, reuse_address=True)
+    log(f"工作台 HTTP 服务已监听 {MANAGER_HOST}:{MANAGER_PORT}")
+    decor_task = asyncio.create_task(mgr.run_decor_loop())
+
+    for prof in mgr.state.get("profiles", []):
+        if prof.get("auto_start"):
+            try:
+                await mgr.start_profile(prof["id"], focus_window=(prof["id"] == mgr.state.get("agent_active_id")))
+            except Exception as exc:
+                log(f"自动启动工作区 {prof['id']} 失败: {exc}")
+
+    await stop_event.wait()
+    decor_task.cancel()
+    server.close()
+    await server.wait_closed()
+    await mgr.shutdown_all()
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(asyncio.run(main()))
+    except KeyboardInterrupt:
+        sys.exit(0)

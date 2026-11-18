@@ -1,0 +1,70 @@
+services:
+  fp-browser:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: fp-browser:latest
+    container_name: fp-browser
+    restart: unless-stopped
+    shm_size: 1g
+    environment:
+      FP_SEED: "${FP_SEED:-10042001}"
+      FP_PLATFORM: "${FP_PLATFORM:-windows}"
+      FP_LANG: "${FP_LANG:-en-US}"
+      FP_TIMEZONE: "${FP_TIMEZONE:-UTC}"
+      SCREEN_SIZE: "${SCREEN_SIZE:-1920,1080}"
+      GL_BACKEND: "${GL_BACKEND:-gl}"
+      TLS_CN: "${TLS_CN:-fp-browser.local}"
+      RDP_USER: "${RDP_USER:-admin}"
+      RDP_PASSWORD: "${RDP_PASSWORD:?Please set RDP_PASSWORD in .env}"
+      VNC_PASSWORD: "${VNC_PASSWORD:?Please set VNC_PASSWORD in .env}"
+      CDP_TOKEN: "${CDP_TOKEN:?Please set CDP_TOKEN in .env}"
+      PUBLIC_GATEWAY_URL: "${PUBLIC_GATEWAY_URL:-https://your-cdp-domain.example.com}"
+    ports:
+      - "0.0.0.0:${RDP_PORT:-53389}:3389"
+      - "127.0.0.1:${NOVNC_PORT:-6081}:6080"
+      - "127.0.0.1:${GATEWAY_PORT:-9224}:9224"
+      - "127.0.0.1:${PANEL_PORT:-9300}:9300"
+    volumes:
+      - ./profile:/profile
+    security_opt:
+      - no-new-privileges:true
+    ulimits:
+      core: 0
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "200m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:9300/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  fp-gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    image: fp-gateway:latest
+    container_name: fp-gateway
+    restart: unless-stopped
+    network_mode: "service:fp-browser"
+    depends_on:
+      fp-browser:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "200m"
+        max-file: "5"
+    environment:
+      MANAGER_BASE: "http://127.0.0.1:9300"
+      CDP_UPSTREAM: "http://127.0.0.1:19201"
+      PORT: "9224"
+      CDP_TOKEN: "${CDP_TOKEN:?Please set CDP_TOKEN in .env}"
+      PUBLIC_GATEWAY_URL: "${PUBLIC_GATEWAY_URL:-https://your-cdp-domain.example.com}"
+      PUBLIC_WS_BASE: "${PUBLIC_WS_BASE:-}"
