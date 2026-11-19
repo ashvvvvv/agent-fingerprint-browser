@@ -18,7 +18,7 @@ services:
       ENABLE_NOVNC: "${ENABLE_NOVNC:-true}"
       RDP_USER: "${RDP_USER:-admin}"
       RDP_PASSWORD: "${RDP_PASSWORD:?Please set RDP_PASSWORD in .env}"
-      VNC_PASSWORD: "${VNC_PASSWORD:?Please set VNC_PASSWORD in .env}"
+      VNC_PASSWORD: "${VNC_PASSWORD:-}"
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Please set ADMIN_PASSWORD in .env}"
       MANAGER_INTERNAL_TOKEN: "${MANAGER_INTERNAL_TOKEN:?Please set MANAGER_INTERNAL_TOKEN in .env}"
       CDP_TOKEN: "${CDP_TOKEN:?Please set CDP_TOKEN in .env}"

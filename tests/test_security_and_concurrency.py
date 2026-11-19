@@ -10,6 +10,13 @@ Covers all mandatory verification scenarios using deterministic asyncio primitiv
      broken config / fixed-port failure automatic rollback to proxy A, unexpected
      sing-box exit detection, concurrent PATCH serialization, atomic validation) (Section 4.7).
   3. All 11 multi-agent Swarm & MCP concurrency race conditions (Section 5.8).
+  4. Round-2 targeted race & fail-closed regression tests (T1..T6):
+     - T1: apply_immediately=True three failure-compensation rollbacks (direct->B, A->B, Chrome crash/timeout).
+     - T2: apply_immediately=True precheck-window new lease race protection (409 ENV_ACTIVE_LEASE).
+     - T3: Cold-start >5s sync_ws_presence preservation across acquiring & handshaking phases.
+     - T4: ENABLE_NOVNC=false Compose parsing without VNC_PASSWORD requirement.
+     - T5: Gateway empty/whitespace CDP_TOKEN startup fail-closed enforcement.
+     - T6: Unleased CDP HTTP write mutual exclusion against active implicit WS & concurrent HTTP writes.
 """
 
 from __future__ import annotations
@@ -17,12 +24,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import builtins
+import copy
 import functools
 import importlib
 import io
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
@@ -252,6 +261,11 @@ class FakeChromeInstance:
         self.click_count = 0
         self.clicked_points: list[tuple[float, float]] = []
         self.action_gate: tuple[asyncio.Event, asyncio.Event] | None = None
+        self.http_new_gate: tuple[asyncio.Event, asyncio.Event] | None = None
+        self.ws_handshake_gate: tuple[asyncio.Event, asyncio.Event] | None = None
+        self.new_tab_count = 0
+        self.closed_targets: list[str] = []
+        self.activated_targets: list[str] = []
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
         self._ws_seq = 0
@@ -263,6 +277,8 @@ class FakeChromeInstance:
         app.router.add_get("/json/list", self._handle_list)
         app.router.add_get("/json", self._handle_list)
         app.router.add_route("*", "/json/new", self._handle_new)
+        app.router.add_route("*", "/json/close/{target_id:.*}", self._handle_close)
+        app.router.add_route("*", "/json/activate/{target_id:.*}", self._handle_activate)
         app.router.add_get("/devtools/{tail:.*}", self._handle_ws)
         self._runner = web.AppRunner(app)
         await self._runner.setup()
@@ -299,8 +315,30 @@ class FakeChromeInstance:
         ])
 
     async def _handle_new(self, request: web.Request) -> web.Response:
+        gate = self.http_new_gate
+        if gate is not None:
+            entered_ev, release_ev = gate
+            entered_ev.set()
+            await release_ev.wait()
+        self.new_tab_count += 1
         target_u = request.query_string or "about:blank"
-        return web.json_response({"id": "page-check", "type": "page", "url": target_u, "title": "Check"})
+        return web.json_response({
+            "id": f"page-new-{self.new_tab_count}",
+            "type": "page",
+            "url": target_u,
+            "title": "Check",
+            "webSocketDebuggerUrl": f"ws://127.0.0.1:{self.cdp_port}/devtools/page/page-new-{self.new_tab_count}",
+        })
+
+    async def _handle_close(self, request: web.Request) -> web.Response:
+        tid = str(request.match_info.get("target_id") or "")
+        self.closed_targets.append(tid)
+        return web.Response(status=200, text="Target is closing", content_type="text/plain")
+
+    async def _handle_activate(self, request: web.Request) -> web.Response:
+        tid = str(request.match_info.get("target_id") or "")
+        self.activated_targets.append(tid)
+        return web.Response(status=200, text="Target activated", content_type="text/plain")
 
     def _build_dom_and_ax(self) -> tuple[dict[str, Any], dict[str, Any]]:
         ax_nodes = [
@@ -393,6 +431,11 @@ class FakeChromeInstance:
         return {"nodes": ax_nodes}, snap
 
     async def _handle_ws(self, request: web.Request) -> web.WebSocketResponse:
+        hs_gate = self.ws_handshake_gate
+        if hs_gate is not None:
+            entered_ev, release_ev = hs_gate
+            entered_ev.set()
+            await release_ev.wait()
         ws = web.WebSocketResponse(max_msg_size=0)
         await ws.prepare(request)
         self._open_ws.add(ws)
@@ -526,6 +569,8 @@ class ClusterTestEnv:
         self.singbox = FakeSingBoxCluster()
         self.chromes: dict[int, FakeChromeInstance] = {}
         self.chrome_procs: dict[int, FakeAsyncProcess] = {}
+        self.fail_next_chrome_mode: str | None = None
+        self.next_chrome_ws_handshake_gate: tuple[asyncio.Event, asyncio.Event] | None = None
 
         self._patches: list[Any] = []
         self.fp_manager: Any = None
@@ -656,7 +701,24 @@ class ClusterTestEnv:
                 prev_inst = self.chromes.pop(cdp_port, None)
                 if prev_inst is not None:
                     await prev_inst.stop()
+                fail_mode = self.fail_next_chrome_mode
+                if fail_mode is not None:
+                    self.fail_next_chrome_mode = None
+                    if fail_mode == "exit":
+                        proc = FakeAsyncProcess(
+                            initial_returncode=1,
+                            stderr_bytes=b"Simulated Chromium immediate startup crash\n",
+                        )
+                        self.chrome_procs[cdp_port] = proc
+                        return proc
+                    if fail_mode == "unready":
+                        proc = FakeAsyncProcess()
+                        self.chrome_procs[cdp_port] = proc
+                        return proc
                 inst = FakeChromeInstance(cdp_port, str_args, spawned_env=kwargs.get("env"))
+                if self.next_chrome_ws_handshake_gate is not None:
+                    inst.ws_handshake_gate = self.next_chrome_ws_handshake_gate
+                    self.next_chrome_ws_handshake_gate = None
                 await inst.start()
                 self.chromes[cdp_port] = inst
 
@@ -1725,6 +1787,679 @@ async def test_5_8_races_5_7_8_9_10_11_gateway_and_manager_races() -> None:
                 asyncio.gather(*(_lifecycle_hammer(i) for i in range(12))),
                 timeout=15.0,
             )
+
+
+# ===========================================================================
+# 4. Round-2 Targeted Regression Suite (T1 .. T6)
+# ===========================================================================
+
+@_async_test
+async def test_r2_t1_apply_immediately_failure_compensation_rollbacks() -> None:
+    """T1: apply_immediately=True three failure-compensation rollbacks (direct->B, A->B, Chrome crash/timeout)."""
+    async with ClusterTestEnv() as env:
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin:
+            csrf = await env.admin_login(admin)
+            hdr = {"X-CSRF-Token": csrf}
+            relay_port_01 = 19201 + 1000
+
+            # --- T1(a): Running Direct -> Proxy B (apply_immediately=True) with fixed relay_port failure ---
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={
+                    "proxy": "",
+                    "seed": 111001,
+                    "platform": "windows",
+                    "lang": "en-US",
+                    "timezone": "UTC",
+                    "notes": "orig-direct",
+                    "agent_enabled": True,
+                },
+                headers=hdr,
+            ) as r_init:
+                assert r_init.status == 200
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-01/start", json={}, headers=hdr) as r_st:
+                assert r_st.status == 200
+
+            snap_direct = copy.deepcopy(env.mgr.find_profile("env-01"))
+            assert env.chromes[19201].proxy_arg == ""
+            assert relay_port_01 not in env.singbox.listeners
+
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={
+                    "proxy": PROXY_FAIL_FIXED_PORT,
+                    "seed": 999001,
+                    "platform": "macos",
+                    "lang": "ja-JP",
+                    "timezone": "Asia/Tokyo",
+                    "notes": "dirty-direct-to-b",
+                    "agent_enabled": False,
+                    "apply_immediately": True,
+                },
+                headers=hdr,
+            ) as r_fail_a:
+                assert r_fail_a.status >= 500, f"Expected failure status on fixed-port startup error, got {r_fail_a.status}"
+                err_a = await r_fail_a.json()
+                assert "回滚" in str(err_a.get("error") or ""), f"Expected rollback notice in error: {err_a}"
+
+            # Config on memory and disk MUST roll back to direct, and workspace MUST auto-recover running!
+            assert env.mgr.find_profile("env-01") == snap_direct
+            disk_a = next(
+                p for p in json.loads(env.fp_manager.PROFILES_FILE.read_text(encoding="utf-8"))["profiles"] if p["id"] == "env-01"
+            )
+            assert disk_a == snap_direct
+            rt_after_a = env.mgr.runtimes.get("env-01")
+            assert rt_after_a is not None and rt_after_a.proc.returncode is None
+            assert rt_after_a.launched_proxy == ""
+            assert env.chromes[19201].proxy_arg == ""
+            assert relay_port_01 not in env.singbox.listeners
+            async with admin.get(f"{env.mgr_base}/api/profiles/env-01") as r_get_a:
+                p_after_a = await r_get_a.json()
+                assert p_after_a["running"] is True
+                assert p_after_a["needs_restart"] is False
+
+            # --- T1(b): Running Proxy A -> Proxy B (apply_immediately=True) with fixed relay_port failure ---
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={
+                    "proxy": PROXY_A,
+                    "seed": 222002,
+                    "platform": "linux",
+                    "lang": "en-US",
+                    "timezone": "UTC",
+                    "notes": "orig-proxy-a",
+                    "agent_enabled": True,
+                    "apply_immediately": True,
+                },
+                headers=hdr,
+            ) as r_to_a:
+                assert r_to_a.status == 200
+
+            snap_proxy_a = copy.deepcopy(env.mgr.find_profile("env-01"))
+            assert env.singbox.upstream_by_port.get(relay_port_01) == "proxy-a.example.test"
+            assert env.chromes[19201].proxy_arg == f"http://127.0.0.1:{relay_port_01}"
+
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={
+                    "proxy": PROXY_FAIL_FIXED_PORT,
+                    "seed": 888002,
+                    "platform": "windows",
+                    "notes": "dirty-a-to-b",
+                    "apply_immediately": True,
+                },
+                headers=hdr,
+            ) as r_fail_b:
+                assert r_fail_b.status >= 500
+                err_b = await r_fail_b.json()
+                assert "回滚" in str(err_b.get("error") or "")
+
+            assert env.mgr.find_profile("env-01") == snap_proxy_a
+            disk_b = next(
+                p for p in json.loads(env.fp_manager.PROFILES_FILE.read_text(encoding="utf-8"))["profiles"] if p["id"] == "env-01"
+            )
+            assert disk_b == snap_proxy_a
+            assert relay_port_01 in env.singbox.listeners
+            assert env.singbox.upstream_by_port.get(relay_port_01) == "proxy-a.example.test"
+            rt_after_b = env.mgr.runtimes.get("env-01")
+            assert rt_after_b is not None and rt_after_b.proc.returncode is None
+            assert rt_after_b.launched_proxy == PROXY_A
+            assert env.chromes[19201].proxy_arg == f"http://127.0.0.1:{relay_port_01}"
+            async with admin.get(f"{env.mgr_base}/api/profiles/env-01") as r_get_b:
+                p_after_b = await r_get_b.json()
+                assert p_after_b["running"] is True
+                assert p_after_b["needs_restart"] is False
+                assert p_after_b.get("proxy_apply_status") == "applied"
+
+            # --- T1(c): Running apply_immediately=True with new Chromium process exit AND CDP readiness timeout ---
+            # (c1) New Chromium exits immediately with non-zero code
+            env.fail_next_chrome_mode = "exit"
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={
+                    "proxy": PROXY_B,
+                    "seed": 777003,
+                    "platform": "macos",
+                    "lang": "ja-JP",
+                    "timezone": "Asia/Tokyo",
+                    "notes": "crash-chrome-c1",
+                    "agent_enabled": False,
+                    "apply_immediately": True,
+                },
+                headers=hdr,
+            ) as r_fail_c1:
+                assert r_fail_c1.status >= 500
+                err_c1 = await r_fail_c1.json()
+                assert "回滚" in str(err_c1.get("error") or "")
+
+            assert env.mgr.find_profile("env-01") == snap_proxy_a
+            disk_c1 = next(
+                p for p in json.loads(env.fp_manager.PROFILES_FILE.read_text(encoding="utf-8"))["profiles"] if p["id"] == "env-01"
+            )
+            assert disk_c1 == snap_proxy_a
+            assert env.singbox.upstream_by_port.get(relay_port_01) == "proxy-a.example.test"
+            rt_after_c1 = env.mgr.runtimes.get("env-01")
+            assert rt_after_c1 is not None and rt_after_c1.proc.returncode is None
+            assert rt_after_c1.launched_proxy == PROXY_A
+            assert rt_after_c1.launched_seed == 222002
+
+            # (c2) New Chromium hangs without opening CDP port -> deterministic CDP readiness timeout
+            real_mono_fn = time.monotonic
+            orig_probe_cdp = env.mgr._probe_cdp
+            clock_jump = [0.0]
+            hung_procs: list[FakeAsyncProcess] = []
+            fake_time_c2 = mock.MagicMock(wraps=time)
+            fake_time_c2.monotonic.side_effect = lambda: real_mono_fn() + clock_jump[0]
+
+            async def _fast_timeout_probe(port: int) -> tuple[bool, Any]:
+                ready, data = await orig_probe_cdp(port)
+                if not ready and port == 19201 and port not in env.chromes:
+                    if env.chrome_procs.get(19201) is not None:
+                        hung_procs.append(env.chrome_procs[19201])
+                    clock_jump[0] += 19.0
+                return ready, data
+
+            env.fail_next_chrome_mode = "unready"
+            with mock.patch.object(env.fp_manager, "time", fake_time_c2), mock.patch.object(
+                env.mgr, "_probe_cdp", side_effect=_fast_timeout_probe
+            ):
+                async with admin.patch(
+                    f"{env.mgr_base}/api/profiles/env-01",
+                    json={
+                        "proxy": "",
+                        "seed": 777004,
+                        "notes": "timeout-chrome-c2",
+                        "apply_immediately": True,
+                    },
+                    headers=hdr,
+                ) as r_fail_c2:
+                    assert r_fail_c2.status >= 500
+                    err_c2 = await r_fail_c2.json()
+                    assert "超时" in str(err_c2.get("error") or "")
+                    assert "回滚" in str(err_c2.get("error") or "")
+
+            assert hung_procs and hung_procs[0].returncode is not None, "Hung Chromium process was not killed on timeout!"
+            assert env.mgr.find_profile("env-01") == snap_proxy_a
+            assert env.singbox.upstream_by_port.get(relay_port_01) == "proxy-a.example.test"
+            rt_after_c2 = env.mgr.runtimes.get("env-01")
+            assert rt_after_c2 is not None and rt_after_c2.proc.returncode is None
+            assert rt_after_c2.launched_proxy == PROXY_A
+            assert env.chromes[19201].proxy_arg == f"http://127.0.0.1:{relay_port_01}"
+
+
+@_async_test
+async def test_r2_t2_apply_immediately_precheck_window_lease_race_protection() -> None:
+    """T2: Lease claimed during update_profile(..., apply_immediately=True) async precheck returns 409 ENV_ACTIVE_LEASE."""
+    async with ClusterTestEnv() as env:
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin, aiohttp.ClientSession() as agent:
+            csrf = await env.admin_login(admin)
+            hdr = {"X-CSRF-Token": csrf}
+
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={"proxy": PROXY_A, "seed": 310001, "notes": "protected-cfg", "agent_enabled": True},
+                headers=hdr,
+            ) as r:
+                assert r.status == 200
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-01/start", json={}, headers=hdr) as r:
+                assert r.status == 200
+
+            orig_pid = env.mgr.runtimes["env-01"].proc.pid
+            orig_prof = copy.deepcopy(env.mgr.find_profile("env-01"))
+            orig_probe_ephemeral = env.fp_manager.SingBoxRelay.probe_ephemeral_startup
+
+            # Helper to park update_profile deterministically inside probe_ephemeral_startup
+            for usage_mode in ("exclusive", "readonly", "implicit"):
+                precheck_entered = asyncio.Event()
+                precheck_release = asyncio.Event()
+
+                async def _gated_probe(proxy_url: str) -> None:
+                    await orig_probe_ephemeral(proxy_url)
+                    precheck_entered.set()
+                    await precheck_release.wait()
+
+                with mock.patch.object(
+                    env.fp_manager.SingBoxRelay,
+                    "probe_ephemeral_startup",
+                    side_effect=_gated_probe,
+                ):
+                    patch_task = asyncio.create_task(
+                        admin.patch(
+                            f"{env.mgr_base}/api/profiles/env-01",
+                            json={
+                                "proxy": PROXY_B,
+                                "seed": 919191,
+                                "notes": f"tampered-{usage_mode}",
+                                "apply_immediately": True,
+                            },
+                            headers=hdr,
+                        )
+                    )
+                    await asyncio.wait_for(precheck_entered.wait(), timeout=5.0)
+
+                    lease_id = ""
+                    imp_ws: aiohttp.ClientWebSocketResponse | None = None
+                    if usage_mode in ("exclusive", "readonly"):
+                        async with agent.post(
+                            f"{env.gw_cdp_base}/profiles/env-01/claim",
+                            json={"owner": f"race-agent-{usage_mode}", "mode": usage_mode},
+                        ) as r_claim:
+                            assert r_claim.status == 200
+                            lease_id = (await r_claim.json())["lease_id"]
+                    else:
+                        imp_ws = await agent.ws_connect(
+                            f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/p/env-01/devtools/browser/fake"
+                        )
+
+                    # Release update_profile from precheck -> MUST reject with 409 ENV_ACTIVE_LEASE!
+                    precheck_release.set()
+                    resp_patch = await patch_task
+                    async with resp_patch:
+                        assert resp_patch.status == 409, f"Expected 409 for {usage_mode}, got {resp_patch.status}"
+                        err_body = await resp_patch.json()
+                        assert err_body.get("error_code") == "ENV_ACTIVE_LEASE"
+
+                    # Browser PID, running state, config, and Agent lease/WS MUST be 100% intact!
+                    assert env.mgr.runtimes["env-01"].proc.pid == orig_pid
+                    assert env.mgr.runtimes["env-01"].proc.returncode is None
+                    assert env.mgr.find_profile("env-01") == orig_prof
+
+                    if usage_mode == "exclusive":
+                        assert env.mgr.exclusive_leases["env-01"]["lease_id"] == lease_id
+                        async with agent.get(f"{env.gw_cdp_base}/l/{lease_id}/p/env-01/json/version") as r_v:
+                            assert r_v.status == 200
+                        async with agent.post(
+                            f"{env.gw_cdp_base}/profiles/env-01/release",
+                            json={"lease_id": lease_id},
+                        ) as r_rel:
+                            assert r_rel.status == 200
+                    elif usage_mode == "readonly":
+                        assert lease_id in env.mgr.readonly_leases["env-01"]
+                        async with agent.get(f"{env.gw_cdp_base}/l/{lease_id}/p/env-01/json/version") as r_v:
+                            assert r_v.status == 200
+                        async with agent.post(
+                            f"{env.gw_cdp_base}/profiles/env-01/release",
+                            json={"lease_id": lease_id},
+                        ) as r_rel:
+                            assert r_rel.status == 200
+                    else:
+                        assert imp_ws is not None
+                        await imp_ws.send_json({"id": 77, "method": "Browser.getVersion"})
+                        ws_reply = await asyncio.wait_for(imp_ws.receive_json(), timeout=3.0)
+                        assert ws_reply.get("id") == 77
+                        await imp_ws.close()
+                        for _ in range(20):
+                            if "env-01" not in env.mgr.implicit_ws_slots:
+                                break
+                            await asyncio.sleep(0)
+
+
+@_async_test
+async def test_r2_t3_cold_start_sync_ws_presence_preserves_implicit_reservation() -> None:
+    """T3: Cold start >5s + repeated sync_ws_presence never evicts acquiring/handshaking implicit slots."""
+    async with ClusterTestEnv() as env:
+        int_hdr = {"X-Internal-Token": env.internal_token}
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin, aiohttp.ClientSession() as client:
+            csrf = await env.admin_login(admin)
+            adm_hdr = {"X-CSRF-Token": csrf}
+
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={"agent_enabled": True},
+                headers=adm_hdr,
+            ) as r:
+                assert r.status == 200
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-01/stop", json={}, headers=adm_hdr) as r:
+                assert r.status == 200
+
+            real_mono_fn = time.monotonic
+            clock_offset = [0.0]
+            fake_time_t3 = mock.MagicMock(wraps=time)
+            fake_time_t3.monotonic.side_effect = lambda: real_mono_fn() + clock_offset[0]
+
+            orig_start_profile = env.mgr.start_profile
+            orig_gw_ws_acquire = env.gateway_app_mod.ws_acquire_target
+            cold_entered = asyncio.Event()
+            cold_release = asyncio.Event()
+            hs_entered = asyncio.Event()
+            hs_release = asyncio.Event()
+            cold_gate_armed = True
+            hs_gate_armed = True
+
+            async def _gated_cold_start(env_id: str, *args: Any, **kwargs: Any) -> dict:
+                nonlocal cold_gate_armed
+                res = await orig_start_profile(env_id, *args, **kwargs)
+                if cold_gate_armed and env_id == "env-01":
+                    cold_gate_armed = False
+                    cold_entered.set()
+                    await cold_release.wait()
+                return res
+
+            async def _gated_gw_ws_acquire(
+                app_obj: Any, env_id: str | None, lease_id: str | None, conn_id: str, **kwargs: Any
+            ) -> tuple[str, int, str]:
+                nonlocal hs_gate_armed
+                res = await orig_gw_ws_acquire(app_obj, env_id, lease_id, conn_id, **kwargs)
+                if hs_gate_armed and res[0] == "env-01":
+                    hs_gate_armed = False
+                    hs_entered.set()
+                    await hs_release.wait()
+                return res
+
+            with mock.patch.object(env.fp_manager, "time", fake_time_t3), mock.patch.object(
+                env.mgr, "start_profile", side_effect=_gated_cold_start
+            ), mock.patch.object(env.gateway_app_mod, "ws_acquire_target", side_effect=_gated_gw_ws_acquire):
+                ws1_task = asyncio.create_task(
+                    client.ws_connect(f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/p/env-01/devtools/browser/fake")
+                )
+                try:
+                    # --- Phase 1: "acquiring" during >6s cold start ---
+                    await asyncio.wait_for(cold_entered.wait(), timeout=5.0)
+                    assert "env-01" in env.mgr.implicit_ws_slots
+                    assert env.mgr.implicit_ws_slots["env-01"]["phase"] == "acquiring"
+
+                    # Simulate 8.5s elapsed (>5s!) and 12 periodic background ws-sync ticks with empty connections
+                    for _ in range(12):
+                        clock_offset[0] += 8.5 / 12.0
+                        await env.mgr.sync_ws_presence([])
+                        await env.mgr.sync_ws_presence({"connections": {}})
+                        await env.gateway_app_mod.sync_ws_presence_once(env.gw_app)
+
+                    # (a) acquiring reservation MUST NOT be evicted
+                    assert "env-01" in env.mgr.implicit_ws_slots, "sync_ws_presence prematurely evicted acquiring slot!"
+                    assert env.mgr.implicit_ws_slots["env-01"]["phase"] == "acquiring"
+
+                    # (b) 2nd unleased client attempting ws-acquire / WS connect MUST get 423 ENV_BUSY_IMPLICIT
+                    async with client.post(
+                        f"{env.mgr_base}/api/agent/ws-acquire",
+                        json={"env_id": "env-01", "lease_id": "", "conn_id": "intruder-acquiring"},
+                        headers=int_hdr,
+                    ) as r_int1:
+                        assert r_int1.status == 423
+                        assert (await r_int1.json()).get("error_code") == "ENV_BUSY_IMPLICIT"
+
+                    with pytest.raises(aiohttp.WSServerHandshakeError) as ws_err_acq:
+                        await client.ws_connect(
+                            f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/p/env-01/devtools/browser/fake"
+                        )
+                    assert ws_err_acq.value.status == 423
+
+                    # --- Phase 2: "handshaking" after ws-acquire returns, before Gateway reports conn_id in ws-sync ---
+                    cold_release.set()
+                    await asyncio.wait_for(hs_entered.wait(), timeout=5.0)
+                    assert "env-01" in env.mgr.implicit_ws_slots
+                    assert env.mgr.implicit_ws_slots["env-01"]["phase"] == "handshaking"
+
+                    # Simulate another 6.5s elapsed (>5s, within 15s handshake window) + repeated ws-sync ticks
+                    for _ in range(10):
+                        clock_offset[0] += 6.5 / 10.0
+                        await env.mgr.sync_ws_presence([])
+                        await env.mgr.sync_ws_presence({"connections": {}})
+                        await env.gateway_app_mod.sync_ws_presence_once(env.gw_app)
+
+                    assert "env-01" in env.mgr.implicit_ws_slots, "sync_ws_presence prematurely evicted handshaking slot!"
+                    assert env.mgr.implicit_ws_slots["env-01"]["phase"] == "handshaking"
+
+                    async with client.post(
+                        f"{env.mgr_base}/api/agent/ws-acquire",
+                        json={"env_id": "env-01", "lease_id": "", "conn_id": "intruder-handshaking"},
+                        headers=int_hdr,
+                    ) as r_int2:
+                        assert r_int2.status == 423
+                        assert (await r_int2.json()).get("error_code") == "ENV_BUSY_IMPLICIT"
+
+                    with pytest.raises(aiohttp.WSServerHandshakeError) as ws_err_hs:
+                        await client.ws_connect(
+                            f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/p/env-01/devtools/browser/fake"
+                        )
+                    assert ws_err_hs.value.status == 423
+
+                    # --- Phase 3: (c) Release handshake -> Client 1 connects, upgrades to active, disconnects & frees ---
+                    hs_release.set()
+                    ws1 = await asyncio.wait_for(ws1_task, timeout=5.0)
+
+                    await env.gateway_app_mod.sync_ws_presence_once(env.gw_app)
+                    assert env.mgr.implicit_ws_slots["env-01"]["phase"] == "active"
+
+                    await ws1.send_json({"id": 301, "method": "Browser.getVersion"})
+                    rep = await asyncio.wait_for(ws1.receive_json(), timeout=3.0)
+                    assert rep.get("id") == 301
+                    assert "Chrome/" in rep["result"]["product"]
+
+                    await ws1.close()
+                    for _ in range(30):
+                        if "env-01" not in env.mgr.implicit_ws_slots:
+                            break
+                        await asyncio.sleep(0)
+                    assert "env-01" not in env.mgr.implicit_ws_slots
+
+                    # Subsequent client can now acquire cleanly
+                    ws2 = await client.ws_connect(
+                        f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/p/env-01/devtools/browser/fake"
+                    )
+                    await ws2.close()
+                finally:
+                    cold_release.set()
+                    hs_release.set()
+
+
+def test_r2_t4_compose_enable_novnc_false_without_vnc_password() -> None:
+    """T4: compose.yaml resolves cleanly when ENABLE_NOVNC=false and VNC_PASSWORD is unset (no ':?' block)."""
+    compose_path = SERVER_DIR / "compose.yaml"
+    raw = compose_path.read_text(encoding="utf-8")
+
+    # 1) Must not enforce ':?' on VNC_PASSWORD
+    assert "VNC_PASSWORD:?" not in raw
+    assert 'VNC_PASSWORD: "${VNC_PASSWORD:-}"' in raw
+
+    # 2) Strictly evaluate all ${VAR...} Compose interpolations with VNC_PASSWORD omitted
+    interp_re = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?\?|:-|-)(.*?))?\}")
+
+    def _interpolate_compose(text: str, env_map: dict[str, str]) -> str:
+        def _sub(match: re.Match[str]) -> str:
+            var = match.group(1)
+            op = match.group(2)
+            arg = match.group(3) or ""
+            is_set = var in env_map
+            val = env_map.get(var, "")
+            if op == ":?":
+                if not is_set or val == "":
+                    raise ValueError(f"Missing required variable {var}: {arg}")
+                return val
+            if op == "?":
+                if not is_set:
+                    raise ValueError(f"Unset required variable {var}: {arg}")
+                return val
+            if op == ":-":
+                return val if (is_set and val != "") else arg
+            if op == "-":
+                return val if is_set else arg
+            return val
+
+        return interp_re.sub(_sub, text)
+
+    rendered = _interpolate_compose(
+        raw,
+        {
+            "ENABLE_NOVNC": "false",
+            "RDP_PASSWORD": "rdp_test_only_value",
+            "ADMIN_PASSWORD": "admin_test_only_value",
+            "MANAGER_INTERNAL_TOKEN": "internal_test_only_value",
+            "CDP_TOKEN": "cdp_test_only_value",
+        },
+    )
+    assert 'ENABLE_NOVNC: "false"' in rendered
+    assert 'VNC_PASSWORD: ""' in rendered
+
+    # Sanity check: omitting CDP_TOKEN or ADMIN_PASSWORD still fails-closed in Compose interpolation
+    with pytest.raises(ValueError, match="CDP_TOKEN"):
+        _interpolate_compose(
+            raw,
+            {
+                "ENABLE_NOVNC": "false",
+                "RDP_PASSWORD": "rdp_test_only_value",
+                "ADMIN_PASSWORD": "admin_test_only_value",
+                "MANAGER_INTERNAL_TOKEN": "internal_test_only_value",
+            },
+        )
+
+
+def test_r2_t5_gateway_empty_cdp_token_fail_closed() -> None:
+    """T5: Gateway startup (resolve_cdp_token / create_app / main) & check_token fail-closed on empty CDP_TOKEN."""
+    import app as gw_mod
+
+    with tempfile.TemporaryDirectory(prefix="fp_gw_t5_") as td:
+        tok_file = Path(td) / "fp-internal.token"
+        tok_file.write_text("int_" + secrets.token_hex(24) + "\n", encoding="utf-8")
+
+        for bad_tok in ("", "   ", "\t\n  "):
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "MANAGER_INTERNAL_TOKEN": "int_" + secrets.token_hex(16),
+                    "CDP_TOKEN": bad_tok,
+                },
+                clear=False,
+            ):
+                reloaded = importlib.reload(gw_mod)
+                with pytest.raises(RuntimeError, match="CDP_TOKEN"):
+                    reloaded.resolve_cdp_token()
+                with pytest.raises(RuntimeError, match="CDP_TOKEN"):
+                    reloaded.resolve_cdp_token(bad_tok)
+                with pytest.raises(RuntimeError, match="CDP_TOKEN"):
+                    reloaded.create_app()
+                with pytest.raises(RuntimeError, match="CDP_TOKEN"):
+                    reloaded.create_app(cdp_token=bad_tok)
+                with pytest.raises(SystemExit) as exit_info:
+                    reloaded.main()
+                assert exit_info.value.code == 1
+
+                # check_token MUST also fail-closed with 403 even if called directly with empty CDP_TOKEN
+                dummy_req = mock.Mock()
+                dummy_req.app = {}
+                dummy_req.match_info = {"token": ""}
+                with pytest.raises(web.HTTPForbidden):
+                    reloaded.check_token(dummy_req)
+                dummy_req.match_info = {"token": "any-token"}
+                with pytest.raises(web.HTTPForbidden):
+                    reloaded.check_token(dummy_req)
+
+        # Also test when CDP_TOKEN is completely absent from os.environ
+        clean_env = {k: v for k, v in os.environ.items() if k != "CDP_TOKEN"}
+        clean_env["FP_INTERNAL_TOKEN_FILE"] = str(tok_file)
+        with mock.patch.dict(os.environ, clean_env, clear=True):
+            reloaded_unset = importlib.reload(gw_mod)
+            with pytest.raises(RuntimeError, match="CDP_TOKEN"):
+                reloaded_unset.resolve_cdp_token()
+            with pytest.raises(RuntimeError, match="CDP_TOKEN"):
+                reloaded_unset.create_app()
+
+
+@_async_test
+async def test_r2_t6_unleased_cdp_http_write_mutual_exclusion() -> None:
+    """T6: Unleased CDP HTTP write endpoints enforce mutual exclusion with active implicit WS and concurrent writes."""
+    async with ClusterTestEnv() as env:
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin, aiohttp.ClientSession() as client:
+            csrf = await env.admin_login(admin)
+            adm_hdr = {"X-CSRF-Token": csrf}
+
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={"agent_enabled": True},
+                headers=adm_hdr,
+            ) as r:
+                assert r.status == 200
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-01/start", json={}, headers=adm_hdr) as r:
+                assert r.status == 200
+
+            chrome = env.chromes[19201]
+
+            # --- 1) While Client 1 holds active implicit WS, Client 2 unleased HTTP writes get 423 ENV_BUSY_IMPLICIT ---
+            ws1 = await client.ws_connect(
+                f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/p/env-01/devtools/browser/fake"
+            )
+            try:
+                new_before = chrome.new_tab_count
+                closed_before = list(chrome.closed_targets)
+                activated_before = list(chrome.activated_targets)
+
+                write_probes = [
+                    ("PUT", f"{env.gw_cdp_base}/p/env-01/json/new"),
+                    ("GET", f"{env.gw_cdp_base}/p/env-01/json/new?https://example.test"),
+                    ("GET", f"{env.gw_cdp_base}/p/env-01/json/close/t1"),
+                    ("GET", f"{env.gw_cdp_base}/p/env-01/json/activate/t1"),
+                ]
+                for method, url in write_probes:
+                    async with client.request(method, url) as r_w:
+                        assert r_w.status == 423, f"Expected 423 for {method} {url} during active WS, got {r_w.status}"
+                        err_w = await r_w.json()
+                        assert err_w.get("error_code") == "ENV_BUSY_IMPLICIT"
+
+                # Readonly discovery endpoint remains accessible without mutating browser state
+                async with client.get(f"{env.gw_cdp_base}/p/env-01/json/version") as r_ro:
+                    assert r_ro.status == 200
+
+                assert chrome.new_tab_count == new_before
+                assert chrome.closed_targets == closed_before
+                assert chrome.activated_targets == activated_before
+            finally:
+                await ws1.close()
+
+            for _ in range(30):
+                if "env-01" not in env.mgr.implicit_ws_slots:
+                    break
+                await asyncio.sleep(0)
+            assert "env-01" not in env.mgr.implicit_ws_slots
+
+            # --- 2) With NO active WS, 2 concurrent unleased json/new via Barrier + Event strictly exclude each other ---
+            entered_new = asyncio.Event()
+            release_new = asyncio.Event()
+            chrome.http_new_gate = (entered_new, release_new)
+            barrier = asyncio.Barrier(2)
+            base_new_cnt = chrome.new_tab_count
+
+            async def _concurrent_json_new() -> tuple[int, dict[str, Any]]:
+                await barrier.wait()
+                async with client.put(f"{env.gw_cdp_base}/p/env-01/json/new") as resp:
+                    return resp.status, await resp.json()
+
+            t_a = asyncio.create_task(_concurrent_json_new())
+            t_b = asyncio.create_task(_concurrent_json_new())
+
+            # Wait until winner enters upstream /json/new handler holding the implicit http_write slot,
+            # and wait until loser completes with 423 before releasing winner!
+            await asyncio.wait_for(entered_new.wait(), timeout=5.0)
+            done_first, pending_winner = await asyncio.wait(
+                {t_a, t_b},
+                return_when=asyncio.FIRST_COMPLETED,
+                timeout=5.0,
+            )
+            assert len(done_first) == 1, "Expected concurrent loser to fail immediately with 423 while winner holds slot!"
+            loser_status, loser_body = next(iter(done_first)).result()
+            assert loser_status == 423
+            assert loser_body.get("error_code") == "ENV_BUSY_IMPLICIT"
+
+            chrome.http_new_gate = None
+            release_new.set()
+            winner_status, winner_body = await asyncio.wait_for(next(iter(pending_winner)), timeout=5.0)
+            assert winner_status == 200
+            assert "id" in winner_body
+            assert chrome.new_tab_count == base_new_cnt + 1
+
+            # --- 3) After winner releases slot in finally, subsequent unleased HTTP write calls succeed again ---
+            assert "env-01" not in env.mgr.implicit_ws_slots
+            async with client.put(f"{env.gw_cdp_base}/p/env-01/json/new") as r_after_new:
+                assert r_after_new.status == 200
+            async with client.get(f"{env.gw_cdp_base}/p/env-01/json/activate/t1") as r_after_act:
+                assert r_after_act.status == 200
+            async with client.get(f"{env.gw_cdp_base}/p/env-01/json/close/t1") as r_after_cls:
+                assert r_after_cls.status == 200
+            assert chrome.activated_targets == ["t1"]
+            assert chrome.closed_targets == ["t1"]
 
 
 if __name__ == "__main__":

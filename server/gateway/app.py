@@ -14,8 +14,20 @@ from aiohttp import web
 MANAGER_BASE = os.environ.get("MANAGER_BASE", "http://127.0.0.1:9300").rstrip("/")
 CDP_UPSTREAM = os.environ.get("CDP_UPSTREAM", "http://127.0.0.1:19201").rstrip("/")
 PORT = int(os.environ.get("PORT", "9224"))
-CDP_TOKEN = os.environ.get("CDP_TOKEN", "")
+CDP_TOKEN = os.environ.get("CDP_TOKEN", "").strip()
 INTERNAL_TOKEN_FILE = Path(os.environ.get("FP_INTERNAL_TOKEN_FILE", "/run/fp-internal.token"))
+
+
+def resolve_cdp_token(explicit_token: str | None = None) -> str:
+    if explicit_token is not None:
+        tok = explicit_token.strip()
+        if tok:
+            return tok
+        raise RuntimeError("FATAL: CDP_TOKEN must be set and non-empty (Fail-Closed).")
+    env_tok = os.environ.get("CDP_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    raise RuntimeError("FATAL: CDP_TOKEN must be set and non-empty (Fail-Closed).")
 
 
 def resolve_internal_token(explicit_token: str | None = None) -> str:
@@ -195,15 +207,33 @@ def build_leased_urls(env_id: str, lease_id: str) -> tuple[str, str]:
     )
 
 
+def _expected_cdp_token_for_request(request: web.Request) -> str:
+    app_ref = getattr(request, "app", None)
+    if app_ref is not None and app_ref.get("explicit_cdp_token") is not None:
+        return str(app_ref.get("explicit_cdp_token") or "").strip()
+    if "CDP_TOKEN" in os.environ:
+        return os.environ.get("CDP_TOKEN", "").strip()
+    if app_ref is not None and "cdp_token" in app_ref:
+        return str(app_ref.get("cdp_token") or "").strip()
+    return (CDP_TOKEN or "").strip()
+
+
 def check_token(request: web.Request) -> None:
-    if not CDP_TOKEN:
-        return
-    tok = request.match_info.get("token", "")
-    if not tok or not secrets.compare_digest(tok, CDP_TOKEN):
+    expected_token = _expected_cdp_token_for_request(request)
+    tok = (request.match_info.get("token", "") if hasattr(request, "match_info") else "").strip()
+    matched = bool(expected_token and tok and secrets.compare_digest(tok, expected_token))
+    if not matched:
         raise web.HTTPForbidden(
             text=json.dumps({"ok": False, "error": "Forbidden", "error_code": "FORBIDDEN"}, ensure_ascii=False),
             content_type="application/json",
         )
+
+
+def is_cdp_http_write_request(method: str, rest_path: str) -> bool:
+    clean_rest = (rest_path or "").strip("/")
+    if not clean_rest:
+        clean_rest = "json/version"
+    return method.upper() != "GET" or clean_rest not in READONLY_HTTP_JSON_PATHS
 
 
 def extract_lease_id(request: web.Request, body_dict: dict | None = None) -> str:
@@ -245,11 +275,14 @@ async def authorize_cdp_target(
     app: web.Application,
     env_id: str | None,
     lease_id: str | None,
+    *,
+    write_intent: bool = False,
 ) -> tuple[str, int, str]:
     session: aiohttp.ClientSession = app["session"]
     payload = {
         "env_id": env_id or "",
         "lease_id": lease_id or "",
+        "write_intent": bool(write_intent),
     }
     url = f"{_mgr_base(app)}/api/agent/authorize-cdp"
     async with session.post(
@@ -274,12 +307,15 @@ async def ws_acquire_target(
     env_id: str | None,
     lease_id: str | None,
     conn_id: str,
+    *,
+    kind: str = "ws",
 ) -> tuple[str, int, str]:
     session: aiohttp.ClientSession = app["session"]
     payload = {
         "env_id": env_id or "",
         "lease_id": lease_id or "",
         "conn_id": conn_id,
+        "kind": kind,
     }
     url = f"{_mgr_base(app)}/api/agent/ws-acquire"
     async with session.post(
@@ -935,10 +971,29 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
             asyncio.create_task(sync_ws_presence_once(request.app))
         return ws_client
 
-    env_id, cdp_port, effective_mode = await authorize_cdp_target(request.app, pinned_env, req_lease_id)
-    if effective_mode == "readonly":
-        clean_rest = rest.rstrip("/")
-        if request.method != "GET" or clean_rest not in READONLY_HTTP_JSON_PATHS:
+    is_http_write = is_cdp_http_write_request(request.method, rest)
+    body = await request.read()
+
+    http_write_conn_id = ""
+    if is_http_write and not req_lease_id:
+        http_write_conn_id = "httpw_" + secrets.token_hex(12)
+        env_id, cdp_port, effective_mode = await ws_acquire_target(
+            request.app,
+            pinned_env,
+            "",
+            http_write_conn_id,
+            kind="http_write",
+        )
+    else:
+        env_id, cdp_port, effective_mode = await authorize_cdp_target(
+            request.app,
+            pinned_env,
+            req_lease_id,
+            write_intent=False,
+        )
+
+    try:
+        if effective_mode == "readonly" and is_http_write:
             raise web.HTTPForbidden(
                 text=json.dumps({
                     "ok": False,
@@ -947,38 +1002,51 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
                 }, ensure_ascii=False),
                 content_type="application/json",
             )
+        if effective_mode == "implicit" and is_http_write and not http_write_conn_id:
+            http_write_conn_id = "httpw_" + secrets.token_hex(12)
+            env_id, cdp_port, effective_mode = await ws_acquire_target(
+                request.app,
+                env_id,
+                "",
+                http_write_conn_id,
+                kind="http_write",
+            )
 
-    upstream_http = f"http://127.0.0.1:{cdp_port}/{rest}" + (f"?{qs}" if qs else "")
-    fwd_headers = {
-        k: v for k, v in request.headers.items()
-        if k.lower() not in HOP_BY_HOP and k.lower() not in ("x-lease-id", "x-internal-token", "idempotency-key")
-    }
-    fwd_headers["Host"] = f"127.0.0.1:{cdp_port}"
-    body = await request.read()
-
-    async with session.request(
-        request.method,
-        upstream_http,
-        headers=fwd_headers,
-        data=body if body else None,
-        timeout=aiohttp.ClientTimeout(total=20),
-    ) as resp:
-        resp_headers = {
-            k: v for k, v in resp.headers.items() if k.lower() not in HOP_BY_HOP
+        upstream_http = f"http://127.0.0.1:{cdp_port}/{rest}" + (f"?{qs}" if qs else "")
+        fwd_headers = {
+            k: v for k, v in request.headers.items()
+            if k.lower() not in HOP_BY_HOP and k.lower() not in ("x-lease-id", "x-internal-token", "idempotency-key")
         }
-        ctype = resp.headers.get("Content-Type", "")
-        if "json" in ctype.lower() or rest.startswith("json"):
-            text = await resp.text(errors="replace")
-            text = rewrite_cdp_json(text, env_id, req_lease_id or None)
-            json_headers = {k: v for k, v in resp_headers.items() if k.lower() != "content-type"}
-            return web.Response(status=resp.status, text=text, headers=json_headers, content_type="application/json")
-        raw = await resp.read()
-        return web.Response(status=resp.status, body=raw, headers=resp_headers)
+        fwd_headers["Host"] = f"127.0.0.1:{cdp_port}"
+
+        async with session.request(
+            request.method,
+            upstream_http,
+            headers=fwd_headers,
+            data=body if body else None,
+            timeout=aiohttp.ClientTimeout(total=20),
+        ) as resp:
+            resp_headers = {
+                k: v for k, v in resp.headers.items() if k.lower() not in HOP_BY_HOP
+            }
+            ctype = resp.headers.get("Content-Type", "")
+            if "json" in ctype.lower() or rest.startswith("json"):
+                text = await resp.text(errors="replace")
+                text = rewrite_cdp_json(text, env_id, req_lease_id or None)
+                json_headers = {k: v for k, v in resp_headers.items() if k.lower() != "content-type"}
+                return web.Response(status=resp.status, text=text, headers=json_headers, content_type="application/json")
+            raw = await resp.read()
+            return web.Response(status=resp.status, body=raw, headers=resp_headers)
+    finally:
+        if http_write_conn_id:
+            await ws_release_target(request.app, env_id, http_write_conn_id)
 
 
 async def on_startup(app: web.Application) -> None:
     if not app.get("internal_token"):
         app["internal_token"] = resolve_internal_token()
+    if not str(app.get("cdp_token") or "").strip():
+        app["cdp_token"] = resolve_cdp_token()
     app["session"] = aiohttp.ClientSession()
     app["active_ws"] = {}
     app["viewport_cache"] = {}
@@ -1002,10 +1070,14 @@ def create_app(
     *,
     manager_base: str | None = None,
     internal_token: str | None = None,
+    cdp_token: str | None = None,
 ) -> web.Application:
     tok = resolve_internal_token(internal_token)
+    cdp_tok = resolve_cdp_token(cdp_token)
     app = web.Application()
     app["internal_token"] = tok
+    app["cdp_token"] = cdp_tok
+    app["explicit_cdp_token"] = cdp_tok if cdp_token is not None else None
     if manager_base:
         app["manager_base"] = manager_base.rstrip("/")
     app.on_startup.append(on_startup)
@@ -1025,10 +1097,14 @@ def create_app(
     return app
 
 
-if __name__ == "__main__":
+def main() -> None:
     try:
         application = create_app()
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr, flush=True)
         sys.exit(1)
     web.run_app(application, host="0.0.0.0", port=PORT)
+
+
+if __name__ == "__main__":
+    main()

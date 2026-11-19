@@ -125,11 +125,11 @@ openssl rand -hex 32   # 用于 MANAGER_INTERNAL_TOKEN
 
 | 变量名 | 必填 | 默认值 / 示例 | 说明 |
 | :--- | :---: | :--- | :--- |
-| `CDP_TOKEN` | 是 | 随机 48 位十六进制字符串 | 受控 CDP 网关路径鉴权密钥，切勿使用默认弱口令 |
+| `CDP_TOKEN` | 是 | 随机 48 位十六进制字符串 | 受控 CDP 网关路径鉴权密钥（未设置或为空时 `fp-gateway` 强制拒绝启动） |
 | `ADMIN_PASSWORD` | 是 | 高强度管理员密码 | Web 管理控制台（`:9300`）登录密码（PBKDF2 校验，未配置时拒绝密码登录） |
 | `MANAGER_INTERNAL_TOKEN` | 是 | 随机 64 位十六进制字符串 | `fp-browser`、`fp-gateway` 与桌面辅助进程之间的内部鉴权密钥（`X-Internal-Token`），与 `CDP_TOKEN` 严格分离 |
 | `ENABLE_NOVNC` | 否 | `true` | 是否启动 `TigerVNC + noVNC` Web 桌面通道；设为 `false` 时仅启用 `xrdp` 与管理器 |
-| `VNC_PASSWORD` | 条件必填 | 高强度自定义密码 | `ENABLE_NOVNC=true` 时必填，强制启用 `VncAuth`（缺失时容器立即报错退出） |
+| `VNC_PASSWORD` | 条件必填 | 高强度自定义密码 | `ENABLE_NOVNC=true` 时必填，强制启用 `VncAuth`（缺失时容器立即报错退出）；`ENABLE_NOVNC=false` 时可留空免填 |
 | `RDP_USER` | 否 | `admin` | RDP 远程桌面登录用户名 |
 | `RDP_PASSWORD` | 是 | 高强度自定义密码 | RDP 远程桌面登录密码 |
 | `PUBLIC_GATEWAY_URL` | 否 | `https://cdp.example.com` | 网关公网 HTTPS 地址（用于控制台展示连接信息） |
@@ -206,7 +206,8 @@ cdp.example.com {
 2. **直连 -> 代理（浏览器运行中）**：因直连启动的 Chromium 未挂载 `--proxy-server` 参数，保存代理配置后保持当前窗口不断流，标记 `needs_restart=true`（`proxy_apply_status="pending_restart"`，待重启浏览器生效，绝不虚假报告代理已生效）。
 3. **代理 -> 直连（浏览器运行中）**：清空代理配置后**继续保留当前本地 `sing-box` 中继进程运行**，防止已携带 `--proxy-server` 参数的运行中浏览器断网，同时标记 `needs_restart=true`（`pending_restart`），待重启工作区后正式切换为本机直连。
 4. **代理 A -> 代理 B（运行期热切换与失败自动回滚）**：先在本地临时随机端口试启动代理 B 验证可正常监听，随后在工作区固定中继端口执行平滑热切换；若固定端口切换失败，立即自动回滚拉起原代理 A 中继进程，保持运行态与持久化配置一致，绝不静默断网或跌落为直连。
-5. **中继异常感知与最小权限保护**：后台实时监控 `sing-box` 进程退出状态，意外退出时立即标记 `relay_error`（代理进程异常）；运行时配置文件 `/tmp/fp-sb-<env_id>.json` 强制 `0600` 权限并在停止时清理，所有 API 与前端仅回显 `<scheme>://***@<host>:<port>` 脱敏摘要。
+5. **`apply_immediately=True` 立即应用补偿回滚与活跃租约防误杀**：当携带 `apply_immediately=true` 触发立即重启时，服务端在 `profile_lock` 与 `state_lock` 临界区内实时复核当前是否存在活跃租约、隐式连接或人工接管（存在且非 `force` 时立即拒绝并返回 `409 ENV_ACTIVE_LEASE`）；重启过程中若固定端口代理或 Chromium 启动失败，自动将全部配置字段完整回滚至旧快照并重新拉起原工作区运行态。
+6. **中继异常感知与最小权限保护**：后台实时监控 `sing-box` 进程退出状态，意外退出时立即标记 `relay_error`（代理进程异常）；运行时配置文件 `/tmp/fp-sb-<env_id>.json` 强制 `0600` 权限并在停止时清理，所有 API 与前端仅回显 `<scheme>://***@<host>:<port>` 脱敏摘要。
 
 ---
 
@@ -242,7 +243,7 @@ cdp.example.com {
 ### 3. 并发安全与幂等保障
 
 - **排他抢占与池化只读上限**：多协程并发抢占同一工作区 `exclusive` 租约严格保证单赢家获锁（其余返回 `409`）；定向与池化申领共用统一校验逻辑，每工作区并发 `readonly` 租约上限为 `5`，满额后池化分配自动跳过该工作区。
-- **隐式 CDP 写连接原子互斥**：兼容无 `lease_id` 的单客户端直连模式，网关在建立上游 WebSocket 前通过 `ws-acquire` 原子占用每环境唯一的隐式写槽位，并发第二个隐式连接立即返回 `423 ENV_BUSY_IMPLICIT`，连接关闭或异常超时自动释放。
+- **隐式 CDP 写连接与无租约 HTTP 写端点全覆盖互斥**：兼容无 `lease_id` 的单客户端直连模式，网关在建立上游 WebSocket 以及转发任何无租约 CDP HTTP 写请求（如 `json/new`、`json/close/*`、`json/activate/*` 及非 `GET` 请求）前，均通过 `ws-acquire` 原子占用每环境唯一的隐式互斥槽位（三阶段状态机 `acquiring -> handshaking -> active`，保障冷启动超过 5s 期间预约槽位不被后台状态同步误回收），并发第二个隐式写请求立即返回 `423 ENV_BUSY_IMPLICIT`，连接或请求结束自动释放。
 - **异步冷启动二次重验（防 TOCTOU）**：工作区维护单调递增状态纪元（`state_epochs`）。当 `claim` 或 CDP 接入触发异步冷启动浏览器时，启动完成后强制二次校验 `agent_enabled` 与 `handoff` 状态；若冷启动窗口期内发生撤权或人工接管，立即回滚清理预约并返回 `403` / `423`。
 - **申领幂等去重（`Idempotency-Key`）**：`claim` 接口支持 `Idempotency-Key` 请求头与 `request_id` 字段（服务端维护 `120s` 幂等窗口）。客户端在重试循环外生成固定幂等键，网络抖动导致首次响应丢失时重试可直接取回原 `lease_id`，杜绝误报 `409` 与幽灵租约。
 - **客户端同进程并发隔离**：`fp_harness_core.py` 按 `env_id` 维护独立异步操作锁，确保同一工作区的批量动作（`fp_act`）与快照刷新（`RefTable`）严格串行不串号，不同工作区之间完全并行无阻塞；同进程并发调用 `fp_verify_readonly` 采用独立局部租约与局部 CDP 会话，互不覆盖主独占会话的 `RefTable` 或误释放兄弟巡检租约。

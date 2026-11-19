@@ -3,6 +3,7 @@
 
 import asyncio
 import base64
+import copy
 import ctypes
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -51,6 +52,10 @@ INTERNAL_TOKEN_FILE = Path(os.environ.get("FP_INTERNAL_TOKEN_FILE", "/run/fp-int
 ADMIN_SESSION_COOKIE = "fp_admin_session"
 ADMIN_SESSION_TTL_SEC = max(60, int(os.environ.get("ADMIN_SESSION_TTL", "86400")))
 DESKTOP_TICKET_TTL_SEC = 15.0
+IMPLICIT_WS_ACQUIRE_TIMEOUT_SEC = 30.0
+IMPLICIT_WS_HANDSHAKE_TIMEOUT_SEC = 15.0
+IMPLICIT_WS_HTTP_WRITE_TIMEOUT_SEC = 25.0
+IMPLICIT_WS_MISSING_GRACE_SEC = 5.0
 IMPLICIT_WS_TTL_SEC = 45.0
 CLAIM_IDEMPOTENCY_TTL_SEC = 120.0
 MAX_READONLY_LEASES_PER_ENV = 5
@@ -1844,7 +1849,18 @@ class FingerprintManager:
                 self.readonly_leases.pop(eid, None)
 
         for eid, slot in list(self.implicit_ws_slots.items()):
-            if now_mono >= slot["expires_mono"]:
+            phase = slot.get("phase", "active")
+            if now_mono >= slot.get("expires_mono", 0.0):
+                self.implicit_ws_slots.pop(eid, None)
+            elif phase == "acquiring" and now_mono >= slot.get("deadline_mono", 0.0):
+                self.implicit_ws_slots.pop(eid, None)
+            elif phase == "handshaking" and now_mono >= slot.get("handshake_deadline_mono", 0.0):
+                self.implicit_ws_slots.pop(eid, None)
+            elif (
+                phase == "active"
+                and slot.get("missing_since_mono") is not None
+                and (now_mono - slot["missing_since_mono"]) >= IMPLICIT_WS_MISSING_GRACE_SEC
+            ):
                 self.implicit_ws_slots.pop(eid, None)
 
         for eid, imp in list(self.implicit_presence.items()):
@@ -1854,6 +1870,20 @@ class FingerprintManager:
         for ikey, rec in list(self.claim_idempotency.items()):
             if now_mono >= rec["record_expires_mono"]:
                 self.claim_idempotency.pop(ikey, None)
+
+    def _has_active_agent_usage_locked(self, env_id: str, now_mono: float) -> tuple[bool, str]:
+        if self.handoffs.get(env_id, {}).get("state") == "pending":
+            return True, "handoff_pending"
+        if env_id in self.exclusive_leases:
+            return True, "exclusive_lease"
+        if self.readonly_leases.get(env_id):
+            return True, "readonly_lease"
+        if env_id in self.implicit_ws_slots:
+            return True, "implicit_ws"
+        imp = self.implicit_presence.get(env_id)
+        if imp and (imp.get("active_ws", 0) > 0 or now_mono < imp.get("grace_until", 0.0)):
+            return True, "implicit_presence"
+        return False, ""
 
     def _compute_availability_locked(self, env_id: str, now_mono: float) -> str:
         if self.handoffs.get(env_id, {}).get("state") == "pending":
@@ -2449,8 +2479,22 @@ class FingerprintManager:
         elif cur_head and cur_head != env_id:
             asyncio.create_task(self._guard_handoff_focus_after_bg_launch(env_id))
 
-    async def _stop_profile_locked(self, env_id: str, preserve_lease: bool = False) -> str | None:
-        rt = self.runtimes.get(env_id)
+    async def _stop_profile_locked(
+        self,
+        env_id: str,
+        preserve_lease: bool = False,
+        *,
+        bump_epoch: bool = True,
+    ) -> str | None:
+        next_focus: str | None = None
+        async with self.state_lock:
+            rt = self.runtimes.pop(env_id, None)
+            if bump_epoch:
+                self._bump_epoch_locked(env_id)
+            if not preserve_lease:
+                next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+                self.ws_stats.pop(env_id, None)
+
         if rt:
             if rt.proc.returncode is None:
                 try:
@@ -2468,14 +2512,6 @@ class FingerprintManager:
                 await rt.relay.stop()
             log(f"工作区 {env_id} 已停止")
 
-        next_focus: str | None = None
-        async with self.state_lock:
-            if self.runtimes.get(env_id) is rt:
-                self.runtimes.pop(env_id, None)
-            self._bump_epoch_locked(env_id)
-            if not preserve_lease:
-                next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
-                self.ws_stats.pop(env_id, None)
         return next_focus
 
     async def start_profile(self, env_id: str, focus_window: bool = False, from_agent: bool = False) -> dict:
@@ -2795,8 +2831,9 @@ class FingerprintManager:
                 prof_cur = self.find_profile(env_id)
                 if not prof_cur:
                     raise KeyError(f"工作区 '{env_id}' 不存在")
-                old_prof = dict(prof_cur)
-                has_active_lease = bool(env_id in self.exclusive_leases or self.readonly_leases.get(env_id))
+                old_prof = copy.deepcopy(prof_cur)
+                rt_init = self.runtimes.get(env_id)
+                was_running = bool(rt_init is not None and rt_init.proc.returncode is None)
 
             # Full-field transactional pre-validation (ZERO mutation before every field passes!)
             staged: dict = {}
@@ -2856,13 +2893,7 @@ class FingerprintManager:
                 staged["agent_enabled"] = bool(payload["agent_enabled"])
 
             want_immediate_restart = bool(payload.get("apply_immediately", False))
-            will_remain_agent_enabled = staged.get("agent_enabled", bool(old_prof.get("agent_enabled", False)))
-            if want_immediate_restart and has_active_lease and will_remain_agent_enabled and not payload.get("force"):
-                raise LockedError(
-                    f"工作区 '{env_id}' 当前正被 Agent 租约占用，无法立即重启中断任务；可先保存待重启生效或强制释放租约",
-                    "ENV_LEASED",
-                    {"env_id": env_id},
-                )
+            force_restart = bool(payload.get("force", False))
 
             old_proxy = (old_prof.get("proxy") or "").strip()
             rt_peek = self.runtimes.get(env_id)
@@ -2880,11 +2911,14 @@ class FingerprintManager:
                 if old_proxy and new_proxy == mask_proxy_url(old_proxy):
                     new_proxy = old_proxy
 
+                if new_proxy:
+                    parse_proxy_url(new_proxy)
                 if new_proxy and (new_proxy != old_proxy or relay_unhealthy):
                     await SingBoxRelay.probe_ephemeral_startup(new_proxy)
                 staged["proxy"] = new_proxy
 
             next_focus: str | None = None
+            rt_peek = self.runtimes.get(env_id)
             need_runtime_lock = bool(
                 want_immediate_restart
                 or (
@@ -2901,40 +2935,90 @@ class FingerprintManager:
             if need_runtime_lock:
                 prof_lock = self._get_profile_lock(env_id)
                 async with prof_lock:
-                    rt = self.runtimes.get(env_id)
-                    running = rt is not None and rt.proc.returncode is None
-                    if (
-                        running
-                        and not want_immediate_restart
-                        and rt is not None
-                        and rt.relay is not None
-                        and rt.launched_proxy
-                        and "proxy" in staged
-                        and staged["proxy"] != ""
-                        and (staged["proxy"] != rt.launched_proxy or not rt.relay.is_alive())
-                    ):
-                        prev_launched = rt.launched_proxy
-                        await rt.relay.switch_upstream_with_rollback(
-                            staged["proxy"],
-                            fallback_proxy_url=prev_launched,
-                        )
-                        rt.launched_proxy = staged["proxy"]
-                        log(f"工作区 {env_id} 代理节点已平滑热切换 ({mask_proxy_url(staged['proxy'])})")
+                    if want_immediate_restart:
+                        async with self.state_lock:
+                            now_mono = time.monotonic()
+                            self._sweep_expired_locked(now_mono)
+                            prof = self.find_profile(env_id)
+                            if not prof:
+                                raise KeyError(f"工作区 '{env_id}' 不存在")
+                            if not force_restart:
+                                has_usage, usage_kind = self._has_active_agent_usage_locked(env_id, now_mono)
+                                if has_usage:
+                                    raise ConflictError(
+                                        f"工作区 '{env_id}' 当前存在活跃租约、直连会话或待人工接管状态 ({usage_kind})，拒绝非强制立即重启",
+                                        "ENV_ACTIVE_LEASE",
+                                        {"env_id": env_id, "usage": usage_kind},
+                                    )
+                            old_prof = copy.deepcopy(prof)
+                            rt_cur = self.runtimes.get(env_id)
+                            was_running = bool(rt_cur is not None and rt_cur.proc.returncode is None)
+                            was_enabled = bool(prof.get("agent_enabled", False))
+                            prof.update(staged)
+                            if force_restart or (was_enabled and not bool(prof.get("agent_enabled", False))):
+                                next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+                                self.ws_stats.pop(env_id, None)
+                            else:
+                                self._bump_epoch_locked(env_id)
+                            self._reconcile_agent_active()
+                            self.save_state_sync()
 
-                    async with self.state_lock:
-                        prof = self.find_profile(env_id)
-                        if not prof:
-                            raise KeyError(f"工作区 '{env_id}' 不存在")
-                        was_enabled = bool(prof.get("agent_enabled", False))
-                        prof.update(staged)
-                        if was_enabled and not bool(prof.get("agent_enabled", False)):
-                            next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
-                        self._reconcile_agent_active()
-                        self.save_state_sync()
+                        try:
+                            if was_running:
+                                await self._stop_profile_locked(env_id, preserve_lease=True, bump_epoch=False)
+                            prof = await self._start_profile_locked(env_id, focus_window=False, from_agent=False)
+                        except Exception as apply_exc:
+                            async with self.state_lock:
+                                cur_prof = self.find_profile(env_id)
+                                if cur_prof is not None:
+                                    cur_prof.clear()
+                                    cur_prof.update(copy.deepcopy(old_prof))
+                                self._bump_epoch_locked(env_id)
+                                self._reconcile_agent_active()
+                                self.save_state_sync()
+                            if was_running:
+                                try:
+                                    await self._start_profile_locked(env_id, focus_window=False, from_agent=False)
+                                except Exception as rb_exc:
+                                    raise RuntimeError(
+                                        f"立即应用新配置失败，且自动回滚恢复原工作区运行态异常: {apply_exc}; 恢复错误: {rb_exc}"
+                                    ) from apply_exc
+                                raise RuntimeError(
+                                    f"立即应用新配置失败，已自动回滚并恢复原工作区运行态: {apply_exc}"
+                                ) from apply_exc
+                            raise RuntimeError(
+                                f"立即应用新配置失败，已自动回滚至原配置: {apply_exc}"
+                            ) from apply_exc
+                    else:
+                        rt = self.runtimes.get(env_id)
+                        running = rt is not None and rt.proc.returncode is None
+                        if (
+                            running
+                            and rt is not None
+                            and rt.relay is not None
+                            and rt.launched_proxy
+                            and "proxy" in staged
+                            and staged["proxy"] != ""
+                            and (staged["proxy"] != rt.launched_proxy or not rt.relay.is_alive())
+                        ):
+                            prev_launched = rt.launched_proxy
+                            await rt.relay.switch_upstream_with_rollback(
+                                staged["proxy"],
+                                fallback_proxy_url=prev_launched,
+                            )
+                            rt.launched_proxy = staged["proxy"]
+                            log(f"工作区 {env_id} 代理节点已平滑热切换 ({mask_proxy_url(staged['proxy'])})")
 
-                    if want_immediate_restart and running:
-                        await self._stop_profile_locked(env_id, preserve_lease=(not bool(next_focus)))
-                        prof = await self._start_profile_locked(env_id, focus_window=False, from_agent=False)
+                        async with self.state_lock:
+                            prof = self.find_profile(env_id)
+                            if not prof:
+                                raise KeyError(f"工作区 '{env_id}' 不存在")
+                            was_enabled = bool(prof.get("agent_enabled", False))
+                            prof.update(staged)
+                            if was_enabled and not bool(prof.get("agent_enabled", False)):
+                                next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+                            self._reconcile_agent_active()
+                            self.save_state_sync()
             else:
                 # Note: Direct -> Proxy A or Proxy A -> Direct while running NEVER stops rt.relay here!
                 # Proxy A -> Direct keeps rt.relay alive so Chrome with --proxy-server never loses network,
@@ -2952,8 +3036,10 @@ class FingerprintManager:
 
             if next_focus:
                 await self.focus_profile_window(next_focus)
-            if "agent_enabled" in staged:
+            if "agent_enabled" in staged or (want_immediate_restart and force_restart):
                 await self._sync_handoff_x11(focus_head=bool(next_focus))
+            if want_immediate_restart:
+                await self._post_start_focus(env_id, focus_window=False, from_agent=False)
             return prof
 
     async def delete_profile(self, env_id: str) -> None:
@@ -3057,6 +3143,8 @@ class FingerprintManager:
         env_id: str | None,
         req_lease_id: str | None = None,
         touch: bool = True,
+        *,
+        write_intent: bool = False,
     ) -> dict:
         req_lid = (req_lease_id or "").strip()
         async with self.state_lock:
@@ -3089,6 +3177,8 @@ class FingerprintManager:
                         ex["expires_mono"] = now_mono + ex["ttl_sec"]
                     effective_mode = "exclusive"
                 elif req_lid in ro_map:
+                    if write_intent:
+                        raise PermissionError("只读巡检租约禁止执行 CDP 写操作")
                     if touch:
                         ro_map[req_lid]["expires_mono"] = now_mono + ro_map[req_lid]["ttl_sec"]
                     effective_mode = "readonly"
@@ -3109,6 +3199,12 @@ class FingerprintManager:
                     raise LockedError(
                         f"工作区 '{target_id}' 正在执行只读巡检，拒绝无租约访问",
                         "ENV_VERIFYING",
+                        {"env_id": target_id},
+                    )
+                if write_intent and target_id in self.implicit_ws_slots:
+                    raise LockedError(
+                        f"工作区 '{target_id}' 已有活跃的无租约直连连接，拒绝并发写入",
+                        "ENV_BUSY_IMPLICIT",
                         {"env_id": target_id},
                     )
                 effective_mode = "implicit"
@@ -3142,6 +3238,8 @@ class FingerprintManager:
                 else:
                     if req_lid not in ro_after:
                         raise LockedError("提供的只读租约已过期或已被释放，请重新申领", "LEASE_EXPIRED", {"env_id": target_id})
+                    if write_intent:
+                        raise PermissionError("只读巡检租约禁止执行 CDP 写操作")
                     if touch:
                         ro_after[req_lid]["expires_mono"] = now_after + ro_after[req_lid]["ttl_sec"]
             else:
@@ -3155,6 +3253,12 @@ class FingerprintManager:
                     raise LockedError(
                         f"工作区 '{target_id}' 正在执行只读巡检，拒绝无租约访问",
                         "ENV_VERIFYING",
+                        {"env_id": target_id},
+                    )
+                if write_intent and target_id in self.implicit_ws_slots:
+                    raise LockedError(
+                        f"工作区 '{target_id}' 已有活跃的无租约直连连接，拒绝并发写入",
+                        "ENV_BUSY_IMPLICIT",
                         {"env_id": target_id},
                     )
                 if self.state_epochs.get(target_id, 0) != snap_epoch:
@@ -3174,9 +3278,11 @@ class FingerprintManager:
         env_id: str | None,
         req_lease_id: str | None = None,
         conn_id: str | None = None,
+        kind: str | None = None,
     ) -> dict:
         req_lid = (req_lease_id or "").strip()
         cid = (conn_id or "").strip() or ("ws_" + secrets.token_hex(10))
+        norm_kind = "http_write" if str(kind or "").strip().lower() == "http_write" else "ws"
         reserved_implicit = False
         target_id = ""
 
@@ -3211,6 +3317,8 @@ class FingerprintManager:
                         ex["expires_mono"] = now_mono + ex["ttl_sec"]
                     effective_mode = "exclusive"
                 elif req_lid in ro_map:
+                    if norm_kind == "http_write":
+                        raise PermissionError("只读巡检租约禁止执行 CDP 写操作")
                     ro_map[req_lid]["expires_mono"] = now_mono + ro_map[req_lid]["ttl_sec"]
                     effective_mode = "readonly"
                 else:
@@ -3240,12 +3348,19 @@ class FingerprintManager:
                         {"env_id": target_id},
                     )
                 effective_mode = "implicit"
+                acquire_deadline = now_mono + IMPLICIT_WS_ACQUIRE_TIMEOUT_SEC
                 self.implicit_ws_slots[target_id] = {
                     "conn_id": cid,
+                    "kind": norm_kind,
+                    "phase": "acquiring",
                     "acquired_mono": now_mono,
                     "last_renew_mono": now_mono,
+                    "last_seen_mono": None,
+                    "missing_since_mono": None,
                     "acquired_at": utc_now_iso(),
-                    "expires_mono": now_mono + IMPLICIT_WS_TTL_SEC,
+                    "deadline_mono": acquire_deadline,
+                    "handshake_deadline_mono": acquire_deadline + IMPLICIT_WS_HANDSHAKE_TIMEOUT_SEC,
+                    "expires_mono": acquire_deadline,
                     "epoch": snap_epoch,
                 }
                 reserved_implicit = True
@@ -3324,8 +3439,16 @@ class FingerprintManager:
                         "ENV_LOCKED",
                         {"env_id": target_id},
                     )
+                hs_window = (
+                    IMPLICIT_WS_HTTP_WRITE_TIMEOUT_SEC
+                    if norm_kind == "http_write"
+                    else IMPLICIT_WS_HANDSHAKE_TIMEOUT_SEC
+                )
+                cur_slot["phase"] = "handshaking"
+                cur_slot["handshake_deadline_mono"] = now_after + hs_window
                 cur_slot["expires_mono"] = now_after + IMPLICIT_WS_TTL_SEC
                 cur_slot["last_renew_mono"] = now_after
+                cur_slot["missing_since_mono"] = None
             pid_out = rt.proc.pid
 
         return {
@@ -3897,7 +4020,7 @@ class FingerprintManager:
             self._purge_env_agent_state_locked(env_id, clear_handoff=False)
         return {"ok": True, "env_id": env_id, "released": True}
 
-    async def sync_ws_presence(self, payload: dict) -> dict:
+    async def sync_ws_presence(self, payload: dict | list | None = None) -> dict:
         conn_in = payload.get("connections") if isinstance(payload, dict) else {}
         if not isinstance(conn_in, dict):
             conn_in = {}
@@ -3917,8 +4040,16 @@ class FingerprintManager:
                     imp["active_ws"] = 0
                     imp["grace_until"] = now_mono + 3.0
             for eid, slot in list(self.implicit_ws_slots.items()):
-                if eid not in seen_eids and (now_mono - slot.get("last_renew_mono", slot["acquired_mono"])) > 5.0:
-                    self.implicit_ws_slots.pop(eid, None)
+                if eid not in seen_eids:
+                    phase = slot.get("phase", "active")
+                    if phase in ("acquiring", "handshaking"):
+                        # Never evict cold-start acquiring or handshaking reservations via ws-sync;
+                        # phase-specific deadlines are enforced exclusively by _sweep_expired_locked.
+                        continue
+                    if slot.get("missing_since_mono") is None:
+                        slot["missing_since_mono"] = now_mono
+                    if (now_mono - slot["missing_since_mono"]) >= IMPLICIT_WS_MISSING_GRACE_SEC:
+                        self.implicit_ws_slots.pop(eid, None)
 
             for eid, info in conn_in.items():
                 if not isinstance(info, dict):
@@ -3939,11 +4070,19 @@ class FingerprintManager:
                 cur_slot = self.implicit_ws_slots.get(eid)
                 if cur_slot is not None:
                     if cur_slot["conn_id"] in imp_cids:
-                        cur_slot["expires_mono"] = now_mono + IMPLICIT_WS_TTL_SEC
+                        cur_slot["phase"] = "active"
+                        cur_slot["last_seen_mono"] = now_mono
                         cur_slot["last_renew_mono"] = now_mono
-                    elif (now_mono - cur_slot.get("last_renew_mono", cur_slot["acquired_mono"])) > 5.0:
-                        self.implicit_ws_slots.pop(eid, None)
-                        cur_slot = None
+                        cur_slot["missing_since_mono"] = None
+                        cur_slot["expires_mono"] = now_mono + IMPLICIT_WS_TTL_SEC
+                    else:
+                        phase = cur_slot.get("phase", "active")
+                        if phase not in ("acquiring", "handshaking"):
+                            if cur_slot.get("missing_since_mono") is None:
+                                cur_slot["missing_since_mono"] = now_mono
+                            if (now_mono - cur_slot["missing_since_mono"]) >= IMPLICIT_WS_MISSING_GRACE_SEC:
+                                self.implicit_ws_slots.pop(eid, None)
+                                cur_slot = None
 
                 if imp_ws > 0:
                     self.implicit_presence[eid] = {
@@ -6414,6 +6553,7 @@ class AsyncHTTPServer:
                     res = await self.mgr.agent_authorize_cdp(
                         payload.get("env_id") or None,
                         payload.get("lease_id") or headers.get("x-lease-id") or None,
+                        write_intent=bool(payload.get("write_intent", False)),
                     )
                     await self._send_json(writer, 200, res)
                 elif method == "POST" and path == "/api/agent/ws-acquire":
@@ -6422,6 +6562,7 @@ class AsyncHTTPServer:
                         payload.get("env_id") or None,
                         payload.get("lease_id") or headers.get("x-lease-id") or None,
                         payload.get("conn_id") or None,
+                        payload.get("kind") or None,
                     )
                     await self._send_json(writer, 200, res)
                 elif method == "POST" and path == "/api/agent/ws-release":
