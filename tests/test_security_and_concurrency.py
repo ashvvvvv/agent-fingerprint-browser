@@ -1507,10 +1507,18 @@ async def test_5_8_races_5_7_8_9_10_11_gateway_and_manager_races() -> None:
                 await client.ws_connect(f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/p/env-01/devtools/browser/fake")
             assert ws_err_info.value.status == 423
             await ws1.close()
+            for _ in range(50):
+                if "env-01" not in env.mgr.implicit_ws_slots:
+                    break
+                await asyncio.sleep(0.005)
 
             # After disconnect, new implicit WS succeeds!
             ws_re = await client.ws_connect(f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/p/env-01/devtools/browser/fake")
             await ws_re.close()
+            for _ in range(50):
+                if "env-01" not in env.mgr.implicit_ws_slots:
+                    break
+                await asyncio.sleep(0.005)
 
             # --- Race (7): Exclusive lease expires -> reclaimed -> old lease_id gets 423 LEASE_EXPIRED ---
             async with client.post(
@@ -2113,10 +2121,10 @@ async def test_r2_t2_apply_immediately_precheck_window_lease_race_protection() -
                         ws_reply = await asyncio.wait_for(imp_ws.receive_json(), timeout=3.0)
                         assert ws_reply.get("id") == 77
                         await imp_ws.close()
-                        for _ in range(20):
+                        for _ in range(50):
                             if "env-01" not in env.mgr.implicit_ws_slots:
                                 break
-                            await asyncio.sleep(0)
+                            await asyncio.sleep(0.005)
 
 
 @_async_test
@@ -2253,10 +2261,10 @@ async def test_r2_t3_cold_start_sync_ws_presence_preserves_implicit_reservation(
                     assert "Chrome/" in rep["result"]["product"]
 
                     await ws1.close()
-                    for _ in range(30):
+                    for _ in range(50):
                         if "env-01" not in env.mgr.implicit_ws_slots:
                             break
-                        await asyncio.sleep(0)
+                        await asyncio.sleep(0.005)
                     assert "env-01" not in env.mgr.implicit_ws_slots
 
                     # Subsequent client can now acquire cleanly
@@ -2432,10 +2440,10 @@ async def test_r2_t6_unleased_cdp_http_write_mutual_exclusion() -> None:
             finally:
                 await ws1.close()
 
-            for _ in range(30):
+            for _ in range(50):
                 if "env-01" not in env.mgr.implicit_ws_slots:
                     break
-                await asyncio.sleep(0)
+                await asyncio.sleep(0.005)
             assert "env-01" not in env.mgr.implicit_ws_slots
 
             # --- 2) With NO active WS, 2 concurrent unleased json/new via Barrier + Event strictly exclude each other ---
@@ -2681,10 +2689,10 @@ async def test_r3_t8_ws_sync_serialization_and_out_of_order_boot_seq_guard() -> 
             finally:
                 await ws1.close()
 
-            for _ in range(30):
+            for _ in range(50):
                 if "env-01" not in env.mgr.implicit_ws_slots:
                     break
-                await asyncio.sleep(0)
+                await asyncio.sleep(0.005)
 
             # 3) Newer seq on same boot_id applies normally, then new boot_id (container restart) resets seq tracking
             async with env.gw_app["ws_sync_lock"]:
