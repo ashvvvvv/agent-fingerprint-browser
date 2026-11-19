@@ -75,6 +75,9 @@ flowchart LR
 
 ```text
 .
+├── .github/
+│   └── workflows/
+│       └── tests.yml                   # GitHub Actions 自动化编译与回归测试工作流
 ├── server/                             # 服务端容器构建与编排目录
 │   ├── Dockerfile                      # fp-browser 多工作区桌面与指纹浏览器镜像定义
 │   ├── entrypoint.sh                   # Xorg / xrdp (H.264) / VNC / Openbox 启动编排脚本
@@ -206,7 +209,7 @@ cdp.example.com {
 2. **直连 -> 代理（浏览器运行中）**：因直连启动的 Chromium 未挂载 `--proxy-server` 参数，保存代理配置后保持当前窗口不断流，标记 `needs_restart=true`（`proxy_apply_status="pending_restart"`，待重启浏览器生效，绝不虚假报告代理已生效）。
 3. **代理 -> 直连（浏览器运行中）**：清空代理配置后**继续保留当前本地 `sing-box` 中继进程运行**，防止已携带 `--proxy-server` 参数的运行中浏览器断网，同时标记 `needs_restart=true`（`pending_restart`），待重启工作区后正式切换为本机直连。
 4. **代理 A -> 代理 B（运行期热切换与失败自动回滚）**：先在本地临时随机端口试启动代理 B 验证可正常监听，随后在工作区固定中继端口执行平滑热切换；若固定端口切换失败，立即自动回滚拉起原代理 A 中继进程，保持运行态与持久化配置一致，绝不静默断网或跌落为直连。
-5. **`apply_immediately=True` 立即应用补偿回滚与活跃租约防误杀**：当携带 `apply_immediately=true` 触发立即重启时，服务端在 `profile_lock` 与 `state_lock` 临界区内实时复核当前是否存在活跃租约、隐式连接或人工接管（存在且非 `force` 时立即拒绝并返回 `409 ENV_ACTIVE_LEASE`）；重启过程中若固定端口代理或 Chromium 启动失败，自动将全部配置字段完整回滚至旧快照并重新拉起原工作区运行态。
+5. **`apply_immediately=True` 立即应用补偿回滚与活跃租约防误杀**：当对运行中工作区携带 `apply_immediately=true` 触发立即重启时，服务端在 `profile_lock` 与 `state_lock` 临界区内实时复核当前是否存在活跃租约、隐式连接或人工接管（存在且非 `force` 时立即拒绝并返回 `409 ENV_ACTIVE_LEASE`），重启过程中若固定端口代理或 Chromium 启动失败则自动将全部配置字段完整回滚至旧快照并重新拉起原工作区运行态；若工作区当前处于已停止状态，则仅原子校验并保存新配置（下次启动天然生效，`needs_restart=false`），不会意外拉起已关闭的浏览器。
 6. **中继异常感知与最小权限保护**：后台实时监控 `sing-box` 进程退出状态，意外退出时立即标记 `relay_error`（代理进程异常）；运行时配置文件 `/tmp/fp-sb-<env_id>.json` 强制 `0600` 权限并在停止时清理，所有 API 与前端仅回显 `<scheme>://***@<host>:<port>` 脱敏摘要。
 
 ---

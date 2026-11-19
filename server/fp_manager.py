@@ -62,6 +62,7 @@ MAX_READONLY_LEASES_PER_ENV = 5
 
 CDP_PORT_MIN = 19201
 CDP_PORT_MAX = 19299
+RELAY_PORT_OFFSET = int(os.environ.get("FP_RELAY_PORT_OFFSET", "1000"))
 ENV_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 ALLOWED_PLATFORMS = {"windows", "macos", "linux"}
 ALLOWED_PROXY_SCHEMES = {
@@ -1702,6 +1703,8 @@ class FingerprintManager:
         self.claim_idempotency: dict[tuple, dict] = {}
         self.state_epochs: dict[str, int] = {}
         self.ws_stats: dict[str, dict] = {}
+        self.last_ws_boot_id: str = ""
+        self.last_ws_seq: int = 0
         self.handoffs: dict[str, dict] = {}
         self.handoff_events: dict[str, asyncio.Event] = {}
         self.handoff_queue: list[str] = []
@@ -2353,7 +2356,7 @@ class FingerprintManager:
 
         proxy_url = (prof_snap.get("proxy") or "").strip()
         relay: LocalProxyRelay | None = None
-        relay_port = int(prof_snap["cdp_port"]) + 1000
+        relay_port = int(prof_snap["cdp_port"]) + RELAY_PORT_OFFSET
         if proxy_url:
             relay = LocalProxyRelay(
                 relay_port,
@@ -2963,20 +2966,19 @@ class FingerprintManager:
                             self._reconcile_agent_active()
                             self.save_state_sync()
 
-                        try:
-                            if was_running:
+                        if was_running:
+                            try:
                                 await self._stop_profile_locked(env_id, preserve_lease=True, bump_epoch=False)
-                            prof = await self._start_profile_locked(env_id, focus_window=False, from_agent=False)
-                        except Exception as apply_exc:
-                            async with self.state_lock:
-                                cur_prof = self.find_profile(env_id)
-                                if cur_prof is not None:
-                                    cur_prof.clear()
-                                    cur_prof.update(copy.deepcopy(old_prof))
-                                self._bump_epoch_locked(env_id)
-                                self._reconcile_agent_active()
-                                self.save_state_sync()
-                            if was_running:
+                                prof = await self._start_profile_locked(env_id, focus_window=False, from_agent=False)
+                            except Exception as apply_exc:
+                                async with self.state_lock:
+                                    cur_prof = self.find_profile(env_id)
+                                    if cur_prof is not None:
+                                        cur_prof.clear()
+                                        cur_prof.update(copy.deepcopy(old_prof))
+                                    self._bump_epoch_locked(env_id)
+                                    self._reconcile_agent_active()
+                                    self.save_state_sync()
                                 try:
                                     await self._start_profile_locked(env_id, focus_window=False, from_agent=False)
                                 except Exception as rb_exc:
@@ -2986,9 +2988,6 @@ class FingerprintManager:
                                 raise RuntimeError(
                                     f"立即应用新配置失败，已自动回滚并恢复原工作区运行态: {apply_exc}"
                                 ) from apply_exc
-                            raise RuntimeError(
-                                f"立即应用新配置失败，已自动回滚至原配置: {apply_exc}"
-                            ) from apply_exc
                     else:
                         rt = self.runtimes.get(env_id)
                         running = rt is not None and rt.proc.returncode is None
@@ -3038,7 +3037,7 @@ class FingerprintManager:
                 await self.focus_profile_window(next_focus)
             if "agent_enabled" in staged or (want_immediate_restart and force_restart):
                 await self._sync_handoff_x11(focus_head=bool(next_focus))
-            if want_immediate_restart:
+            if want_immediate_restart and was_running:
                 await self._post_start_focus(env_id, focus_window=False, from_agent=False)
             return prof
 
@@ -4021,6 +4020,9 @@ class FingerprintManager:
         return {"ok": True, "env_id": env_id, "released": True}
 
     async def sync_ws_presence(self, payload: dict | list | None = None) -> dict:
+        boot_id = str(payload.get("boot_id") or "").strip() if isinstance(payload, dict) else ""
+        raw_seq = payload.get("seq") if isinstance(payload, dict) else None
+        seq_val = int(raw_seq) if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) else None
         conn_in = payload.get("connections") if isinstance(payload, dict) else {}
         if not isinstance(conn_in, dict):
             conn_in = {}
@@ -4029,6 +4031,17 @@ class FingerprintManager:
         directives: dict[str, dict] = {}
 
         async with self.state_lock:
+            if boot_id and seq_val is not None:
+                if boot_id != self.last_ws_boot_id:
+                    if seq_val <= 0:
+                        return {"ok": True, "ignored_stale": True, "directives": {}}
+                    self.last_ws_boot_id = boot_id
+                    self.last_ws_seq = seq_val
+                elif seq_val <= self.last_ws_seq:
+                    return {"ok": True, "ignored_stale": True, "directives": {}}
+                else:
+                    self.last_ws_seq = seq_val
+
             self._sweep_expired_locked(now_mono)
             seen_eids = set(conn_in.keys())
 

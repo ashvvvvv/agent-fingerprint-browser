@@ -601,43 +601,72 @@ async def close_env_websockets(
 
 
 async def sync_ws_presence_once(app: web.Application) -> None:
-    session: aiohttp.ClientSession = app["session"]
+    lock: asyncio.Lock | None = app.get("ws_sync_lock")
+    if lock is None:
+        lock = asyncio.Lock()
+        if isinstance(getattr(app, "_state", None), dict):
+            app._state["ws_sync_lock"] = lock
+        else:
+            app["ws_sync_lock"] = lock
+
+    data: dict | None = None
     active_map: dict[str, set[ActiveWSConn]] = app["active_ws"]
-    now_mono = time.monotonic()
+    async with lock:
+        session: aiohttp.ClientSession | None = app.get("session")
+        if session is None or session.closed:
+            return
+        now_mono = time.monotonic()
 
-    report: dict[str, dict] = {}
-    for eid, conns in list(active_map.items()):
-        live = [c for c in list(conns) if not c.ws_client.closed]
-        if not live:
-            active_map.pop(eid, None)
-            continue
-        ro_cnt = sum(1 for c in live if c.mode == "readonly")
-        imp_cnt = sum(1 for c in live if c.mode == "implicit")
-        imp_cids = sorted({c.conn_id for c in live if c.mode == "implicit" and c.conn_id})
-        touch_lids = sorted({
-            c.lease_id for c in live
-            if c.lease_id and (now_mono - c.last_activity_mono) < 35.0
-        })
-        report[eid] = {
-            "active_ws": len(live),
-            "readonly_ws": ro_cnt,
-            "implicit_ws": imp_cnt,
-            "implicit_conn_ids": imp_cids,
-            "touch_lease_ids": touch_lids,
-        }
+        report: dict[str, dict] = {}
+        for eid, conns in list(active_map.items()):
+            live = [c for c in list(conns) if not c.ws_client.closed]
+            if not live:
+                active_map.pop(eid, None)
+                continue
+            ro_cnt = sum(1 for c in live if c.mode == "readonly")
+            imp_cnt = sum(1 for c in live if c.mode == "implicit")
+            imp_cids = sorted({c.conn_id for c in live if c.mode == "implicit" and c.conn_id})
+            touch_lids = sorted({
+                c.lease_id for c in live
+                if c.lease_id and (now_mono - c.last_activity_mono) < 35.0
+            })
+            report[eid] = {
+                "active_ws": len(live),
+                "readonly_ws": ro_cnt,
+                "implicit_ws": imp_cnt,
+                "implicit_conn_ids": imp_cids,
+                "touch_lease_ids": touch_lids,
+            }
 
-    try:
-        async with session.post(
-            f"{_mgr_base(app)}/api/internal/ws-sync",
-            json={"connections": report},
-            headers=_mgr_headers(app),
-            timeout=aiohttp.ClientTimeout(total=2.0),
-        ) as resp:
-            if resp.status != 200:
-                return
-            data = await resp.json()
-    except Exception:
-        return
+        boot_id = str(app.get("gateway_boot_id") or "").strip()
+        if not boot_id:
+            boot_id = secrets.token_hex(8)
+            if isinstance(getattr(app, "_state", None), dict):
+                app._state["gateway_boot_id"] = boot_id
+            else:
+                app["gateway_boot_id"] = boot_id
+        sync_seq = int(app.get("ws_sync_seq") or 0) + 1
+        if isinstance(getattr(app, "_state", None), dict):
+            app._state["ws_sync_seq"] = sync_seq
+        else:
+            app["ws_sync_seq"] = sync_seq
+
+        try:
+            async with session.post(
+                f"{_mgr_base(app)}/api/internal/ws-sync",
+                json={
+                    "boot_id": boot_id,
+                    "seq": sync_seq,
+                    "connections": report,
+                },
+                headers=_mgr_headers(app),
+                timeout=aiohttp.ClientTimeout(total=2.0),
+            ) as resp:
+                if resp.status != 200:
+                    return
+                data = await resp.json()
+        except Exception:
+            return
 
     directives = data.get("directives") if isinstance(data, dict) else None
     if not isinstance(directives, dict):
@@ -1047,6 +1076,10 @@ async def on_startup(app: web.Application) -> None:
         app["internal_token"] = resolve_internal_token()
     if not str(app.get("cdp_token") or "").strip():
         app["cdp_token"] = resolve_cdp_token()
+    if not app.get("gateway_boot_id"):
+        app["gateway_boot_id"] = secrets.token_hex(8)
+    app["ws_sync_lock"] = asyncio.Lock()
+    app["ws_sync_seq"] = 0
     app["session"] = aiohttp.ClientSession()
     app["active_ws"] = {}
     app["viewport_cache"] = {}
@@ -1078,6 +1111,9 @@ def create_app(
     app["internal_token"] = tok
     app["cdp_token"] = cdp_tok
     app["explicit_cdp_token"] = cdp_tok if cdp_token is not None else None
+    app["gateway_boot_id"] = secrets.token_hex(8)
+    app["ws_sync_lock"] = asyncio.Lock()
+    app["ws_sync_seq"] = 0
     if manager_base:
         app["manager_base"] = manager_base.rstrip("/")
     app.on_startup.append(on_startup)

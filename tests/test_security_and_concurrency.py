@@ -17,6 +17,9 @@ Covers all mandatory verification scenarios using deterministic asyncio primitiv
      - T4: ENABLE_NOVNC=false Compose parsing without VNC_PASSWORD requirement.
      - T5: Gateway empty/whitespace CDP_TOKEN startup fail-closed enforcement.
      - T6: Unleased CDP HTTP write mutual exclusion against active implicit WS & concurrent HTTP writes.
+  5. Round-3 release finalization regression tests (T7..T8):
+     - T7: Stopped workspace + apply_immediately=True validates & saves config without unexpectedly launching Chrome.
+     - T8: Gateway sync_ws_presence_once lock serialization, monotonic (boot_id, seq) stale-packet rejection & restart reset.
 """
 
 from __future__ import annotations
@@ -74,6 +77,22 @@ def _free_tcp_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def _pick_free_relay_offset() -> int:
+    """Prefer default +1000 relay offset; fall back cleanly if OS (e.g. Windows WinNAT) excludes 20201..20206."""
+    for candidate in (1000, 4000, 5000, 6000, 7000):
+        ok = True
+        for p in range(19201 + candidate, 19207 + candidate):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                try:
+                    s.bind(("127.0.0.1", p))
+                except OSError:
+                    ok = False
+                    break
+        if ok:
+            return candidate
+    return 1000
 
 
 def _make_blank_png_b64(width: int = 1280, height: int = 860) -> str:
@@ -148,7 +167,8 @@ class FakeAsyncProcess:
 class FakeSingBoxCluster:
     """Deterministic loopback sing-box simulator with real TCP HTTP listeners."""
 
-    def __init__(self) -> None:
+    def __init__(self, relay_offset: int = 1000) -> None:
+        self.relay_offset = relay_offset
         self.listeners: dict[int, asyncio.AbstractServer] = {}
         self.procs_by_port: dict[int, FakeAsyncProcess] = {}
         self.upstream_by_port: dict[int, str] = {}
@@ -171,8 +191,8 @@ class FakeSingBoxCluster:
         listen_port = int(cfg["inbounds"][0]["listen_port"])
         server_host = str(cfg["outbounds"][0].get("server") or "direct")
 
-        # Fixed workspace relay ports are cdp_port (19201..19299) + 1000 => 20201..20299
-        is_fixed_relay_port = 20201 <= listen_port <= 20299
+        # Fixed workspace relay ports are cdp_port (19201..19299) + relay_offset
+        is_fixed_relay_port = (19201 + self.relay_offset) <= listen_port <= (19299 + self.relay_offset)
         if "fail-all-ports" in server_host:
             return FakeAsyncProcess(initial_returncode=1, stderr_bytes=b"FATAL: bind failed\n")
         if "fail-fixed-port" in server_host and is_fixed_relay_port:
@@ -565,8 +585,9 @@ class ClusterTestEnv:
         self.mgr_base = f"http://127.0.0.1:{self.mgr_port}"
         self.gw_origin = f"http://127.0.0.1:{self.gw_port}"
         self.gw_cdp_base = f"{self.gw_origin}/{self.cdp_token}"
+        self.relay_offset = _pick_free_relay_offset()
 
-        self.singbox = FakeSingBoxCluster()
+        self.singbox = FakeSingBoxCluster(relay_offset=self.relay_offset)
         self.chromes: dict[int, FakeChromeInstance] = {}
         self.chrome_procs: dict[int, FakeAsyncProcess] = {}
         self.fail_next_chrome_mode: str | None = None
@@ -596,6 +617,7 @@ class ClusterTestEnv:
             "PUBLIC_GATEWAY_URL": self.gw_origin,
             "PUBLIC_WS_BASE": f"ws://127.0.0.1:{self.gw_port}",
             "FP_BROWSER_CDP_URL": self.gw_cdp_base,
+            "FP_RELAY_PORT_OFFSET": str(self.relay_offset),
             "COOKIE_SECURE": "false",
         }
         env_patch = mock.patch.dict(os.environ, env_overrides, clear=False)
@@ -1024,7 +1046,7 @@ async def test_4_7_proxy_state_machine_rollback_and_atomic_patch() -> None:
             async with admin.post(f"{env.mgr_base}/api/profiles/env-02/start", json={}, headers=hdr) as r:
                 assert r.status == 200
 
-            relay_port_02 = 19202 + 1000
+            relay_port_02 = 19202 + env.relay_offset
             assert env.chromes[19202].proxy_arg == f"http://127.0.0.1:{relay_port_02}"
             assert env.singbox.upstream_by_port.get(relay_port_02) == "proxy-a.example.test"
 
@@ -1713,7 +1735,8 @@ async def test_5_8_races_5_7_8_9_10_11_gateway_and_manager_races() -> None:
             await env.gateway_app_mod.sync_ws_presence_once(env.gw_app)
             close_msg = await asyncio.wait_for(ws_vanish.receive(), timeout=3.0)
             assert close_msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.CLOSED)
-            assert ws_vanish.close_code == 4409
+            observed_close_code = close_msg.data if close_msg.type == aiohttp.WSMsgType.CLOSE else ws_vanish.close_code
+            assert observed_close_code == 4409
 
             # 10b: Orphan implicit ws-acquire slot expires -> swept cleanly so next exclusive claim succeeds
             async with client.post(
@@ -1801,7 +1824,7 @@ async def test_r2_t1_apply_immediately_failure_compensation_rollbacks() -> None:
         async with aiohttp.ClientSession(cookie_jar=jar) as admin:
             csrf = await env.admin_login(admin)
             hdr = {"X-CSRF-Token": csrf}
-            relay_port_01 = 19201 + 1000
+            relay_port_01 = 19201 + env.relay_offset
 
             # --- T1(a): Running Direct -> Proxy B (apply_immediately=True) with fixed relay_port failure ---
             async with admin.patch(
@@ -2460,6 +2483,263 @@ async def test_r2_t6_unleased_cdp_http_write_mutual_exclusion() -> None:
                 assert r_after_cls.status == 200
             assert chrome.activated_targets == ["t1"]
             assert chrome.closed_targets == ["t1"]
+
+
+# ===========================================================================
+# 5. Round-3 Release Finalization Regression Suite (T7 .. T8)
+# ===========================================================================
+
+@_async_test
+async def test_r3_t7_stopped_profile_apply_immediately_saves_without_launching() -> None:
+    """T7: Stopped workspace + apply_immediately=True validates and saves config without launching Chrome."""
+    async with ClusterTestEnv() as env:
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin:
+            csrf = await env.admin_login(admin)
+            hdr = {"X-CSRF-Token": csrf}
+            relay_port_02 = 19202 + env.relay_offset
+
+            # Ensure env-02 is stopped initially
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-02/stop", json={}, headers=hdr) as r_stop:
+                assert r_stop.status == 200
+            assert "env-02" not in env.mgr.runtimes
+            assert 19202 not in env.chromes
+            assert relay_port_02 not in env.singbox.listeners
+
+            # 1) PATCH stopped env-02 with apply_immediately=True -> saves config, stays stopped, needs_restart=False
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-02",
+                json={
+                    "proxy": PROXY_B,
+                    "seed": 505001,
+                    "platform": "macos",
+                    "lang": "ja-JP",
+                    "timezone": "Asia/Tokyo",
+                    "notes": "stopped-immediate-save",
+                    "apply_immediately": True,
+                },
+                headers=hdr,
+            ) as r_patch:
+                assert r_patch.status == 200
+                p2 = (await r_patch.json())["profile"]
+                assert p2["running"] is False, f"Stopped workspace must NOT be started by apply_immediately: {p2}"
+                assert p2["pid"] is None
+                assert p2["needs_restart"] is False
+                assert p2["proxy_apply_status"] == "configured"
+                assert "proxy-b.example.test" in p2["proxy_masked"]
+                assert p2["seed"] == 505001
+                assert p2["platform"] == "macos"
+
+            assert "env-02" not in env.mgr.runtimes
+            assert 19202 not in env.chromes
+            assert relay_port_02 not in env.singbox.listeners
+            disk_p2 = next(
+                p for p in json.loads(env.fp_manager.PROFILES_FILE.read_text(encoding="utf-8"))["profiles"] if p["id"] == "env-02"
+            )
+            assert disk_p2["proxy"] == PROXY_B
+            assert disk_p2["seed"] == 505001
+
+            # 2) Invalid proxy on stopped env-02 with apply_immediately=True -> atomically rejected (400), still stopped
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-02",
+                json={
+                    "proxy": PROXY_BAD_CHECK,
+                    "seed": 999999,
+                    "notes": "must-not-save",
+                    "apply_immediately": True,
+                },
+                headers=hdr,
+            ) as r_bad:
+                assert r_bad.status == 400
+            assert "env-02" not in env.mgr.runtimes
+            assert env.mgr.find_profile("env-02")["proxy"] == PROXY_B
+            assert env.mgr.find_profile("env-02")["seed"] == 505001
+
+            # 3) Next manual start naturally applies saved configuration
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-02/start", json={}, headers=hdr) as r_start:
+                assert r_start.status == 200
+            async with admin.get(f"{env.mgr_base}/api/profiles/env-02") as r_get:
+                p2_run = await r_get.json()
+                assert p2_run["running"] is True
+                assert p2_run["needs_restart"] is False
+                assert p2_run["proxy_apply_status"] == "applied"
+            assert env.chromes[19202].proxy_arg == f"http://127.0.0.1:{relay_port_02}"
+            assert env.singbox.upstream_by_port.get(relay_port_02) == "proxy-b.example.test"
+
+
+@_async_test
+async def test_r3_t8_ws_sync_serialization_and_out_of_order_boot_seq_guard() -> None:
+    """T8: Gateway ws_sync_lock serializes sync_ws_presence_once and Manager rejects stale seq while resetting on new boot_id."""
+    async with ClusterTestEnv() as env:
+        int_hdr = {"X-Internal-Token": env.internal_token}
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin, aiohttp.ClientSession() as client:
+            csrf = await env.admin_login(admin)
+            adm_hdr = {"X-CSRF-Token": csrf}
+
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={"agent_enabled": True},
+                headers=adm_hdr,
+            ) as r:
+                assert r.status == 200
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-01/start", json={}, headers=adm_hdr) as r:
+                assert r.status == 200
+
+            assert isinstance(env.gw_app.get("ws_sync_lock"), asyncio.Lock)
+            gw_boot = str(env.gw_app.get("gateway_boot_id") or "")
+            assert len(gw_boot) == 16
+
+            # 1) Verify Gateway ws_sync_lock serializes concurrent sync_ws_presence_once calls & sends monotonic seq
+            ws1 = await client.ws_connect(
+                f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/p/env-01/devtools/browser/fake"
+            )
+            try:
+                gw_sess = env.gw_app["session"]
+                orig_post = gw_sess.post
+                in_flight = 0
+                max_in_flight = 0
+                observed_seqs: list[int] = []
+                first_entered = asyncio.Event()
+                allow_first_exit = asyncio.Event()
+                gated_once = False
+
+                def _hooked_post(url: str, *args: Any, **kwargs: Any) -> Any:
+                    if not str(url).endswith("/api/internal/ws-sync"):
+                        return orig_post(url, *args, **kwargs)
+
+                    class _PostCtx:
+                        def __init__(self) -> None:
+                            self._inner: Any = None
+
+                        async def __aenter__(self) -> Any:
+                            nonlocal in_flight, max_in_flight, gated_once
+                            in_flight += 1
+                            max_in_flight = max(max_in_flight, in_flight)
+                            pkt = kwargs.get("json") or {}
+                            if isinstance(pkt, dict) and isinstance(pkt.get("seq"), int):
+                                observed_seqs.append(int(pkt["seq"]))
+                            if not gated_once:
+                                gated_once = True
+                                first_entered.set()
+                                await allow_first_exit.wait()
+                            self._inner = orig_post(url, *args, **kwargs)
+                            return await self._inner.__aenter__()
+
+                        async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+                            nonlocal in_flight
+                            try:
+                                return await self._inner.__aexit__(exc_type, exc, tb)
+                            finally:
+                                in_flight -= 1
+
+                    return _PostCtx()
+
+                with mock.patch.object(gw_sess, "post", side_effect=_hooked_post):
+                    sync_tasks = [
+                        asyncio.create_task(env.gateway_app_mod.sync_ws_presence_once(env.gw_app))
+                        for _ in range(5)
+                    ]
+                    await asyncio.wait_for(first_entered.wait(), timeout=5.0)
+                    await asyncio.sleep(0)
+                    assert max_in_flight == 1, f"ws_sync_lock failed to serialize concurrent syncs: {max_in_flight}"
+                    allow_first_exit.set()
+                    await asyncio.gather(*sync_tasks)
+
+                assert max_in_flight == 1
+                assert len(observed_seqs) >= 5
+                assert observed_seqs == sorted(observed_seqs) and len(set(observed_seqs)) == len(observed_seqs)
+                assert env.mgr.last_ws_boot_id == gw_boot
+                cur_seq = env.mgr.last_ws_seq
+                assert cur_seq >= observed_seqs[-1]
+
+                # 2) Out-of-order / duplicate sequence numbers for same boot_id MUST be ignored without mutating state
+                async with env.gw_app["ws_sync_lock"]:
+                    cur_seq = env.mgr.last_ws_seq
+                    assert cur_seq >= observed_seqs[-1]
+                    active_cid = env.mgr.implicit_ws_slots["env-01"]["conn_id"]
+                    assert env.mgr.ws_stats["env-01"]["active_ws"] == 1
+                    assert env.mgr.implicit_ws_slots["env-01"].get("missing_since_mono") is None
+
+                    for stale_seq in (cur_seq - 1, cur_seq):
+                        async with client.post(
+                            f"{env.mgr_base}/api/internal/ws-sync",
+                            json={"boot_id": gw_boot, "seq": stale_seq, "connections": {}},
+                            headers=int_hdr,
+                        ) as r_stale:
+                            assert r_stale.status == 200
+                            stale_body = await r_stale.json()
+                            assert stale_body.get("ignored_stale") is True
+                            assert stale_body.get("directives") == {}
+
+                    # Manager WS stats and implicit slot MUST remain completely untouched by stale empty snapshot!
+                    assert env.mgr.last_ws_boot_id == gw_boot
+                    assert env.mgr.last_ws_seq == cur_seq
+                    assert env.mgr.ws_stats.get("env-01", {}).get("active_ws") == 1
+                    assert env.mgr.implicit_ws_slots["env-01"]["conn_id"] == active_cid
+                    assert env.mgr.implicit_ws_slots["env-01"].get("missing_since_mono") is None
+            finally:
+                await ws1.close()
+
+            for _ in range(30):
+                if "env-01" not in env.mgr.implicit_ws_slots:
+                    break
+                await asyncio.sleep(0)
+
+            # 3) Newer seq on same boot_id applies normally, then new boot_id (container restart) resets seq tracking
+            async with env.gw_app["ws_sync_lock"]:
+                next_seq = env.mgr.last_ws_seq + 10
+                async with client.post(
+                    f"{env.mgr_base}/api/internal/ws-sync",
+                    json={
+                        "boot_id": gw_boot,
+                        "seq": next_seq,
+                        "connections": {
+                            "env-01": {
+                                "active_ws": 3,
+                                "readonly_ws": 2,
+                                "implicit_ws": 0,
+                                "implicit_conn_ids": [],
+                                "touch_lease_ids": [],
+                            }
+                        },
+                    },
+                    headers=int_hdr,
+                ) as r_newer:
+                    assert r_newer.status == 200
+                    newer_body = await r_newer.json()
+                    assert not newer_body.get("ignored_stale")
+                assert env.mgr.last_ws_seq == next_seq
+                assert env.mgr.ws_stats["env-01"]["active_ws"] == 3
+
+                # Simulate fp-gateway container restart with a fresh boot_id starting back at seq=1 (< next_seq!)
+                restarted_boot = secrets.token_hex(8)
+                assert restarted_boot != gw_boot
+                async with client.post(
+                    f"{env.mgr_base}/api/internal/ws-sync",
+                    json={
+                        "boot_id": restarted_boot,
+                        "seq": 1,
+                        "connections": {
+                            "env-01": {
+                                "active_ws": 1,
+                                "readonly_ws": 1,
+                                "implicit_ws": 0,
+                                "implicit_conn_ids": [],
+                                "touch_lease_ids": [],
+                            }
+                        },
+                    },
+                    headers=int_hdr,
+                ) as r_reboot:
+                    assert r_reboot.status == 200
+                    reboot_body = await r_reboot.json()
+                    assert not reboot_body.get("ignored_stale")
+
+                assert env.mgr.last_ws_boot_id == restarted_boot
+                assert env.mgr.last_ws_seq == 1
+                assert env.mgr.ws_stats["env-01"]["active_ws"] == 1
+                assert env.mgr.ws_stats["env-01"]["readonly_ws"] == 1
 
 
 if __name__ == "__main__":
