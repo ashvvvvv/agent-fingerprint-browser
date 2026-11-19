@@ -5,17 +5,39 @@ import ctypes
 import json
 import math
 import os
+from pathlib import Path
 import select
 import signal
 import sys
 import time
+import urllib.error
 import urllib.request
 
 DISPLAY_NAME = os.environ.get("DISPLAY", ":99").encode("ascii")
-MANAGER_API = os.environ.get("FP_MANAGER_API", "http://127.0.0.1:9300/api/profiles")
+MANAGER_API = os.environ.get("FP_MANAGER_API", "http://127.0.0.1:9300/api/internal/decor-state")
+INTERNAL_TOKEN_FILE = Path(os.environ.get("FP_INTERNAL_TOKEN_FILE", "/run/fp-internal.token"))
 POLL_INTERVAL = 0.4
 BORDER_PX = 3
 ROOT_BG_RGB = 0xE2E8F0
+_CACHED_INTERNAL_TOKEN = ""
+
+
+def _resolve_internal_token() -> str:
+    global _CACHED_INTERNAL_TOKEN
+    env_tok = os.environ.get("MANAGER_INTERNAL_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    if _CACHED_INTERNAL_TOKEN:
+        return _CACHED_INTERNAL_TOKEN
+    try:
+        if INTERNAL_TOKEN_FILE.is_file():
+            tok = INTERNAL_TOKEN_FILE.read_text(encoding="utf-8").strip()
+            if tok:
+                _CACHED_INTERNAL_TOKEN = tok
+                return tok
+    except OSError:
+        pass
+    return ""
 
 ANY_PROPERTY_TYPE = 0
 XA_ATOM = 4
@@ -313,7 +335,12 @@ def send_ewmh_activate_and_focus(dpy, root: int, wid: int, atom_active_window: i
 
 def fetch_manager_snapshot() -> tuple[str | None, list[dict]]:
     try:
-        with urllib.request.urlopen(MANAGER_API, timeout=0.8) as resp:
+        tok = _resolve_internal_token()
+        req = urllib.request.Request(
+            MANAGER_API,
+            headers={"X-Internal-Token": tok} if tok else {},
+        )
+        with urllib.request.urlopen(req, timeout=0.8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             profs = data.get("profiles", [])
             head_id = data.get("handoff_head_id")
@@ -326,6 +353,11 @@ def fetch_manager_snapshot() -> tuple[str | None, list[dict]]:
                             if h.get("is_queue_head"):
                                 break
             return (str(head_id).strip() if head_id else None), profs
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            global _CACHED_INTERNAL_TOKEN
+            _CACHED_INTERNAL_TOKEN = ""
+        return None, []
     except Exception:
         return None, []
 

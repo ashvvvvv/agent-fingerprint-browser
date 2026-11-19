@@ -1,0 +1,1731 @@
+#!/usr/bin/env python3
+"""
+Automated regression test suite for v2.0.1 security, proxy transactions, and concurrency.
+
+Covers all mandatory verification scenarios using deterministic asyncio primitives
+(asyncio.Barrier and asyncio.Event) without blind sleep-based race timing:
+  1. Admin session authentication, CSRF enforcement, single-use desktop-ticket,
+     X-Internal-Token isolation, and redacted /api/health probe (Section 3.4).
+  2. Proxy state machine transitions (direct <-> proxy, proxy A -> proxy B hot switch,
+     broken config / fixed-port failure automatic rollback to proxy A, unexpected
+     sing-box exit detection, concurrent PATCH serialization, atomic validation) (Section 4.7).
+  3. All 11 multi-agent Swarm & MCP concurrency race conditions (Section 5.8).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import builtins
+import functools
+import importlib
+import io
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any
+from unittest import mock
+
+import aiohttp
+from aiohttp import web
+from PIL import Image
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SERVER_DIR = REPO_ROOT / "server"
+GATEWAY_DIR = SERVER_DIR / "gateway"
+MCP_DIR = REPO_ROOT / "mcp"
+
+for _p in (str(SERVER_DIR), str(GATEWAY_DIR), str(MCP_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+PROXY_A = "socks5://usera:passa@proxy-a.example.test:1080"
+PROXY_B = "socks5://userb:passb@proxy-b.example.test:1081"
+PROXY_BAD_CHECK = "socks5://userx:passx@bad-check.example.test:1080"
+PROXY_FAIL_FIXED_PORT = "socks5://userf:passf@fail-fixed-port.example.test:1080"
+
+
+def _async_test(coro_fn: Any) -> Any:
+    """Run async coroutine tests cleanly under plain pytest or unittest without pytest-asyncio."""
+    @functools.wraps(coro_fn)
+    def _runner() -> None:
+        asyncio.run(coro_fn())
+
+    return _runner
+
+
+def _free_tcp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _make_blank_png_b64(width: int = 1280, height: int = 860) -> str:
+    im = Image.new("RGB", (width, height), (248, 250, 252))
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+_BLANK_PNG_B64 = _make_blank_png_b64()
+
+
+class FakeAsyncProcess:
+    """In-process asyncio.subprocess.Process stand-in backed by asyncio.Event."""
+
+    _next_pid = 41000
+
+    def __init__(
+        self,
+        *,
+        on_stop: Any = None,
+        initial_returncode: int | None = None,
+        stderr_bytes: bytes = b"",
+    ) -> None:
+        FakeAsyncProcess._next_pid += 1
+        self.pid = FakeAsyncProcess._next_pid
+        self.returncode: int | None = initial_returncode
+        self._exit_event = asyncio.Event()
+        self._on_stop = on_stop
+        self.stdout = None
+        self.stderr = asyncio.StreamReader()
+        if stderr_bytes:
+            self.stderr.feed_data(stderr_bytes)
+        if initial_returncode is not None:
+            self.stderr.feed_eof()
+            self._exit_event.set()
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        await self.wait()
+        data = await self.stderr.read()
+        return b"", data
+
+    async def wait(self) -> int:
+        await self._exit_event.wait()
+        return int(self.returncode or 0)
+
+    def _finish(self, code: int) -> None:
+        if self.returncode is None:
+            self.returncode = code
+            self.stderr.feed_eof()
+            if self._on_stop is not None:
+                cb = self._on_stop
+                self._on_stop = None
+                try:
+                    res = cb()
+                    if asyncio.iscoroutine(res):
+                        asyncio.create_task(res)
+                except Exception:
+                    pass
+            self._exit_event.set()
+
+    def terminate(self) -> None:
+        self._finish(0)
+
+    def kill(self) -> None:
+        self._finish(-9)
+
+    def crash(self, code: int = 2) -> None:
+        self._finish(code)
+
+
+class FakeSingBoxCluster:
+    """Deterministic loopback sing-box simulator with real TCP HTTP listeners."""
+
+    def __init__(self) -> None:
+        self.listeners: dict[int, asyncio.AbstractServer] = {}
+        self.procs_by_port: dict[int, FakeAsyncProcess] = {}
+        self.upstream_by_port: dict[int, str] = {}
+        self.crashed_servers: set[str] = set()
+        self.crash_events: dict[int, asyncio.Event] = {}
+
+    def check_config_sync(self, cfg_path: str) -> tuple[int, bytes]:
+        try:
+            cfg = json.loads(Path(cfg_path).read_text(encoding="utf-8"))
+            outbounds = cfg.get("outbounds") or []
+            server = str((outbounds[0] if outbounds else {}).get("server") or "")
+        except Exception as exc:
+            return 1, f"invalid json: {exc}\n".encode("utf-8")
+        if "bad-check" in server:
+            return 1, b"FATAL: sing-box check rejected outbound configuration\n"
+        return 0, b""
+
+    async def spawn_run(self, cfg_path: str) -> FakeAsyncProcess:
+        cfg = json.loads(Path(cfg_path).read_text(encoding="utf-8"))
+        listen_port = int(cfg["inbounds"][0]["listen_port"])
+        server_host = str(cfg["outbounds"][0].get("server") or "direct")
+
+        # Fixed workspace relay ports are cdp_port (19201..19299) + 1000 => 20201..20299
+        is_fixed_relay_port = 20201 <= listen_port <= 20299
+        if "fail-all-ports" in server_host:
+            return FakeAsyncProcess(initial_returncode=1, stderr_bytes=b"FATAL: bind failed\n")
+        if "fail-fixed-port" in server_host and is_fixed_relay_port:
+            return FakeAsyncProcess(initial_returncode=1, stderr_bytes=b"FATAL: fixed relay port failed\n")
+        if server_host in self.crashed_servers:
+            return FakeAsyncProcess(initial_returncode=2, stderr_bytes=b"FATAL: upstream permanently down\n")
+
+        prev_srv = self.listeners.pop(listen_port, None)
+        if prev_srv is not None:
+            prev_srv.close()
+            try:
+                await prev_srv.wait_closed()
+            except Exception:
+                pass
+
+        async def _handle_proxy_http(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            try:
+                await asyncio.wait_for(reader.read(2048), timeout=2.0)
+                payload = json.dumps({"ip": server_host, "port": listen_port}).encode("utf-8")
+                hdr = (
+                    b"HTTP/1.1 200 OK\r\n"
+                    b"Content-Type: application/json\r\n"
+                    + f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode("ascii")
+                )
+                writer.write(hdr + payload)
+                await writer.drain()
+            except Exception:
+                pass
+            finally:
+                writer.close()
+
+        try:
+            tcp_srv = await asyncio.start_server(_handle_proxy_http, host="127.0.0.1", port=listen_port)
+        except OSError as exc:
+            return FakeAsyncProcess(initial_returncode=1, stderr_bytes=f"bind error: {exc}\n".encode("utf-8"))
+
+        self.listeners[listen_port] = tcp_srv
+        self.upstream_by_port[listen_port] = server_host
+
+        async def _stop_listener() -> None:
+            cur = self.listeners.get(listen_port)
+            if cur is tcp_srv:
+                self.listeners.pop(listen_port, None)
+                self.upstream_by_port.pop(listen_port, None)
+            tcp_srv.close()
+            try:
+                await tcp_srv.wait_closed()
+            except Exception:
+                pass
+            ev = self.crash_events.get(listen_port)
+            if ev is not None:
+                ev.set()
+
+        proc = FakeAsyncProcess(on_stop=_stop_listener)
+        self.procs_by_port[listen_port] = proc
+        return proc
+
+    async def shutdown(self) -> None:
+        for p in list(self.procs_by_port.values()):
+            p.terminate()
+        for srv in list(self.listeners.values()):
+            srv.close()
+            try:
+                await srv.wait_closed()
+            except Exception:
+                pass
+        self.listeners.clear()
+        self.procs_by_port.clear()
+
+
+class FakeChromeInstance:
+    """Lightweight loopback CDP HTTP + WebSocket server representing one Chromium workspace."""
+
+    def __init__(self, cdp_port: int, cmd_args: list[str], spawned_env: dict[str, str] | None = None) -> None:
+        self.cdp_port = cdp_port
+        self.cmd_args = list(cmd_args)
+        self.spawned_env = dict(spawned_env or {})
+        self.proxy_arg = next((a.split("=", 1)[1] for a in cmd_args if a.startswith("--proxy-server=")), "")
+        self.url = f"https://app.example.test/workspace/{cdp_port}"
+        self.title = f"Workspace {cdp_port}"
+        self.buttons: list[dict[str, Any]] = [
+            {"bnid": 101, "label": "Primary Action", "bbox": [100, 120, 160, 40]},
+            {"bnid": 102, "label": "Secondary Action", "bbox": [300, 120, 160, 40]},
+        ]
+        self.mutate_labels_on_click = False
+        self.click_count = 0
+        self.clicked_points: list[tuple[float, float]] = []
+        self.action_gate: tuple[asyncio.Event, asyncio.Event] | None = None
+        self._runner: web.AppRunner | None = None
+        self._site: web.TCPSite | None = None
+        self._ws_seq = 0
+        self._open_ws: set[web.WebSocketResponse] = set()
+
+    async def start(self) -> None:
+        app = web.Application()
+        app.router.add_get("/json/version", self._handle_version)
+        app.router.add_get("/json/list", self._handle_list)
+        app.router.add_get("/json", self._handle_list)
+        app.router.add_route("*", "/json/new", self._handle_new)
+        app.router.add_get("/devtools/{tail:.*}", self._handle_ws)
+        self._runner = web.AppRunner(app)
+        await self._runner.setup()
+        self._site = web.TCPSite(self._runner, "127.0.0.1", self.cdp_port)
+        await self._site.start()
+
+    async def stop(self) -> None:
+        for ws in list(self._open_ws):
+            try:
+                await ws.close()
+            except Exception:
+                pass
+        self._open_ws.clear()
+        if self._runner is not None:
+            await self._runner.cleanup()
+            self._runner = None
+
+    async def _handle_version(self, _request: web.Request) -> web.Response:
+        return web.json_response({
+            "Browser": "Chrome/134.0.0.0",
+            "Protocol-Version": "1.3",
+            "webSocketDebuggerUrl": f"ws://127.0.0.1:{self.cdp_port}/devtools/browser/fake-{self.cdp_port}",
+        })
+
+    async def _handle_list(self, _request: web.Request) -> web.Response:
+        return web.json_response([
+            {
+                "id": "page-1",
+                "type": "page",
+                "title": self.title,
+                "url": self.url,
+                "webSocketDebuggerUrl": f"ws://127.0.0.1:{self.cdp_port}/devtools/page/page-1",
+            }
+        ])
+
+    async def _handle_new(self, request: web.Request) -> web.Response:
+        target_u = request.query_string or "about:blank"
+        return web.json_response({"id": "page-check", "type": "page", "url": target_u, "title": "Check"})
+
+    def _build_dom_and_ax(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        ax_nodes = [
+            {
+                "nodeId": "1",
+                "ignored": False,
+                "role": {"type": "role", "value": "RootWebArea"},
+                "name": {"type": "computedString", "value": self.title},
+                "backendDOMNodeId": 1,
+            }
+        ]
+        strings = [
+            "HTML", "BODY", "MAIN", "SECTION", "DIV", "BUTTON",
+            "block", "visible", "1", "auto", "pointer", "id",
+        ]
+
+        def _s_idx(val: str) -> int:
+            if val not in strings:
+                strings.append(val)
+            return strings.index(val)
+
+        parent_index = [-1, 0, 1, 2, 3]
+        node_names = [_s_idx("HTML"), _s_idx("BODY"), _s_idx("MAIN"), _s_idx("SECTION"), _s_idx("DIV")]
+        backend_ids = [1, 2, 3, 4, 5]
+        attributes: list[list[int]] = [[], [], [], [], []]
+        clickable_indices: list[int] = []
+
+        layout_node_idx = [0, 1, 2, 3, 4]
+        layout_bounds = [
+            [0, 0, 1280, 860],
+            [0, 0, 1280, 860],
+            [0, 0, 1280, 860],
+            [10, 10, 1200, 800],
+            [20, 20, 1100, 700],
+        ]
+        base_style = [_s_idx("block"), _s_idx("visible"), _s_idx("1"), _s_idx("auto"), _s_idx("auto")]
+        btn_style = [_s_idx("block"), _s_idx("visible"), _s_idx("1"), _s_idx("auto"), _s_idx("pointer")]
+        layout_styles = [base_style, base_style, base_style, base_style, base_style]
+        layout_text = [-1, -1, -1, -1, -1]
+
+        for btn in self.buttons:
+            n_pos = len(node_names)
+            parent_index.append(4)
+            node_names.append(_s_idx("BUTTON"))
+            backend_ids.append(int(btn["bnid"]))
+            attributes.append([_s_idx("id"), _s_idx(f"btn-{btn['bnid']}")])
+            clickable_indices.append(n_pos)
+
+            layout_node_idx.append(n_pos)
+            layout_bounds.append(list(btn["bbox"]))
+            layout_styles.append(btn_style)
+            layout_text.append(_s_idx(str(btn["label"])))
+
+            ax_nodes.append({
+                "nodeId": str(btn["bnid"]),
+                "ignored": False,
+                "role": {"type": "role", "value": "button"},
+                "name": {"type": "computedString", "value": str(btn["label"])},
+                "value": {"type": "computedString", "value": ""},
+                "properties": [],
+                "backendDOMNodeId": int(btn["bnid"]),
+            })
+
+        snap = {
+            "strings": strings,
+            "documents": [
+                {
+                    "documentURL": _s_idx(self.url),
+                    "title": _s_idx(self.title),
+                    "contentWidth": 1280,
+                    "contentHeight": 860,
+                    "scrollOffsetX": 0,
+                    "scrollOffsetY": 0,
+                    "nodes": {
+                        "parentIndex": parent_index,
+                        "nodeName": node_names,
+                        "backendNodeId": backend_ids,
+                        "attributes": attributes,
+                        "isClickable": {"index": clickable_indices},
+                    },
+                    "layout": {
+                        "nodeIndex": layout_node_idx,
+                        "bounds": layout_bounds,
+                        "styles": layout_styles,
+                        "text": layout_text,
+                    },
+                }
+            ],
+        }
+        return {"nodes": ax_nodes}, snap
+
+    async def _handle_ws(self, request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(max_msg_size=0)
+        await ws.prepare(request)
+        self._open_ws.add(ws)
+        self._ws_seq += 1
+        conn_id = self._ws_seq
+        try:
+            async for msg in ws:
+                if msg.type != aiohttp.WSMsgType.TEXT:
+                    continue
+                pkt = json.loads(msg.data)
+                req_id = pkt.get("id")
+                method = str(pkt.get("method") or "")
+                params = pkt.get("params") or {}
+                sid = pkt.get("sessionId")
+                result: dict[str, Any] = {}
+
+                if method == "Browser.getVersion":
+                    result = {"product": "Chrome/134.0.0.0", "userAgent": "Mozilla/5.0"}
+                elif method in ("Browser.getWindowForTarget", "Browser.getWindowBounds"):
+                    result = {
+                        "windowId": 1,
+                        "bounds": {"left": 0, "top": 0, "width": 1280, "height": 860, "windowState": "normal"},
+                    }
+                elif method == "Target.getTargets":
+                    result = {
+                        "targetInfos": [
+                            {
+                                "targetId": "page-1",
+                                "type": "page",
+                                "title": self.title,
+                                "url": self.url,
+                                "attached": True,
+                            }
+                        ]
+                    }
+                elif method == "Target.attachToTarget":
+                    new_sid = f"sid-{conn_id}-1"
+                    await ws.send_json({
+                        "method": "Target.attachedToTarget",
+                        "params": {
+                            "sessionId": new_sid,
+                            "targetInfo": {"targetId": "page-1", "type": "page", "title": self.title, "url": self.url},
+                            "waitingForDebugger": False,
+                        },
+                    })
+                    result = {"sessionId": new_sid}
+                elif method == "Page.getFrameTree":
+                    result = {"frameTree": {"frame": {"id": "main-frame", "url": self.url, "loaderId": "ldr-1"}}}
+                elif method == "Page.getLayoutMetrics":
+                    result = {
+                        "cssVisualViewport": {"clientWidth": 1280, "clientHeight": 860, "pageX": 0, "pageY": 0},
+                        "visualViewport": {"clientWidth": 1280, "clientHeight": 860},
+                    }
+                elif method in ("Accessibility.getFullAXTree", "DOMSnapshot.captureSnapshot"):
+                    ax_data, snap_data = self._build_dom_and_ax()
+                    result = ax_data if method == "Accessibility.getFullAXTree" else snap_data
+                elif method == "DOM.getNodeForLocation":
+                    x = float(params.get("x") or 0)
+                    y = float(params.get("y") or 0)
+                    hit = 5
+                    for btn in self.buttons:
+                        bx, by, bw, bh = btn["bbox"]
+                        if bx <= x <= bx + bw and by <= y <= by + bh:
+                            hit = int(btn["bnid"])
+                            break
+                    result = {"backendNodeId": hit, "nodeId": hit}
+                elif method == "DOM.getContentQuads":
+                    bnid = int(params.get("backendNodeId") or 0)
+                    found = next((b for b in self.buttons if int(b["bnid"]) == bnid), None)
+                    if found is None:
+                        resp_err: dict[str, Any] = {
+                            "id": req_id,
+                            "error": {"code": -32000, "message": "No node with given id found"},
+                        }
+                        if sid:
+                            resp_err["sessionId"] = sid
+                        await ws.send_json(resp_err)
+                        continue
+                    bx, by, bw, bh = found["bbox"]
+                    result = {"quads": [[bx, by, bx + bw, by, bx + bw, by + bh, bx, by + bh]]}
+                elif method == "Page.captureScreenshot":
+                    result = {"data": _BLANK_PNG_B64}
+                elif method == "Page.navigate":
+                    self.url = str(params.get("url") or self.url)
+                    result = {"frameId": "main-frame", "loaderId": f"ldr-{conn_id}"}
+                elif method == "Input.dispatchMouseEvent":
+                    if params.get("type") == "mousePressed":
+                        gate = self.action_gate
+                        if gate is not None:
+                            entered_ev, release_ev = gate
+                            entered_ev.set()
+                            await release_ev.wait()
+                        self.click_count += 1
+                        self.clicked_points.append((float(params.get("x") or 0), float(params.get("y") or 0)))
+                        if self.mutate_labels_on_click:
+                            # Shift button positions/labels on every click to test RefTable consistency
+                            shift = (self.click_count % 3) * 45
+                            self.buttons = [
+                                {"bnid": 200 + self.click_count * 2, "label": f"StepA-{self.click_count}", "bbox": [100 + shift, 180, 150, 40]},
+                                {"bnid": 201 + self.click_count * 2, "label": f"StepB-{self.click_count}", "bbox": [320 + shift, 180, 150, 40]},
+                            ]
+                    result = {}
+                else:
+                    result = {}
+
+                reply: dict[str, Any] = {"id": req_id, "result": result}
+                if sid:
+                    reply["sessionId"] = sid
+                await ws.send_json(reply)
+        finally:
+            self._open_ws.discard(ws)
+        return ws
+
+
+class ClusterTestEnv:
+    """Full end-to-end in-process cluster: fp_manager + fp-gateway + FakeSingBox + FakeChrome + MCP Harness."""
+
+    def __init__(self) -> None:
+        self.tmp_obj = tempfile.TemporaryDirectory(prefix="fp_v201_test_")
+        self.tmp_dir = Path(self.tmp_obj.name)
+        self.mgr_port = _free_tcp_port()
+        self.gw_port = _free_tcp_port()
+        self.admin_password = "Admin_" + secrets.token_hex(12)
+        self.internal_token = "int_" + secrets.token_hex(24)
+        self.cdp_token = "cdp_" + secrets.token_hex(18)
+
+        self.mgr_base = f"http://127.0.0.1:{self.mgr_port}"
+        self.gw_origin = f"http://127.0.0.1:{self.gw_port}"
+        self.gw_cdp_base = f"{self.gw_origin}/{self.cdp_token}"
+
+        self.singbox = FakeSingBoxCluster()
+        self.chromes: dict[int, FakeChromeInstance] = {}
+        self.chrome_procs: dict[int, FakeAsyncProcess] = {}
+
+        self._patches: list[Any] = []
+        self.fp_manager: Any = None
+        self.gateway_app_mod: Any = None
+        self.harness_mod: Any = None
+
+        self.mgr: Any = None
+        self.mgr_http_srv: Any = None
+        self.mgr_tcp_server: asyncio.AbstractServer | None = None
+        self.gw_app: web.Application | None = None
+        self.gw_runner: web.AppRunner | None = None
+        self.gw_site: web.TCPSite | None = None
+
+    async def __aenter__(self) -> "ClusterTestEnv":
+        env_overrides = {
+            "ADMIN_PASSWORD": self.admin_password,
+            "MANAGER_INTERNAL_TOKEN": self.internal_token,
+            "CDP_TOKEN": self.cdp_token,
+            "FP_MANAGER_HOST": "127.0.0.1",
+            "FP_MANAGER_PORT": str(self.mgr_port),
+            "MANAGER_BASE": self.mgr_base,
+            "PORT": str(self.gw_port),
+            "PUBLIC_GATEWAY_URL": self.gw_origin,
+            "PUBLIC_WS_BASE": f"ws://127.0.0.1:{self.gw_port}",
+            "FP_BROWSER_CDP_URL": self.gw_cdp_base,
+            "COOKIE_SECURE": "false",
+        }
+        env_patch = mock.patch.dict(os.environ, env_overrides, clear=False)
+        env_patch.start()
+        self._patches.append(env_patch)
+
+        # Safe os.chmod wrapper on Windows when an integer file descriptor is passed
+        orig_chmod = os.chmod
+
+        def _safe_chmod(target: Any, mode: int, *args: Any, **kwargs: Any) -> None:
+            if isinstance(target, int) and os.chmod not in os.supports_fd:
+                return
+            try:
+                orig_chmod(target, mode, *args, **kwargs)
+            except (NotImplementedError, PermissionError):
+                pass
+
+        chmod_patch = mock.patch("os.chmod", side_effect=_safe_chmod)
+        chmod_patch.start()
+        self._patches.append(chmod_patch)
+
+        # Redirect /tmp/chrome-*.log and /run/fp-internal.token opens into isolated tmp_dir
+        orig_open = builtins.open
+        tmp_root = self.tmp_dir
+
+        def _redirect_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+            s = str(file).replace("\\", "/")
+            if s.startswith("/tmp/chrome-") or s == "/run/fp-internal.token":
+                redirected = tmp_root / Path(s).name
+                redirected.parent.mkdir(parents=True, exist_ok=True)
+                return orig_open(redirected, *args, **kwargs)
+            return orig_open(file, *args, **kwargs)
+
+        open_patch = mock.patch("builtins.open", side_effect=_redirect_open)
+        open_patch.start()
+        self._patches.append(open_patch)
+
+        import fp_manager as fpm
+        import app as gw_mod
+        import fp_harness_core as fph
+
+        self.fp_manager = importlib.reload(fpm)
+        self.gateway_app_mod = importlib.reload(gw_mod)
+        self.harness_mod = importlib.reload(fph)
+
+        # Point fp_manager filesystem constants into isolated tmp_dir
+        profile_root = self.tmp_dir / "profile"
+        mgr_dir = profile_root / "_fp_manager"
+        envs_dir = mgr_dir / "envs"
+        sb_dir = self.tmp_dir / "sb_tmp"
+        sb_dir.mkdir(parents=True, exist_ok=True)
+
+        self.fp_manager.PROFILE_ROOT = profile_root
+        self.fp_manager.MANAGER_DIR = mgr_dir
+        self.fp_manager.ENVS_DIR = envs_dir
+        self.fp_manager.PROFILES_FILE = mgr_dir / "profiles.json"
+        self.fp_manager.SINGBOX_TMP_DIR = sb_dir
+        self.fp_manager.DECOR_BIN = str(self.tmp_dir / "nonexistent_decor.py")
+        if hasattr(self.fp_manager, "INTERNAL_TOKEN_PATH"):
+            self.fp_manager.INTERNAL_TOKEN_PATH = self.tmp_dir / "fp-internal.token"
+        if hasattr(self.fp_manager, "INTERNAL_TOKEN_FILE"):
+            self.fp_manager.INTERNAL_TOKEN_FILE = self.tmp_dir / "fp-internal.token"
+
+        # Patch X11 window operations for headless cross-platform test execution
+        p_x11 = mock.patch.object(self.fp_manager, "_x11_sync_handoff_sync", return_value=True)
+        p_x11.start()
+        self._patches.append(p_x11)
+
+        # Patch subprocess.run and asyncio.create_subprocess_exec for fake Chrome & sing-box
+        orig_subproc_run = subprocess.run
+        singbox_bin = self.fp_manager.SINGBOX_BIN
+        chrome_bin = self.fp_manager.CHROME_BIN
+
+        def _fake_subprocess_run(cmd: Any, *args: Any, **kwargs: Any) -> subprocess.CompletedProcess:
+            if isinstance(cmd, (list, tuple)) and cmd and str(cmd[0]) == str(singbox_bin):
+                if len(cmd) >= 4 and cmd[1] == "check" and cmd[2] == "-c":
+                    rc, err_b = self.singbox.check_config_sync(str(cmd[3]))
+                    if kwargs.get("text"):
+                        return subprocess.CompletedProcess(cmd, rc, "", err_b.decode("utf-8", "replace"))
+                    return subprocess.CompletedProcess(cmd, rc, b"", err_b)
+            if isinstance(cmd, (list, tuple)) and cmd and str(cmd[0]) in ("xdotool", "xprop"):
+                return subprocess.CompletedProcess(cmd, 0, "" if kwargs.get("text") else b"", "" if kwargs.get("text") else b"")
+            return orig_subproc_run(cmd, *args, **kwargs)
+
+        p_srun = mock.patch("subprocess.run", side_effect=_fake_subprocess_run)
+        p_srun.start()
+        self._patches.append(p_srun)
+
+        orig_create_subproc = asyncio.create_subprocess_exec
+
+        async def _fake_create_subproc(program: Any, *args: Any, **kwargs: Any) -> Any:
+            prog_s = str(program)
+            str_args = [str(a) for a in args]
+            if prog_s == str(singbox_bin):
+                if len(str_args) >= 3 and str_args[0] == "check" and str_args[1] == "-c":
+                    rc, err_b = self.singbox.check_config_sync(str_args[2])
+                    return FakeAsyncProcess(initial_returncode=rc, stderr_bytes=err_b)
+                if len(str_args) >= 3 and str_args[0] == "run" and str_args[1] == "-c":
+                    return await self.singbox.spawn_run(str_args[2])
+            if prog_s == str(chrome_bin):
+                port_arg = next(a.split("=", 1)[1] for a in str_args if a.startswith("--remote-debugging-port="))
+                cdp_port = int(port_arg)
+                prev_inst = self.chromes.pop(cdp_port, None)
+                if prev_inst is not None:
+                    await prev_inst.stop()
+                inst = FakeChromeInstance(cdp_port, str_args, spawned_env=kwargs.get("env"))
+                await inst.start()
+                self.chromes[cdp_port] = inst
+
+                async def _stop_chrome() -> None:
+                    cur = self.chromes.get(cdp_port)
+                    if cur is inst:
+                        self.chromes.pop(cdp_port, None)
+                    await inst.stop()
+
+                proc = FakeAsyncProcess(on_stop=_stop_chrome)
+                self.chrome_procs[cdp_port] = proc
+                return proc
+            return await orig_create_subproc(program, *args, **kwargs)
+
+        p_asub = mock.patch("asyncio.create_subprocess_exec", side_effect=_fake_create_subproc)
+        p_asub.start()
+        self._patches.append(p_asub)
+
+        # Speed up client backoff delays in unit tests while preserving exact retry count & logic
+        self.harness_mod.BACKOFF_DELAYS = (0.02, 0.04, 0.06)
+
+        # Start real FingerprintManager + AsyncHTTPServer
+        self.mgr = self.fp_manager.FingerprintManager()
+        self.mgr.load_or_init_state()
+        self.mgr_http_srv = self.fp_manager.AsyncHTTPServer(self.mgr)
+        self.mgr_tcp_server = await asyncio.start_server(
+            self.mgr_http_srv.handle, host="127.0.0.1", port=self.mgr_port
+        )
+
+        # Start real fp-gateway aiohttp application
+        self.gw_app = self.gateway_app_mod.create_app()
+        self.gw_runner = web.AppRunner(self.gw_app)
+        await self.gw_runner.setup()
+        self.gw_site = web.TCPSite(self.gw_runner, "127.0.0.1", self.gw_port)
+        await self.gw_site.start()
+
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if self.gw_runner is not None:
+            await self.gw_runner.cleanup()
+        if self.mgr_tcp_server is not None:
+            self.mgr_tcp_server.close()
+            await self.mgr_tcp_server.wait_closed()
+        if self.mgr is not None:
+            await self.mgr.shutdown_all()
+        for inst in list(self.chromes.values()):
+            await inst.stop()
+        self.chromes.clear()
+        await self.singbox.shutdown()
+        for p in reversed(self._patches):
+            p.stop()
+        self._patches.clear()
+        self.tmp_obj.cleanup()
+
+    async def admin_login(self, session: aiohttp.ClientSession, extra_headers: dict[str, str] | None = None) -> str:
+        async with session.post(
+            f"{self.mgr_base}/api/auth/login",
+            json={"password": self.admin_password},
+            headers=extra_headers or {},
+        ) as resp:
+            assert resp.status == 200, f"Admin login failed: {resp.status} {await resp.text()}"
+            data = await resp.json()
+            csrf = str(data.get("csrf_token") or "")
+            assert csrf, f"Missing csrf_token in login response: {data}"
+            return csrf
+
+    def new_harness(self, owner: str = "worker-test") -> Any:
+        return self.harness_mod.BrowserHarnessCore(default_owner=owner)
+
+
+# ===========================================================================
+# 1. Section 3.4 — Admin Session Auth, CSRF, Desktop Ticket & Internal Token
+# ===========================================================================
+
+@_async_test
+async def test_3_4_admin_and_internal_authentication_matrix() -> None:
+    async with ClusterTestEnv() as env:
+        # 1) Unauthenticated requests to admin endpoints MUST return 401 (even with spoofed X-Forwarded-For)
+        spoof_hdrs = {"X-Forwarded-For": "127.0.0.1", "X-Real-IP": "127.0.0.1"}
+        async with aiohttp.ClientSession() as anon:
+            unauth_checks = [
+                ("GET", "/api/profiles", None),
+                ("POST", "/api/profiles", {"name": "unauth"}),
+                ("GET", "/api/profiles/env-01", None),
+                ("PATCH", "/api/profiles/env-01", {"notes": "unauth"}),
+                ("DELETE", "/api/profiles/env-02", None),
+                ("POST", "/api/profiles/env-01/force-release", {}),
+                ("POST", "/api/profiles/env-01/start", {}),
+                ("POST", "/api/test-proxy", {"proxy": PROXY_A}),
+            ]
+            for method, path, body in unauth_checks:
+                async with anon.request(method, f"{env.mgr_base}{path}", json=body, headers=spoof_hdrs) as r:
+                    assert r.status == 401, f"Expected 401 for unauthenticated {method} {path}, got {r.status}"
+
+            # Wrong admin password -> 401
+            async with anon.post(f"{env.mgr_base}/api/auth/login", json={"password": "wrong-password"}) as r:
+                assert r.status == 401
+                err_txt = await r.text()
+                assert env.admin_password not in err_txt
+
+            # /api/health unauthenticated -> 200 and zero workspace/sensitive fields
+            async with anon.get(f"{env.mgr_base}/api/health") as r:
+                assert r.status == 200
+                hdata = await r.json()
+                assert hdata.get("ok") is True
+                for forbidden_key in ("profiles", "total", "running", "agent_active_id", "agent_authorized", "public_gateway_url"):
+                    assert forbidden_key not in hdata, f"/api/health leaked field {forbidden_key}: {hdata}"
+
+            # 2) Missing or wrong X-Internal-Token on /api/agent/*, /api/internal/*, /api/taskbar -> 401
+            internal_checks = [
+                ("GET", "/api/agent/profiles", None),
+                ("POST", "/api/agent/profiles/claim", {"owner": "x"}),
+                ("POST", "/api/agent/authorize-cdp", {"env_id": "env-01"}),
+                ("POST", "/api/internal/ws-sync", {"connections": {}}),
+                ("POST", "/api/internal/desktop-ticket", {}),
+                ("GET", "/api/taskbar", None),
+            ]
+            for hdr_variant in ({}, {"X-Internal-Token": "wrong-token-value"}, spoof_hdrs):
+                for method, path, body in internal_checks:
+                    async with anon.request(method, f"{env.mgr_base}{path}", json=body, headers=hdr_variant) as r:
+                        assert r.status == 401, f"Expected 401 on {method} {path} with headers={hdr_variant}, got {r.status}"
+
+            # With valid X-Internal-Token -> taskbar & gateway endpoints work normally
+            int_hdr = {"X-Internal-Token": env.internal_token}
+            async with anon.get(f"{env.mgr_base}/api/taskbar", headers=int_hdr) as r:
+                assert r.status == 200
+            async with anon.get(f"{env.gw_cdp_base}/profiles") as r:
+                assert r.status == 200
+                gw_profs = await r.json()
+                assert gw_profs["ok"] is True
+                assert gw_profs["authorized_count"] >= 1
+
+        # 3) Admin login Cookie attributes + CSRF enforcement
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin_sess:
+            # Verify Secure flag when behind HTTPS reverse proxy
+            async with admin_sess.post(
+                f"{env.mgr_base}/api/auth/login",
+                json={"password": env.admin_password},
+                headers={"X-Forwarded-Proto": "https"},
+            ) as r_sec:
+                assert r_sec.status == 200
+                set_cookie_sec = r_sec.headers.get("Set-Cookie", "")
+                assert "HttpOnly" in set_cookie_sec
+                assert "SameSite=Strict" in set_cookie_sec
+                assert "Secure" in set_cookie_sec
+
+        jar_http = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar_http) as admin_sess:
+            csrf = await env.admin_login(admin_sess)
+
+            # Authenticated GET works
+            async with admin_sess.get(f"{env.mgr_base}/api/profiles") as r:
+                assert r.status == 200
+
+            # Authenticated write WITHOUT X-CSRF-Token or WITH wrong X-CSRF-Token -> 403
+            write_checks = [
+                ("POST", "/api/profiles", {"name": "csrf-test"}),
+                ("PATCH", "/api/profiles/env-01", {"notes": "csrf-test"}),
+                ("DELETE", "/api/profiles/env-03", None),
+                ("POST", "/api/profiles/env-01/force-release", {}),
+                ("POST", "/api/test-proxy", {"proxy": PROXY_A}),
+            ]
+            for bad_csrf_hdr in ({}, {"X-CSRF-Token": "invalid-csrf-token"}):
+                for method, path, body in write_checks:
+                    async with admin_sess.request(method, f"{env.mgr_base}{path}", json=body, headers=bad_csrf_hdr) as r:
+                        assert r.status == 403, f"Expected 403 for {method} {path} with {bad_csrf_hdr}, got {r.status}"
+
+            # Authenticated write WITH valid Cookie + X-CSRF-Token -> succeeds!
+            csrf_hdr = {"X-CSRF-Token": csrf}
+            async with admin_sess.post(f"{env.mgr_base}/api/profiles", json={"id": "env-04", "name": "CreatedOK"}, headers=csrf_hdr) as r:
+                assert r.status in (200, 201)
+            async with admin_sess.patch(f"{env.mgr_base}/api/profiles/env-04", json={"notes": "UpdatedOK"}, headers=csrf_hdr) as r:
+                assert r.status == 200
+            async with admin_sess.post(f"{env.mgr_base}/api/test-proxy", json={"proxy": PROXY_A}, headers=csrf_hdr) as r:
+                assert r.status == 200
+                tp_data = await r.json()
+                assert tp_data.get("ok") is True
+            async with admin_sess.delete(f"{env.mgr_base}/api/profiles/env-04", headers=csrf_hdr) as r:
+                assert r.status == 200
+
+            # Logout invalidates session
+            async with admin_sess.post(f"{env.mgr_base}/api/auth/logout", json={}, headers=csrf_hdr) as r:
+                assert r.status == 200
+            async with admin_sess.get(f"{env.mgr_base}/api/profiles") as r:
+                assert r.status == 401
+
+        # 4) Desktop one-time ticket exchange -> 302 login + replay fails
+        async with aiohttp.ClientSession() as int_sess:
+            async with int_sess.post(
+                f"{env.mgr_base}/api/internal/desktop-ticket",
+                headers={"X-Internal-Token": env.internal_token},
+            ) as r_tkt:
+                assert r_tkt.status == 200
+                raw_tkt = (await r_tkt.text()).strip()
+                if raw_tkt.startswith("{"):
+                    ticket = str(json.loads(raw_tkt).get("ticket") or "")
+                else:
+                    ticket = raw_tkt
+                assert ticket, f"Empty desktop ticket: {raw_tkt!r}"
+
+        desk_jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=desk_jar) as desk_sess:
+            async with desk_sess.get(
+                f"{env.mgr_base}/auth/desktop-bootstrap?ticket={ticket}",
+                allow_redirects=False,
+            ) as r_boot1:
+                assert r_boot1.status == 302
+                assert "fp_admin_session=" in r_boot1.headers.get("Set-Cookie", "")
+
+            # Session established by ticket works on admin API
+            async with desk_sess.get(f"{env.mgr_base}/api/profiles") as r_p:
+                assert r_p.status == 200
+
+            # Replay exact same ticket in a second session -> MUST fail!
+        replay_jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=replay_jar) as replay_sess:
+            async with replay_sess.get(
+                f"{env.mgr_base}/auth/desktop-bootstrap?ticket={ticket}",
+                allow_redirects=False,
+            ) as r_boot2:
+                assert r_boot2.status in (400, 401, 403), f"Expected replay rejection, got {r_boot2.status}"
+                assert "fp_admin_session=" not in r_boot2.headers.get("Set-Cookie", "")
+
+
+@_async_test
+async def test_3_4_fail_closed_defaults_token_file_and_child_env_scrubbing() -> None:
+    async with ClusterTestEnv() as env:
+        # 1) When ADMIN_PASSWORD is empty/unset, login MUST fail-closed for any password (including "")
+        with mock.patch.dict(os.environ, {"ADMIN_PASSWORD": ""}, clear=False):
+            assert env.mgr.verify_admin_password("") is False
+            assert env.mgr.verify_admin_password(env.admin_password) is False
+            async with aiohttp.ClientSession() as anon:
+                for cand in ("", "admin", env.admin_password):
+                    async with anon.post(f"{env.mgr_base}/api/auth/login", json={"password": cand}) as r:
+                        assert r.status == 401
+
+        # 2) Gateway resolve_internal_token MUST fail-closed when both env var and token file are absent
+        missing_file = env.tmp_dir / "missing-internal.token"
+        with mock.patch.dict(os.environ, {"MANAGER_INTERNAL_TOKEN": ""}, clear=False), mock.patch.object(
+            env.gateway_app_mod, "INTERNAL_TOKEN_FILE", missing_file
+        ):
+            with pytest.raises(RuntimeError):
+                env.gateway_app_mod.resolve_internal_token()
+
+        # 3) Token file fallback (/run/fp-internal.token) contract between fp_manager and gateway
+        shared_tok_file = env.tmp_dir / "shared-fp-internal.token"
+        with mock.patch.dict(os.environ, {"MANAGER_INTERNAL_TOKEN": ""}, clear=False), mock.patch.object(
+            env.fp_manager, "INTERNAL_TOKEN_FILE", shared_tok_file
+        ), mock.patch.object(env.gateway_app_mod, "INTERNAL_TOKEN_FILE", shared_tok_file):
+            gen_tok = env.fp_manager.load_or_init_internal_token()
+            assert len(gen_tok) == 64
+            assert shared_tok_file.read_text(encoding="utf-8").strip() == gen_tok
+            assert env.gateway_app_mod.resolve_internal_token() == gen_tok
+
+        # 4) /api/internal/decor-state requires X-Internal-Token and returns sanitized decor snapshot
+        async with aiohttp.ClientSession() as sess:
+            async with sess.get(f"{env.mgr_base}/api/internal/decor-state") as r_unauth:
+                assert r_unauth.status == 401
+            async with sess.get(
+                f"{env.mgr_base}/api/internal/decor-state",
+                headers={"X-Internal-Token": env.internal_token},
+            ) as r_dec:
+                assert r_dec.status == 200
+                dec_data = await r_dec.json()
+                assert "profiles" in dec_data
+
+        # 5) Child Chrome workspace processes must NOT inherit server credentials in env
+        await env.mgr.start_profile("env-01", focus_window=False)
+        spawned_env = env.chromes[19201].spawned_env
+        for secret_key in ("ADMIN_PASSWORD", "MANAGER_INTERNAL_TOKEN", "CDP_TOKEN", "VNC_PASSWORD", "RDP_PASSWORD"):
+            assert secret_key not in spawned_env, f"Browser child process leaked {secret_key} in environment!"
+
+
+# ===========================================================================
+# 2. Section 4.7 — Proxy State Machine, Rollback, Crash & Atomic Validation
+# ===========================================================================
+
+@_async_test
+async def test_4_7_proxy_state_machine_rollback_and_atomic_patch() -> None:
+    async with ClusterTestEnv() as env:
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin:
+            csrf = await env.admin_login(admin)
+            hdr = {"X-CSRF-Token": csrf}
+
+            # --- 1) Direct -> Proxy while running: marks needs_restart=True, does NOT lie that proxy is applied ---
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-01/start", json={}, headers=hdr) as r:
+                assert r.status == 200
+            assert env.chromes[19201].proxy_arg == ""
+
+            async with admin.patch(f"{env.mgr_base}/api/profiles/env-01", json={"proxy": PROXY_A}, headers=hdr) as r:
+                assert r.status == 200
+                p1 = (await r.json())["profile"]
+                assert p1["running"] is True
+                assert p1["needs_restart"] is True
+                assert p1.get("proxy_apply_status") != "applied", f"Direct Chrome must not claim proxy applied: {p1}"
+
+            # --- 2) Proxy -> Direct while running: keeps old sing-box relay alive (no disconnect!) + needs_restart=True ---
+            async with admin.patch(f"{env.mgr_base}/api/profiles/env-02", json={"proxy": PROXY_A}, headers=hdr) as r:
+                assert r.status == 200
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-02/start", json={}, headers=hdr) as r:
+                assert r.status == 200
+
+            relay_port_02 = 19202 + 1000
+            assert env.chromes[19202].proxy_arg == f"http://127.0.0.1:{relay_port_02}"
+            assert env.singbox.upstream_by_port.get(relay_port_02) == "proxy-a.example.test"
+
+            async with admin.get(f"{env.mgr_base}/api/profiles/env-02") as r:
+                p2_init = await r.json()
+                assert p2_init["needs_restart"] is False
+                assert p2_init.get("proxy_apply_status") == "applied"
+
+            # Switch env-02 from PROXY_A -> Direct ("") while browser is running
+            async with admin.patch(f"{env.mgr_base}/api/profiles/env-02", json={"proxy": ""}, headers=hdr) as r:
+                assert r.status == 200
+                p2_to_dir = (await r.json())["profile"]
+                assert p2_to_dir["running"] is True
+                assert p2_to_dir["needs_restart"] is True
+                assert p2_to_dir.get("proxy_apply_status") == "pending_restart"
+
+            # Crucial check: old relay on relay_port_02 MUST still be listening so running Chrome does not lose network!
+            assert relay_port_02 in env.singbox.listeners, "Old sing-box relay was killed while Chrome still uses --proxy-server!"
+            reader, writer = await asyncio.open_connection("127.0.0.1", relay_port_02)
+            writer.close()
+            await writer.wait_closed()
+
+            # Restart env-02 with PROXY_A so we can test hot-switch A -> B and A -> broken rollback
+            async with admin.patch(f"{env.mgr_base}/api/profiles/env-02", json={"proxy": PROXY_A}, headers=hdr) as r:
+                assert r.status == 200
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-02/restart", json={}, headers=hdr) as r:
+                assert r.status == 200
+            pid_before_switch = env.mgr.runtimes["env-02"].proc.pid
+
+            # --- 3) Proxy A -> Proxy B while running: smooth hot switch without restarting Chrome ---
+            async with admin.patch(f"{env.mgr_base}/api/profiles/env-02", json={"proxy": PROXY_B}, headers=hdr) as r:
+                assert r.status == 200
+                p2_b = (await r.json())["profile"]
+                assert p2_b["running"] is True
+                assert p2_b["needs_restart"] is False
+                assert p2_b.get("proxy_apply_status") == "applied"
+                assert "proxy-b.example.test" in p2_b["proxy_masked"]
+            assert env.mgr.runtimes["env-02"].proc.pid == pid_before_switch
+            assert env.singbox.upstream_by_port.get(relay_port_02) == "proxy-b.example.test"
+
+            # --- 4a) Proxy B -> invalid sing-box check config: rejected before touching running relay ---
+            async with admin.patch(f"{env.mgr_base}/api/profiles/env-02", json={"proxy": PROXY_BAD_CHECK}, headers=hdr) as r:
+                assert r.status == 400
+            assert env.singbox.upstream_by_port.get(relay_port_02) == "proxy-b.example.test"
+
+            # --- 4b) Proxy B -> fixed-port start failure: automatically rolls back and restores Proxy B (never drops to direct!) ---
+            async with admin.patch(f"{env.mgr_base}/api/profiles/env-02", json={"proxy": PROXY_FAIL_FIXED_PORT}, headers=hdr) as r:
+                assert r.status >= 400, f"Expected error status when fixed-port switch fails, got {r.status}"
+
+            assert relay_port_02 in env.singbox.listeners, "Rollback failed to restore listening relay!"
+            assert env.singbox.upstream_by_port.get(relay_port_02) == "proxy-b.example.test"
+            assert env.mgr.runtimes["env-02"].launched_proxy == PROXY_B
+            assert env.mgr.find_profile("env-02")["proxy"] == PROXY_B
+
+            # --- 5) Running sing-box unexpected exit status perception ---
+            crash_ev = asyncio.Event()
+            env.singbox.crash_events[relay_port_02] = crash_ev
+            env.singbox.crashed_servers.add("proxy-b.example.test")
+            sb_proc = env.singbox.procs_by_port[relay_port_02]
+            sb_proc.crash(code=2)
+            await asyncio.wait_for(crash_ev.wait(), timeout=2.0)
+            # Yield once to event loop so manager's relay monitor task processes proc.wait()
+            for _ in range(20):
+                await asyncio.sleep(0)
+                async with admin.get(f"{env.mgr_base}/api/profiles/env-02") as r:
+                    p2_crashed = await r.json()
+                if p2_crashed.get("proxy_apply_status") == "relay_error":
+                    break
+            assert p2_crashed.get("proxy_apply_status") == "relay_error", (
+                f"Expected proxy_apply_status='relay_error' after sing-box crash, got {p2_crashed}"
+            )
+            env.singbox.crashed_servers.discard("proxy-b.example.test")
+
+            # --- 6) Same-workspace concurrent PATCH serial consistency ---
+            barrier = asyncio.Barrier(8)
+
+            async def _patch_worker(idx: int) -> int:
+                await barrier.wait()
+                async with admin.patch(
+                    f"{env.mgr_base}/api/profiles/env-03",
+                    json={"name": f"Concurrent-{idx}", "notes": f"Note-{idx}", "seed": 200000 + idx},
+                    headers=hdr,
+                ) as resp:
+                    return resp.status
+
+            statuses = await asyncio.gather(*(_patch_worker(i) for i in range(8)))
+            assert all(st == 200 for st in statuses)
+            persisted = json.loads(env.fp_manager.PROFILES_FILE.read_text(encoding="utf-8"))
+            p3_disk = next(p for p in persisted["profiles"] if p["id"] == "env-03")
+            p3_mem = env.mgr.find_profile("env-03")
+            assert p3_disk == p3_mem
+            won_idx = int(p3_mem["name"].split("-")[1])
+            assert p3_mem["notes"] == f"Note-{won_idx}" and p3_mem["seed"] == 200000 + won_idx
+
+            # --- 7) Mixed valid + invalid fields request MUST atomically reject with zero partial mutation ---
+            # Ensure env-01 has an active lease and agent_enabled=True before sending mixed invalid PATCH
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={"agent_enabled": True, "name": "KeepOriginalName", "notes": "KeepOriginalNotes"},
+                headers=hdr,
+            ) as r:
+                assert r.status == 200
+            async with admin.post(
+                f"{env.gw_cdp_base}/profiles/env-01/claim",
+                json={"owner": "atomic-guard", "mode": "exclusive"},
+            ) as r_cl:
+                assert r_cl.status == 200
+
+            # Attempt to disable agent_enabled=False + mutate name/notes + invalid platform in one PATCH
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={
+                    "agent_enabled": False,
+                    "name": "DirtyPartialName",
+                    "notes": "DirtyPartialNotes",
+                    "platform": "solaris-invalid",
+                },
+                headers=hdr,
+            ) as r_bad1:
+                assert r_bad1.status == 400
+
+            p1_after = env.mgr.find_profile("env-01")
+            assert p1_after["agent_enabled"] is True, "agent_enabled was partially mutated before platform validation!"
+            assert p1_after["name"] == "KeepOriginalName"
+            assert p1_after["notes"] == "KeepOriginalNotes"
+            assert "env-01" in env.mgr.exclusive_leases, "Active lease was prematurely purged on rejected PATCH!"
+
+            # Also test valid fields + invalid proxy URL -> 400 with zero partial mutation
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={"agent_enabled": False, "name": "DirtyProxyName", "proxy": "not-a-valid-proxy-uri"},
+                headers=hdr,
+            ) as r_bad2:
+                assert r_bad2.status == 400
+            assert env.mgr.find_profile("env-01")["agent_enabled"] is True
+            assert env.mgr.find_profile("env-01")["name"] == "KeepOriginalName"
+            assert "env-01" in env.mgr.exclusive_leases
+
+
+# ===========================================================================
+# 3. Section 5.8 — All 11 Concurrency & Race Condition Tests
+# ===========================================================================
+
+@_async_test
+async def test_5_8_races_1_2_3_pool_and_exclusive_claims() -> None:
+    async with ClusterTestEnv() as env:
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin:
+            csrf = await env.admin_login(admin)
+            hdr = {"X-CSRF-Token": csrf}
+            # Create env-04 and env-05, enable agent_enabled on env-01..env-05 and pre-start for pure lock race
+            for eid in ("env-04", "env-05"):
+                async with admin.post(
+                    f"{env.mgr_base}/api/profiles",
+                    json={"id": eid, "agent_enabled": True},
+                    headers=hdr,
+                ) as r:
+                    assert r.status in (200, 201)
+            for eid in ("env-01", "env-02", "env-03", "env-04", "env-05"):
+                async with admin.patch(
+                    f"{env.mgr_base}/api/profiles/{eid}",
+                    json={"agent_enabled": True},
+                    headers=hdr,
+                ) as r:
+                    assert r.status == 200
+
+        async with aiohttp.ClientSession() as client:
+            # --- Race (1): 20 coroutines simultaneously claim same env-01 exclusive -> 1x 200, 19x 409 ---
+            b1 = asyncio.Barrier(20)
+
+            async def _race_same_env(i: int) -> tuple[int, dict]:
+                await b1.wait()
+                async with client.post(
+                    f"{env.gw_cdp_base}/profiles/env-01/claim",
+                    json={"owner": f"worker-{i}", "mode": "exclusive"},
+                ) as resp:
+                    return resp.status, await resp.json()
+
+            res1 = await asyncio.gather(*(_race_same_env(i) for i in range(20)))
+            ok1 = [d for st, d in res1 if st == 200]
+            conf1 = [d for st, d in res1 if st == 409]
+            assert len(ok1) == 1, f"Expected exactly 1 winner, got {len(ok1)}"
+            assert len(conf1) == 19, f"Expected 19 conflicts (409), got {[s for s, _ in res1]}"
+
+            # Release env-01 before Race (2)
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/release",
+                json={"lease_id": ok1[0]["lease_id"]},
+            ) as r_rel:
+                assert r_rel.status == 200
+
+            # --- Race (2): 20 coroutines simultaneously pooled claim across 5 workspaces -> 5 unique 200, 15x 409 ---
+            b2 = asyncio.Barrier(20)
+
+            async def _race_pool_claim(i: int) -> tuple[int, dict]:
+                await b2.wait()
+                async with client.post(
+                    f"{env.gw_cdp_base}/profiles/claim",
+                    json={"owner": f"pool-worker-{i}", "mode": "exclusive"},
+                ) as resp:
+                    return resp.status, await resp.json()
+
+            res2 = await asyncio.gather(*(_race_pool_claim(i) for i in range(20)))
+            ok2 = [d for st, d in res2 if st == 200]
+            conf2 = [d for st, d in res2 if st == 409]
+            assert len(ok2) == 5, f"Expected 5 pooled winners for 5 envs, got {len(ok2)}"
+            assert len(conf2) == 15
+            claimed_eids = [d["env_id"] for d in ok2]
+            assert len(set(claimed_eids)) == 5, f"Duplicate exclusive workspace assignment! {claimed_eids}"
+
+            for d in ok2:
+                async with client.post(
+                    f"{env.gw_cdp_base}/profiles/{d['env_id']}/release",
+                    json={"lease_id": d["lease_id"]},
+                ) as r_rel:
+                    assert r_rel.status == 200
+
+            # --- Race (3): Workspace with 5 readonly leases is skipped by pooled claim(readonly) (never > 5) ---
+            # Keep only env-01 and env-02 enabled for clear verification
+            async with aiohttp.ClientSession(cookie_jar=jar) as admin:
+                for eid in ("env-03", "env-04", "env-05"):
+                    async with admin.patch(
+                        f"{env.mgr_base}/api/profiles/{eid}",
+                        json={"agent_enabled": False},
+                        headers=hdr,
+                    ) as r:
+                        assert r.status == 200
+
+            ro_env01: list[str] = []
+            for i in range(5):
+                async with client.post(
+                    f"{env.gw_cdp_base}/profiles/env-01/claim",
+                    json={"owner": f"v-{i}", "mode": "readonly"},
+                ) as r:
+                    assert r.status == 200
+                    ro_env01.append((await r.json())["lease_id"])
+            assert len(env.mgr.readonly_leases["env-01"]) == 5
+
+            # Pooled readonly claim MUST skip env-01 and pick env-02
+            ro_env02: list[str] = []
+            for i in range(5):
+                async with client.post(
+                    f"{env.gw_cdp_base}/profiles/claim",
+                    json={"owner": f"pool-v-{i}", "mode": "readonly"},
+                ) as r:
+                    assert r.status == 200
+                    d = await r.json()
+                    assert d["env_id"] == "env-02", f"Pooled readonly claim breached 5-cap on env-01: {d}"
+                    ro_env02.append(d["lease_id"])
+            assert len(env.mgr.readonly_leases["env-01"]) == 5
+            assert len(env.mgr.readonly_leases["env-02"]) == 5
+
+            # Now both authorized workspaces are at 5/5 readonly cap -> next pooled readonly claim MUST return 409
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/claim",
+                json={"owner": "pool-v-overflow", "mode": "readonly"},
+            ) as r_over:
+                assert r_over.status == 409
+
+
+@_async_test
+async def test_5_8_races_4_6_mcp_concurrent_verify_and_act_isolation() -> None:
+    async with ClusterTestEnv() as env:
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin:
+            csrf = await env.admin_login(admin)
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-02",
+                json={"agent_enabled": True},
+                headers={"X-CSRF-Token": csrf},
+            ) as r:
+                assert r.status == 200
+
+        harness = env.new_harness(owner="mcp-main")
+        try:
+            # Establish exclusive session + RefTable on env-01 first
+            await harness.claim_env("env-01", mode="exclusive")
+            _, _, meta_init = await harness.observe("env-01", mode="compact")
+            assert meta_init["refs_count"] == 2
+            excl_cdp = harness._sessions["env-01"]
+            orig_ref1_name = excl_cdp.ref_table[1].name
+            assert orig_ref1_name == "Primary Action"
+
+            # Mutate underlying DOM button labels BEFORE concurrent verify_readonly runs,
+            # so we prove verify_readonly neither overwrites excl_cdp.ref_table nor clobbers sibling LeaseRecord!
+            env.chromes[19201].buttons = [
+                {"bnid": 501, "label": "ReadonlyViewBtn1", "bbox": [110, 130, 150, 40]},
+                {"bnid": 502, "label": "ReadonlyViewBtn2", "bbox": [310, 130, 150, 40]},
+            ]
+
+            # --- Race (4): 2 concurrent verify_readonly on same env-01 in same MCP process ---
+            ro_barrier = asyncio.Barrier(2)
+            release_first = asyncio.Event()
+            release_second = asyncio.Event()
+            seen_ro_leases: list[str] = []
+            orig_capture = harness._capture_once_on_session
+
+            async def _hooked_capture(cdp_sess: Any, **kwargs: Any) -> Any:
+                res = await orig_capture(cdp_sess, **kwargs)
+                ls = kwargs.get("lease")
+                if ls and ls.mode == "readonly":
+                    idx = len(seen_ro_leases)
+                    seen_ro_leases.append(ls.lease_id)
+                    await ro_barrier.wait()
+                    if idx == 0:
+                        await release_first.wait()
+                    else:
+                        await release_second.wait()
+                return res
+
+            with mock.patch.object(harness, "_capture_once_on_session", side_effect=_hooked_capture):
+                t_v1 = asyncio.create_task(harness.verify_readonly("env-01", mode="som"))
+                t_v2 = asyncio.create_task(harness.verify_readonly("env-01", mode="som"))
+
+                # Wait until both concurrent verify_readonly coroutines hold active readonly leases simultaneously
+                while len(seen_ro_leases) < 2:
+                    await asyncio.sleep(0.01)
+
+                assert len(set(seen_ro_leases)) == 2, f"Expected 2 distinct readonly lease_ids: {seen_ro_leases}"
+                assert set(env.mgr.readonly_leases["env-01"].keys()) == set(seen_ro_leases)
+
+                # Let first verify_readonly exit; second's lease MUST still remain active on manager!
+                release_first.set()
+                await asyncio.sleep(0.05)
+                remaining_lids = set(env.mgr.readonly_leases.get("env-01", {}).keys())
+                assert seen_ro_leases[1] in remaining_lids, "First verify_readonly clobbered/released second's lease!"
+                assert seen_ro_leases[0] not in remaining_lids
+
+                # Let second verify_readonly finish -> 0 readonly leases remain
+                release_second.set()
+                (txt1, img1, _), (txt2, img2, _) = await asyncio.gather(t_v1, t_v2)
+
+            assert "ReadonlyViewBtn1" in txt1 and "ReadonlyViewBtn1" in txt2
+            assert img1 is not None and img2 is not None
+            assert len(env.mgr.readonly_leases.get("env-01", {})) == 0
+            # Exclusive session's RefTable MUST remain untouched by readonly verifiers
+            assert excl_cdp.ref_table[1].name == "Primary Action"
+
+            # Restore env-01 buttons and initialize env-02 exclusive session for Race (6)
+            env.chromes[19201].buttons = [
+                {"bnid": 101, "label": "Primary Action", "bbox": [100, 120, 160, 40]},
+                {"bnid": 102, "label": "Secondary Action", "bbox": [300, 120, 160, 40]},
+            ]
+            await harness.observe("env-01", mode="compact")
+            await harness.claim_env("env-02", mode="exclusive")
+            await harness.observe("env-02", mode="compact")
+
+            # --- Race (6a): Different workspaces (env-01 vs env-02) execute fp_act in parallel without blocking ---
+            env1_in_click = asyncio.Event()
+            env1_allow_done = asyncio.Event()
+            env.chromes[19201].action_gate = (env1_in_click, env1_allow_done)
+
+            t_act_env1 = asyncio.create_task(
+                harness.act("env-01", [{"type": "click", "ref": "@e1"}], observe_after="compact")
+            )
+            await asyncio.wait_for(env1_in_click.wait(), timeout=5.0)
+
+            # While env-01 is paused mid-click, env-02 MUST complete fp_act without waiting on env-01!
+            txt_env2, _, meta_env2 = await asyncio.wait_for(
+                harness.act("env-02", [{"type": "click", "ref": "@e1"}], observe_after="compact"),
+                timeout=3.0,
+            )
+            assert meta_env2["batch"]["executed_steps"] == 1
+            assert not t_act_env1.done(), "env-01 should still be parked on env1_allow_done"
+
+            env.chromes[19201].action_gate = None
+            env1_allow_done.set()
+            await t_act_env1
+
+            # --- Race (6b): Same-workspace concurrent fp_act + observe serialize cleanly without corrupting @eN ---
+            env.chromes[19201].mutate_labels_on_click = True
+            await harness.observe("env-01", mode="compact")
+
+            active_in_env01 = 0
+            overlap_detected = False
+            timeline: list[str] = []
+            orig_resolve = harness._resolve_action_target
+
+            async def _tracked_resolve(cdp_sess: Any, act_step: dict[str, Any]) -> Any:
+                nonlocal active_in_env01, overlap_detected
+                if cdp_sess.env_id == "env-01":
+                    if active_in_env01 > 0:
+                        overlap_detected = True
+                    active_in_env01 += 1
+                    timeline.append("enter_act")
+                try:
+                    return await orig_resolve(cdp_sess, act_step)
+                finally:
+                    if cdp_sess.env_id == "env-01":
+                        active_in_env01 -= 1
+                        timeline.append("leave_resolve")
+
+            start_same_ws = asyncio.Barrier(2)
+
+            async def _same_ws_worker(tag: str) -> dict[str, Any]:
+                await start_same_ws.wait()
+                _, _, m = await harness.act(
+                    "env-01",
+                    [{"type": "click", "ref": "@e1"}],
+                    observe_after="compact",
+                )
+                timeline.append(f"done_{tag}")
+                return m
+
+            with mock.patch.object(harness, "_resolve_action_target", side_effect=_tracked_resolve):
+                m_a, m_b = await asyncio.gather(_same_ws_worker("A"), _same_ws_worker("B"))
+
+            assert not overlap_detected, f"Concurrent same-workspace fp_act overlapped! timeline={timeline}"
+            assert m_a["batch"]["executed_steps"] == 1
+            assert m_b["batch"]["executed_steps"] == 1
+        finally:
+            await harness.shutdown()
+
+
+@_async_test
+async def test_5_8_races_5_7_8_9_10_11_gateway_and_manager_races() -> None:
+    async with ClusterTestEnv() as env:
+        int_hdr = {"X-Internal-Token": env.internal_token}
+        jar = aiohttp.CookieJar(unsafe=True)
+
+        async with aiohttp.ClientSession() as client, aiohttp.ClientSession(cookie_jar=jar) as admin:
+            csrf = await env.admin_login(admin)
+            adm_hdr = {"X-CSRF-Token": csrf}
+
+            # Ensure env-01 is running for Race (5)
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-01/start", json={}, headers=adm_hdr) as r:
+                assert r.status == 200
+
+            # --- Race (5): 2 implicit write connections via Barrier hit ws-acquire simultaneously ---
+            b5 = asyncio.Barrier(2)
+
+            async def _implicit_acquire(cid: str) -> tuple[int, dict]:
+                await b5.wait()
+                async with client.post(
+                    f"{env.mgr_base}/api/agent/ws-acquire",
+                    json={"env_id": "env-01", "lease_id": "", "conn_id": cid},
+                    headers=int_hdr,
+                ) as resp:
+                    return resp.status, await resp.json()
+
+            r5 = await asyncio.gather(_implicit_acquire("imp-conn-1"), _implicit_acquire("imp-conn-2"))
+            statuses_5 = sorted(st for st, _ in r5)
+            assert statuses_5 == [200, 423], f"Expected [200, 423] on concurrent implicit ws-acquire, got {r5}"
+            locked_pkt = next(d for st, d in r5 if st == 423)
+            assert locked_pkt.get("error_code") == "ENV_BUSY_IMPLICIT"
+
+            winner_cid = "imp-conn-1" if r5[0][0] == 200 else "imp-conn-2"
+            async with client.post(
+                f"{env.mgr_base}/api/agent/ws-release",
+                json={"env_id": "env-01", "conn_id": winner_cid},
+                headers=int_hdr,
+            ) as r_rel5:
+                assert r_rel5.status == 200
+
+            # Also verify end-to-end through gateway WebSocket proxy: 2nd implicit WS gets 423 until 1st closes
+            ws1 = await client.ws_connect(f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/p/env-01/devtools/browser/fake")
+            with pytest.raises(aiohttp.WSServerHandshakeError) as ws_err_info:
+                await client.ws_connect(f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/p/env-01/devtools/browser/fake")
+            assert ws_err_info.value.status == 423
+            await ws1.close()
+
+            # After disconnect, new implicit WS succeeds!
+            ws_re = await client.ws_connect(f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/p/env-01/devtools/browser/fake")
+            await ws_re.close()
+
+            # --- Race (7): Exclusive lease expires -> reclaimed -> old lease_id gets 423 LEASE_EXPIRED ---
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/claim",
+                json={"owner": "old-agent", "mode": "exclusive", "ttl_sec": 30},
+            ) as r_old:
+                assert r_old.status == 200
+                old_lid = (await r_old.json())["lease_id"]
+
+            # Deterministically expire old lease on manager
+            async with env.mgr.state_lock:
+                env.mgr.exclusive_leases["env-01"]["expires_mono"] = time.monotonic() - 5.0
+
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/claim",
+                json={"owner": "new-agent", "mode": "exclusive", "ttl_sec": 60},
+            ) as r_new:
+                assert r_new.status == 200
+                new_lid = (await r_new.json())["lease_id"]
+            assert new_lid != old_lid
+
+            async with client.get(f"{env.gw_cdp_base}/l/{old_lid}/p/env-01/json/version") as r_old_use:
+                assert r_old_use.status == 423
+                old_err = await r_old_use.json()
+                assert old_err.get("error_code") == "LEASE_EXPIRED"
+
+            async with client.get(f"{env.gw_cdp_base}/l/{new_lid}/p/env-01/json/version") as r_new_use:
+                assert r_new_use.status == 200
+
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/release",
+                json={"lease_id": new_lid},
+            ) as r:
+                assert r.status == 200
+
+            # --- Race (8): Claim server succeeds but 1st HTTP response drops -> client retries with same Idempotency-Key ---
+            idem_harness = env.new_harness(owner="idem-worker")
+            try:
+                orig_do_once = idem_harness._http._do_once
+                seen_idem_headers: list[str] = []
+                server_created_lid: list[str] = []
+                call_count = 0
+
+                async def _drop_first_claim_response(
+                    method: str, url: str, body: bytes | None, headers: dict[str, str], timeout: float
+                ) -> tuple[int, str]:
+                    nonlocal call_count
+                    st, txt = await orig_do_once(method, url, body, headers, timeout)
+                    if method.upper() == "POST" and url.endswith("/claim"):
+                        call_count += 1
+                        seen_idem_headers.append(headers.get("Idempotency-Key") or headers.get("idempotency-key") or "")
+                        if call_count == 1:
+                            assert st == 200
+                            server_created_lid.append(json.loads(txt)["lease_id"])
+                            raise ConnectionError("Simulated TCP reset after server committed lease")
+                    return st, txt
+
+                with mock.patch.object(idem_harness._http, "_do_once", side_effect=_drop_first_claim_response):
+                    claim_res = await idem_harness.claim_env("env-01", mode="exclusive")
+
+                assert call_count == 2, f"Expected 1 retry (2 total attempts), got {call_count}"
+                assert seen_idem_headers[0] != "", "Client did not send Idempotency-Key header!"
+                assert seen_idem_headers[0] == seen_idem_headers[1], (
+                    f"Idempotency-Key changed across retries! {seen_idem_headers}"
+                )
+                recovered_rec = idem_harness._leases[("env-01", "exclusive")]
+                assert recovered_rec.lease_id == server_created_lid[0], (
+                    f"Expected original lease_id {server_created_lid[0]}, got {recovered_rec.lease_id}"
+                )
+                await idem_harness.release_env("env-01")
+            finally:
+                await idem_harness.shutdown()
+
+            # --- Race (9): Event holds start_profile in cold-start window while handoff / agent_enabled=False fires ---
+            # 9a: Handoff triggered during cold start -> post-start TOCTOU recheck returns 423 & rolls back lease!
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-01/stop", json={}, headers=adm_hdr) as r:
+                assert r.status == 200
+
+            orig_start_profile = env.mgr.start_profile
+            cs_entered = asyncio.Event()
+            cs_release = asyncio.Event()
+            gate_armed = True
+
+            async def _gated_start_profile(env_id: str, *args: Any, **kwargs: Any) -> dict:
+                nonlocal gate_armed
+                res = await orig_start_profile(env_id, *args, **kwargs)
+                if gate_armed and env_id == "env-01":
+                    gate_armed = False
+                    cs_entered.set()
+                    await cs_release.wait()
+                return res
+
+            with mock.patch.object(env.mgr, "start_profile", side_effect=_gated_start_profile):
+                claim_task_9a = asyncio.create_task(
+                    client.post(
+                        f"{env.gw_cdp_base}/profiles/env-01/claim",
+                        json={"owner": "cold-worker-a", "mode": "exclusive"},
+                    )
+                )
+                await asyncio.wait_for(cs_entered.wait(), timeout=5.0)
+
+                # Trigger admin handoff during the cold-start window!
+                async with admin.post(
+                    f"{env.mgr_base}/api/profiles/env-01/handoff",
+                    json={"reason": "2fa_required", "focus": False},
+                    headers=adm_hdr,
+                ) as r_ho:
+                    assert r_ho.status == 200
+
+                cs_release.set()
+                resp_9a = await claim_task_9a
+                async with resp_9a:
+                    assert resp_9a.status == 423, f"Expected 423 after cold-start handoff, got {resp_9a.status}"
+                assert "env-01" not in env.mgr.exclusive_leases, "Cold-start handoff failed to roll back lease!"
+
+            # Resume handoff and test 9b: agent_enabled=False revoked during cold start -> 403 & rolls back!
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-01/resume", json={}, headers=adm_hdr) as r:
+                assert r.status == 200
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-01/stop", json={}, headers=adm_hdr) as r:
+                assert r.status == 200
+
+            cs_entered_b = asyncio.Event()
+            cs_release_b = asyncio.Event()
+            gate_armed_b = True
+
+            async def _gated_start_profile_b(env_id: str, *args: Any, **kwargs: Any) -> dict:
+                nonlocal gate_armed_b
+                res = await orig_start_profile(env_id, *args, **kwargs)
+                if gate_armed_b and env_id == "env-01":
+                    gate_armed_b = False
+                    cs_entered_b.set()
+                    await cs_release_b.wait()
+                return res
+
+            with mock.patch.object(env.mgr, "start_profile", side_effect=_gated_start_profile_b):
+                claim_task_9b = asyncio.create_task(
+                    client.post(
+                        f"{env.gw_cdp_base}/profiles/env-01/claim",
+                        json={"owner": "cold-worker-b", "mode": "exclusive"},
+                    )
+                )
+                await asyncio.wait_for(cs_entered_b.wait(), timeout=5.0)
+
+                async with admin.patch(
+                    f"{env.mgr_base}/api/profiles/env-01",
+                    json={"agent_enabled": False},
+                    headers=adm_hdr,
+                ) as r_rev:
+                    assert r_rev.status == 200
+
+                cs_release_b.set()
+                resp_9b = await claim_task_9b
+                async with resp_9b:
+                    assert resp_9b.status == 403, f"Expected 403 after cold-start revoke, got {resp_9b.status}"
+                assert "env-01" not in env.mgr.exclusive_leases
+
+            # Re-enable env-01 and test 9c: implicit ws-acquire cold-start window + handoff -> 423 & rolls back implicit_ws_slots!
+            async with admin.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={"agent_enabled": True},
+                headers=adm_hdr,
+            ) as r:
+                assert r.status == 200
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-01/stop", json={}, headers=adm_hdr) as r:
+                assert r.status == 200
+
+            cs_entered_c = asyncio.Event()
+            cs_release_c = asyncio.Event()
+            gate_armed_c = True
+
+            async def _gated_start_profile_c(env_id: str, *args: Any, **kwargs: Any) -> dict:
+                nonlocal gate_armed_c
+                res = await orig_start_profile(env_id, *args, **kwargs)
+                if gate_armed_c and env_id == "env-01":
+                    gate_armed_c = False
+                    cs_entered_c.set()
+                    await cs_release_c.wait()
+                return res
+
+            with mock.patch.object(env.mgr, "start_profile", side_effect=_gated_start_profile_c):
+                wsa_task_9c = asyncio.create_task(
+                    client.post(
+                        f"{env.mgr_base}/api/agent/ws-acquire",
+                        json={"env_id": "env-01", "lease_id": "", "conn_id": "cold-imp-9c"},
+                        headers=int_hdr,
+                    )
+                )
+                await asyncio.wait_for(cs_entered_c.wait(), timeout=5.0)
+                async with admin.post(
+                    f"{env.mgr_base}/api/profiles/env-01/handoff",
+                    json={"reason": "manual_assist", "focus": False},
+                    headers=adm_hdr,
+                ) as r_ho_c:
+                    assert r_ho_c.status == 200
+                cs_release_c.set()
+                resp_9c = await wsa_task_9c
+                async with resp_9c:
+                    assert resp_9c.status == 423
+                assert "env-01" not in env.mgr.implicit_ws_slots, "ws-acquire failed to roll back implicit slot!"
+
+            async with admin.post(f"{env.mgr_base}/api/profiles/env-01/resume", json={}, headers=adm_hdr) as r:
+                assert r.status == 200
+
+            # --- Race (10): Agent disconnect / orphan lease & implicit slot TTL reclamation ---
+            # 10a: Exclusive agent disappears while holding open WS; TTL expires -> WS closed with 4409 & env free
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/claim",
+                json={"owner": "vanished-agent", "mode": "exclusive", "ttl_sec": 30},
+            ) as r_v:
+                assert r_v.status == 200
+                vanished_lid = (await r_v.json())["lease_id"]
+
+            ws_vanish = await client.ws_connect(
+                f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/l/{vanished_lid}/p/env-01/devtools/browser/fake"
+            )
+            # Simulate quiet idle connection + expired lease TTL
+            for conn_entry in env.gw_app["active_ws"].get("env-01", ()):
+                conn_entry.last_activity_mono = time.monotonic() - 120.0
+            async with env.mgr.state_lock:
+                env.mgr.exclusive_leases["env-01"]["expires_mono"] = time.monotonic() - 2.0
+
+            await env.gateway_app_mod.sync_ws_presence_once(env.gw_app)
+            close_msg = await asyncio.wait_for(ws_vanish.receive(), timeout=3.0)
+            assert close_msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.CLOSED)
+            assert ws_vanish.close_code == 4409
+
+            # 10b: Orphan implicit ws-acquire slot expires -> swept cleanly so next exclusive claim succeeds
+            async with client.post(
+                f"{env.mgr_base}/api/agent/ws-acquire",
+                json={"env_id": "env-01", "lease_id": "", "conn_id": "orphan-imp"},
+                headers=int_hdr,
+            ) as r_orp:
+                assert r_orp.status == 200
+
+            async with env.mgr.state_lock:
+                slot = env.mgr.implicit_ws_slots.get("env-01")
+                if isinstance(slot, dict):
+                    slot["expires_mono"] = time.monotonic() - 2.0
+                imp_pres = env.mgr.implicit_presence.get("env-01")
+                if isinstance(imp_pres, dict):
+                    imp_pres["active_ws"] = 0
+                    imp_pres["grace_until"] = time.monotonic() - 2.0
+
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/claim",
+                json={"owner": "reclaimer", "mode": "exclusive"},
+            ) as r_rec:
+                assert r_rec.status == 200
+                rec_lid = (await r_rec.json())["lease_id"]
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/release",
+                json={"lease_id": rec_lid},
+            ) as r:
+                assert r.status == 200
+
+            # --- Race (11): Same-workspace concurrent config updates + start/stop/restart without deadlock ---
+            b11 = asyncio.Barrier(12)
+
+            async def _lifecycle_hammer(idx: int) -> None:
+                await b11.wait()
+                for round_i in range(3):
+                    op = (idx + round_i) % 4
+                    if op == 0:
+                        async with admin.patch(
+                            f"{env.mgr_base}/api/profiles/env-02",
+                            json={
+                                "notes": f"stress-{idx}-{round_i}",
+                                "proxy": PROXY_A if (round_i % 2 == 0) else PROXY_B,
+                            },
+                            headers=adm_hdr,
+                        ) as r_op:
+                            assert r_op.status == 200
+                    elif op == 1:
+                        async with admin.post(
+                            f"{env.mgr_base}/api/profiles/env-02/start",
+                            json={},
+                            headers=adm_hdr,
+                        ) as r_op:
+                            assert r_op.status == 200
+                    elif op == 2:
+                        async with admin.post(
+                            f"{env.mgr_base}/api/profiles/env-02/restart",
+                            json={},
+                            headers=adm_hdr,
+                        ) as r_op:
+                            assert r_op.status == 200
+                    else:
+                        async with admin.post(
+                            f"{env.mgr_base}/api/profiles/env-02/stop",
+                            json={},
+                            headers=adm_hdr,
+                        ) as r_op:
+                            assert r_op.status == 200
+
+            await asyncio.wait_for(
+                asyncio.gather(*(_lifecycle_hammer(i) for i in range(12))),
+                timeout=15.0,
+            )
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-v"]))

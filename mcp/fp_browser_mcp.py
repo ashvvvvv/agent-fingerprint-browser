@@ -384,12 +384,14 @@ class DualFramingStdioServer:
                 }
 
             if name == "fp_claim_env":
+                req_id = str(args["request_id"]).strip() if args.get("request_id") else None
                 res = await self.core.claim_env(
                     args.get("env_id"),
                     owner=args.get("owner"),
                     purpose=str(args.get("purpose") or ""),
                     ttl_sec=int(args.get("ttl_sec") or 120),
                     mode="exclusive",
+                    request_id=req_id,
                 )
                 return {
                     "content": self._build_content_blocks(json.dumps(res, ensure_ascii=False, indent=2)),
@@ -432,10 +434,13 @@ class DualFramingStdioServer:
                 env_id = str(args.get("env_id") or "").strip()
                 if not env_id:
                     raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+                req_id = str(args["request_id"]).strip() if args.get("request_id") else None
                 text, img, _ = await self.core.verify_readonly(
                     env_id,
                     mode=str(args.get("mode") or "som"),
                     full_ax=bool(args.get("full_ax", False)),
+                    max_elements=int(args.get("max_elements") or 80),
+                    request_id=req_id,
                 )
                 return {
                     "content": self._build_content_blocks(text, img),

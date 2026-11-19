@@ -13,21 +13,25 @@ Design invariants:
 4. Transient network/proxy jitter exponential backoff retry (up to 3 retries: 1.2s -> 2.5s -> 4.0s).
    Never auto-triggers `/handoff` from `fp_observe` or `fp_act`; strictly respects human-in-the-loop
    compliance boundaries on verification challenges, 2FA, and login prompts.
-5. Transparent in-memory Capability Lease management (`(env_id, mode) -> lease_id`), reading the
-   gateway base URL from `FP_BROWSER_CDP_URL` / `BROWSER_CDP_URL` or `~/.hermes/config.yaml`
-   (`browser.cdp_url`) without exposing secrets.
+5. Transparent in-memory Capability Lease management (exclusive `(env_id, "exclusive") -> lease_id`
+   plus isolated per-lease `lease_id -> LeaseRecord` tracking for concurrent `verify_readonly`),
+   idempotent claim retries (`Idempotency-Key` / `request_id`), and per-workspace async operation
+   locks (`_env_op_locks[env_id]`), reading the gateway base URL from `FP_BROWSER_CDP_URL` /
+   `BROWSER_CDP_URL` or `~/.hermes/config.yaml` (`browser.cdp_url`) without exposing secrets.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import http.client
 import io
 import json
 import math
 import os
 import random
 import re
+import secrets
 import ssl
 import time
 import urllib.error
@@ -437,6 +441,8 @@ class AsyncHTTPClient:
                 return int(he.code), err_body
             except urllib.error.URLError as ue:
                 raise ConnectionError(str(ue.reason)) from ue
+            except http.client.HTTPException as hce:
+                raise ConnectionError(str(hce)) from hce
 
         return await asyncio.to_thread(_sync_req)
 
@@ -1931,8 +1937,10 @@ class BrowserHarnessCore:
         self._gw: GatewayEndpointConfig | None = None
         self._http = AsyncHTTPClient()
         self._leases: dict[tuple[str, str], LeaseRecord] = {}
+        self._readonly_leases: dict[str, LeaseRecord] = {}  # active readonly leases keyed by unique lease_id
         self._sessions: dict[str, NativeCDPSession] = {}  # exclusive persistent sessions keyed by env_id
-        self._env_locks: dict[str, asyncio.Lock] = {}
+        self._env_op_locks: dict[str, asyncio.Lock] = {}  # per-env_id async mutex for rw/observe serialization
+        self._env_locks = self._env_op_locks
         self.default_owner = (
             default_owner
             or os.environ.get("FP_AGENT_OWNER")
@@ -1944,12 +1952,16 @@ class BrowserHarnessCore:
             self._gw = load_gateway_config()
         return self._gw
 
-    def _lock_for(self, env_id: str) -> asyncio.Lock:
-        lk = self._env_locks.get(env_id)
+    def _op_lock_for(self, env_id: str) -> asyncio.Lock:
+        key = str(env_id or "").strip()
+        lk = self._env_op_locks.get(key)
         if lk is None:
             lk = asyncio.Lock()
-            self._env_locks[env_id] = lk
+            self._env_op_locks[key] = lk
         return lk
+
+    def _lock_for(self, env_id: str) -> asyncio.Lock:
+        return self._op_lock_for(env_id)
 
     def _build_leased_bases(self, env_id: str, lease_id: str) -> tuple[str, str]:
         gw = self._get_gw()
@@ -1999,12 +2011,15 @@ class BrowserHarnessCore:
         clean = sanitize_public_dict(data, gw)
         held = [
             {"env_id": eid, "mode": mode, "owner": rec.owner, "paused_by_handoff": rec.paused_by_handoff}
-            for (eid, mode), rec in self._leases.items()
+            for (eid, mode), rec in list(self._leases.items())
+        ] + [
+            {"env_id": rec.env_id, "mode": rec.mode, "owner": rec.owner, "paused_by_handoff": rec.paused_by_handoff}
+            for rec in list(self._readonly_leases.values())
         ]
         clean["local_held_leases"] = held
         return clean
 
-    async def claim_env(
+    async def _claim_lease_record(
         self,
         env_id: str | None = None,
         *,
@@ -2012,7 +2027,9 @@ class BrowserHarnessCore:
         purpose: str = "",
         ttl_sec: int = 120,
         mode: str = "exclusive",
-    ) -> dict[str, Any]:
+        ephemeral: bool = False,
+        request_id: str | None = None,
+    ) -> tuple[LeaseRecord, dict[str, Any]]:
         gw = self._get_gw()
         eff_mode = "readonly" if mode == "readonly" else "exclusive"
         eff_owner = (owner or ("verifier" if eff_mode == "readonly" else self.default_owner)).strip()[:48]
@@ -2022,18 +2039,32 @@ class BrowserHarnessCore:
         if clean_eid.lower() == "auto":
             clean_eid = ""
 
+        # Generate a fixed idempotency key ONCE before entering HTTP retry loop
+        req_id = str(request_id or "").strip() or ("req_" + secrets.token_hex(12))
+
         payload: dict[str, Any] = {
             "owner": eff_owner,
             "role": "verifier" if eff_mode == "readonly" else "worker",
             "mode": eff_mode,
             "purpose": purpose[:80],
             "ttl_sec": eff_ttl,
+            "request_id": req_id,
         }
-        headers: dict[str, str] = {}
-        if clean_eid and (clean_eid, eff_mode) in self._leases:
-            existing = self._leases[(clean_eid, eff_mode)]
-            payload["lease_id"] = existing.lease_id
-            headers["X-Lease-Id"] = existing.lease_id
+        headers: dict[str, str] = {
+            "Idempotency-Key": req_id,
+        }
+        sent_lease_id = ""
+        if (
+            not ephemeral
+            and eff_mode == "exclusive"
+            and clean_eid
+            and (clean_eid, "exclusive") in self._leases
+        ):
+            existing = self._leases[(clean_eid, "exclusive")]
+            if existing.owner == eff_owner:
+                sent_lease_id = existing.lease_id
+                payload["lease_id"] = sent_lease_id
+                headers["X-Lease-Id"] = sent_lease_id
 
         url = (
             f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid)}/claim"
@@ -2044,8 +2075,16 @@ class BrowserHarnessCore:
             "POST", url, json_body=payload, headers=headers, timeout=28.0, gw=gw, retries=2
         )
         if status >= 400:
-            if clean_eid and status in (403, 409, 423):
-                self._leases.pop((clean_eid, eff_mode), None)
+            if (
+                not ephemeral
+                and eff_mode == "exclusive"
+                and clean_eid
+                and sent_lease_id
+                and status in (403, 409, 423)
+            ):
+                cur = self._leases.get((clean_eid, "exclusive"))
+                if cur is not None and cur.lease_id == sent_lease_id:
+                    self._leases.pop((clean_eid, "exclusive"), None)
             self._raise_gateway_http_error(status, data, clean_eid)
 
         claimed_eid = str(data.get("env_id") or clean_eid)
@@ -2066,8 +2105,55 @@ class BrowserHarnessCore:
             expires_mono=time.monotonic() + rem,
             paused_by_handoff=False,
         )
-        self._leases[(claimed_eid, eff_mode)] = rec
-        return sanitize_public_dict(data, gw)
+        if eff_mode == "readonly":
+            self._readonly_leases[lid] = rec
+        elif not ephemeral:
+            self._leases[(claimed_eid, "exclusive")] = rec
+        return rec, data
+
+    async def _claim_ephemeral_readonly(
+        self,
+        env_id: str | None,
+        *,
+        owner: str = "verifier",
+        purpose: str = "readonly_verify",
+        ttl_sec: int = 60,
+        request_id: str | None = None,
+    ) -> tuple[LeaseRecord, dict[str, Any]]:
+        gw = self._get_gw()
+        rec, raw_data = await self._claim_lease_record(
+            env_id,
+            owner=owner,
+            purpose=purpose,
+            ttl_sec=ttl_sec,
+            mode="readonly",
+            ephemeral=True,
+            request_id=request_id,
+        )
+        return rec, sanitize_public_dict(raw_data, gw)
+
+    async def claim_env(
+        self,
+        env_id: str | None = None,
+        *,
+        owner: str | None = None,
+        purpose: str = "",
+        ttl_sec: int = 120,
+        mode: str = "exclusive",
+        ephemeral: bool = False,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        gw = self._get_gw()
+        _, raw_data = await self._claim_lease_record(
+            env_id,
+            owner=owner,
+            purpose=purpose,
+            ttl_sec=ttl_sec,
+            mode=mode,
+            ephemeral=ephemeral,
+            request_id=request_id,
+        )
+        return sanitize_public_dict(raw_data, gw)
 
     async def _ensure_exclusive_lease(self, env_id: str) -> LeaseRecord:
         gw = self._get_gw()
@@ -2117,8 +2203,8 @@ class BrowserHarnessCore:
             if old_s:
                 await old_s.close()
 
-        await self.claim_env(env_id, mode="exclusive")
-        return self._leases[(env_id, "exclusive")]
+        fresh_rec, _ = await self._claim_lease_record(env_id, mode="exclusive")
+        return fresh_rec
 
     async def _connect_cdp_for_lease(self, lease: LeaseRecord) -> NativeCDPSession:
         gw = self._get_gw()
@@ -2147,12 +2233,13 @@ class BrowserHarnessCore:
                 await sess.send("Browser.getVersion", timeout=2.5)
                 return sess, lease
             except HarnessError as he:
-                if he.status in (403, 423) or he.error_code in ("FORBIDDEN", "ENV_HANDOFF_PENDING"):
-                    await sess.close()
-                    self._sessions.pop(env_id, None)
-                    raise
                 await sess.close()
                 self._sessions.pop(env_id, None)
+                if he.error_code == "LEASE_EXPIRED":
+                    self._leases.pop((env_id, "exclusive"), None)
+                    lease = await self._ensure_exclusive_lease(env_id)
+                elif he.status in (403, 423) or he.error_code in ("FORBIDDEN", "ENV_HANDOFF_PENDING"):
+                    raise
             except Exception:
                 await sess.close()
                 self._sessions.pop(env_id, None)
@@ -2173,25 +2260,28 @@ class BrowserHarnessCore:
         return sess, lease
 
     async def release_env(self, env_id: str) -> dict[str, Any]:
+        clean_eid = str(env_id or "").strip()
+        if not clean_eid:
+            raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
         gw = self._get_gw()
-        async with self._lock_for(env_id):
-            sess = self._sessions.pop(env_id, None)
+        async with self._op_lock_for(clean_eid):
+            sess = self._sessions.pop(clean_eid, None)
             if sess is not None:
                 await sess.close()
-            rec = self._leases.pop((env_id, "exclusive"), None)
+            rec = self._leases.pop((clean_eid, "exclusive"), None)
             if rec is None:
-                return {"ok": True, "env_id": env_id, "released": False, "note": "No active local lease held."}
+                return {"ok": True, "env_id": clean_eid, "released": False, "note": "No active local lease held."}
             status, data = await self._http.request_json(
                 "POST",
-                f"{gw.http_base}/profiles/{urllib.parse.quote(env_id)}/release",
+                f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid)}/release",
                 json_body={"lease_id": rec.lease_id},
                 headers={"X-Lease-Id": rec.lease_id},
                 gw=gw,
                 retries=1,
             )
             if status >= 400 and status not in (404, 409):
-                self._raise_gateway_http_error(status, data, env_id)
-            return {"ok": True, "env_id": env_id, "released": True}
+                self._raise_gateway_http_error(status, data, clean_eid)
+            return {"ok": True, "env_id": clean_eid, "released": True}
 
     async def request_handoff(
         self,
@@ -2202,17 +2292,20 @@ class BrowserHarnessCore:
         wait_for_resume: bool = False,
         wait_timeout_sec: int = 25,
     ) -> dict[str, Any]:
+        clean_eid = str(env_id or "").strip()
+        if not clean_eid:
+            raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
         gw = self._get_gw()
         r_key = str(reason or "manual_assist").strip().lower()
         if r_key not in VALID_HANDOFF_REASONS:
             r_key = "manual_assist"
 
-        async with self._lock_for(env_id):
-            sess = self._sessions.pop(env_id, None)
+        async with self._op_lock_for(clean_eid):
+            sess = self._sessions.pop(clean_eid, None)
             if sess is not None:
                 await sess.close()
 
-            rec = self._leases.get((env_id, "exclusive"))
+            rec = self._leases.get((clean_eid, "exclusive"))
             headers: dict[str, str] = {}
             payload: dict[str, Any] = {
                 "reason": r_key,
@@ -2228,14 +2321,14 @@ class BrowserHarnessCore:
 
             status, data = await self._http.request_json(
                 "POST",
-                f"{gw.http_base}/profiles/{urllib.parse.quote(env_id)}/handoff",
+                f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid)}/handoff",
                 json_body=payload,
                 headers=headers,
                 gw=gw,
                 retries=2,
             )
             if status >= 400:
-                self._raise_gateway_http_error(status, data, env_id)
+                self._raise_gateway_http_error(status, data, clean_eid)
 
             if rec:
                 rec.paused_by_handoff = True
@@ -2251,13 +2344,13 @@ class BrowserHarnessCore:
                 qs = urllib.parse.urlencode({"seq": str(seq), "timeout": str(chunk_wait)})
                 wst, wdata = await self._http.request_json(
                     "GET",
-                    f"{gw.http_base}/profiles/{urllib.parse.quote(env_id)}/wait-resume?{qs}",
+                    f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid)}/wait-resume?{qs}",
                     timeout=chunk_wait + 8.0,
                     gw=gw,
                     retries=1,
                 )
                 if wst >= 400:
-                    self._raise_gateway_http_error(wst, wdata, env_id)
+                    self._raise_gateway_http_error(wst, wdata, clean_eid)
                 if wdata.get("resolved"):
                     resolved = True
                     if rec:
@@ -2462,6 +2555,92 @@ class BrowserHarnessCore:
         st = f" [{','.join(r.states)}]" if r.states else ""
         return f"{prefix}@e{r.index} [{r.role}]{lbl}{val}{st} ({int(round(x))},{int(round(y))} {int(round(w))}x{int(round(h))})"
 
+    async def _observe_unlocked(
+        self,
+        env_id: str,
+        *,
+        mode: str = "compact",
+        full_ax: bool = False,
+        max_elements: int = 80,
+        max_retries: int = 3,
+    ) -> tuple[str, bytes | None, dict[str, Any]]:
+        """Internal unlocked observe; caller MUST hold self._op_lock_for(env_id)."""
+        eff_mode = str(mode or "compact").strip().lower()
+        if eff_mode not in ("compact", "som", "raw", "raw_image"):
+            eff_mode = "compact"
+
+        gw = self._get_gw()
+        retries_used = 0
+        last_err: Exception | None = None
+        total_attempts = max(1, int(max_retries) + 1)
+
+        for attempt in range(total_attempts):
+            try:
+                cdp, lease = await self._get_exclusive_session(env_id)
+                st, pdata = await self._http.request_json(
+                    "GET", f"{gw.http_base}/profiles/{urllib.parse.quote(env_id)}", gw=gw, retries=1
+                )
+                env_meta = pdata.get("profile") if st == 200 and isinstance(pdata, dict) else None
+
+                text, img_bytes, meta = await self._capture_once_on_session(
+                    cdp,
+                    lease=lease,
+                    env_meta=env_meta,
+                    mode=eff_mode,
+                    full_ax=full_ax,
+                    max_elements=max(10, min(150, int(max_elements))),
+                )
+                transient_reason = self._is_transient_page_failure(
+                    meta["url"], meta["title"], meta["total_dom_nodes"]
+                )
+                if transient_reason and attempt + 1 < total_attempts:
+                    retries_used += 1
+                    delay = BACKOFF_DELAYS[min(attempt, len(BACKOFF_DELAYS) - 1)]
+                    await asyncio.sleep(delay)
+                    if transient_reason.startswith(("chrome_error", "http_gateway_error")):
+                        try:
+                            await cdp.send("Page.reload", session_id=cdp.active_session_id, timeout=10.0)
+                            await cdp.micro_settle(base_wait_ms=250, max_settle_ms=2500)
+                        except Exception:
+                            pass
+                    continue
+
+                meta["retries_used"] = retries_used
+                if retries_used > 0:
+                    text += f"\n[RETRY_RECOVERY: recovered_or_completed_after={retries_used}_retries]"
+                return text, img_bytes, meta
+
+            except HarnessError as he:
+                if he.error_code == "LEASE_EXPIRED":
+                    self._leases.pop((env_id, "exclusive"), None)
+                    last_err = he
+                elif he.status in (400, 403, 404, 409, 423) or he.error_code in (
+                    "FORBIDDEN",
+                    "ENV_HANDOFF_PENDING",
+                    "ENV_LOCKED",
+                    "CONFLICT",
+                ):
+                    raise
+                else:
+                    last_err = he
+            except (TimeoutError, asyncio.TimeoutError, ConnectionError, OSError) as net_exc:
+                last_err = net_exc
+
+            # Transient transport disconnect: drop broken WS and back off
+            broken = self._sessions.pop(env_id, None)
+            if broken is not None:
+                await broken.close()
+            if attempt + 1 < total_attempts:
+                retries_used += 1
+                delay = BACKOFF_DELAYS[min(attempt, len(BACKOFF_DELAYS) - 1)]
+                await asyncio.sleep(delay)
+
+        raise HarnessError(
+            f"Workspace '{env_id}' observe failed after {retries_used} transient retries: "
+            f"{redact_secrets(last_err, gw)}",
+            error_code="TRANSIENT_EXHAUSTED",
+        )
+
     async def observe(
         self,
         env_id: str,
@@ -2471,78 +2650,16 @@ class BrowserHarnessCore:
         max_elements: int = 80,
         max_retries: int = 3,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
-        eff_mode = str(mode or "compact").strip().lower()
-        if eff_mode not in ("compact", "som", "raw", "raw_image"):
-            eff_mode = "compact"
-
-        gw = self._get_gw()
-        async with self._lock_for(env_id):
-            retries_used = 0
-            last_err: Exception | None = None
-            total_attempts = max(1, int(max_retries) + 1)
-
-            for attempt in range(total_attempts):
-                try:
-                    cdp, lease = await self._get_exclusive_session(env_id)
-                    st, pdata = await self._http.request_json(
-                        "GET", f"{gw.http_base}/profiles/{urllib.parse.quote(env_id)}", gw=gw, retries=1
-                    )
-                    env_meta = pdata.get("profile") if st == 200 and isinstance(pdata, dict) else None
-
-                    text, img_bytes, meta = await self._capture_once_on_session(
-                        cdp,
-                        lease=lease,
-                        env_meta=env_meta,
-                        mode=eff_mode,
-                        full_ax=full_ax,
-                        max_elements=max(10, min(150, int(max_elements))),
-                    )
-                    transient_reason = self._is_transient_page_failure(
-                        meta["url"], meta["title"], meta["total_dom_nodes"]
-                    )
-                    if transient_reason and attempt + 1 < total_attempts:
-                        retries_used += 1
-                        delay = BACKOFF_DELAYS[min(attempt, len(BACKOFF_DELAYS) - 1)]
-                        await asyncio.sleep(delay)
-                        if transient_reason.startswith(("chrome_error", "http_gateway_error")):
-                            try:
-                                await cdp.send("Page.reload", session_id=cdp.active_session_id, timeout=10.0)
-                                await cdp.micro_settle(base_wait_ms=250, max_settle_ms=2500)
-                            except Exception:
-                                pass
-                        continue
-
-                    meta["retries_used"] = retries_used
-                    if retries_used > 0:
-                        text += f"\n[RETRY_RECOVERY: recovered_or_completed_after={retries_used}_retries]"
-                    return text, img_bytes, meta
-
-                except HarnessError as he:
-                    # Never retry policy/permission/lock/handoff rejections!
-                    if he.status in (400, 403, 404, 409, 423) or he.error_code in (
-                        "FORBIDDEN",
-                        "ENV_HANDOFF_PENDING",
-                        "ENV_LOCKED",
-                        "CONFLICT",
-                    ):
-                        raise
-                    last_err = he
-                except (TimeoutError, asyncio.TimeoutError, ConnectionError, OSError) as net_exc:
-                    last_err = net_exc
-
-                # Transient transport disconnect: drop broken WS and back off
-                broken = self._sessions.pop(env_id, None)
-                if broken is not None:
-                    await broken.close()
-                if attempt + 1 < total_attempts:
-                    retries_used += 1
-                    delay = BACKOFF_DELAYS[min(attempt, len(BACKOFF_DELAYS) - 1)]
-                    await asyncio.sleep(delay)
-
-            raise HarnessError(
-                f"Workspace '{env_id}' observe failed after {retries_used} transient retries: "
-                f"{redact_secrets(last_err, gw)}",
-                error_code="TRANSIENT_EXHAUSTED",
+        clean_eid = str(env_id or "").strip()
+        if not clean_eid:
+            raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+        async with self._op_lock_for(clean_eid):
+            return await self._observe_unlocked(
+                clean_eid,
+                mode=mode,
+                full_ax=full_ax,
+                max_elements=max_elements,
+                max_retries=max_retries,
             )
 
     async def verify_readonly(
@@ -2552,12 +2669,14 @@ class BrowserHarnessCore:
         mode: str = "som",
         full_ax: bool = False,
         max_elements: int = 80,
+        request_id: str | None = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         """
         P2 Independent Verifier Read-Only Inspection:
-        Automatically acquires a short-lived `mode="readonly"` (ttl=60s) gateway lease,
-        captures zero-DOM-injection state + out-of-band Pillow SoM screenshot using strictly
-        read-only C++ CDP methods, and releases the lease in `finally`.
+        Automatically acquires an isolated short-lived `mode="readonly"` (ttl=60s) gateway lease
+        bound strictly to this invocation's local LeaseRecord, captures zero-DOM-injection state +
+        out-of-band Pillow SoM screenshot on a dedicated local NativeCDPSession (never mutating any
+        shared exclusive session or RefTable), and releases only its own lease_id in `finally`.
         Immediately respects `423 ENV_HANDOFF_PENDING` (zero screenshot leakage during human input).
         """
         eff_mode = str(mode or "som").strip().lower()
@@ -2565,11 +2684,14 @@ class BrowserHarnessCore:
             eff_mode = "som"
 
         gw = self._get_gw()
-        claim_data = await self.claim_env(env_id, owner="verifier", ttl_sec=60, mode="readonly")
-        claimed_eid = str(claim_data.get("env_id") or env_id)
-        ro_lease = self._leases.get((claimed_eid, "readonly"))
-        if ro_lease is None:
-            raise HarnessError("Failed to establish local readonly lease state.", "LEASE_ERROR")
+        ro_lease, claim_data = await self._claim_ephemeral_readonly(
+            env_id,
+            owner="verifier",
+            purpose="readonly_verify",
+            ttl_sec=60,
+            request_id=request_id,
+        )
+        claimed_eid = ro_lease.env_id
 
         cdp: NativeCDPSession | None = None
         try:
@@ -2598,7 +2720,13 @@ class BrowserHarnessCore:
                     meta["retries_used"] = retries_used
                     return text, img_bytes, meta
                 except HarnessError as he:
-                    if he.status in (403, 409, 423) or he.error_code in ("FORBIDDEN", "ENV_HANDOFF_PENDING", "ENV_LOCKED", "READONLY_RESTRICTED"):
+                    if he.status in (403, 409, 423) or he.error_code in (
+                        "FORBIDDEN",
+                        "ENV_HANDOFF_PENDING",
+                        "ENV_LOCKED",
+                        "READONLY_RESTRICTED",
+                        "LEASE_EXPIRED",
+                    ):
                         raise
                     last_err = he
                 except (TimeoutError, asyncio.TimeoutError, ConnectionError, OSError) as exc:
@@ -2614,9 +2742,12 @@ class BrowserHarnessCore:
                 error_code="VERIFY_FAILED",
             )
         finally:
+            self._readonly_leases.pop(ro_lease.lease_id, None)
             if cdp is not None:
-                await cdp.close()
-            self._leases.pop((claimed_eid, "readonly"), None)
+                try:
+                    await cdp.close()
+                except Exception:
+                    pass
             try:
                 await self._http.request_json(
                     "POST",
@@ -2808,6 +2939,9 @@ class BrowserHarnessCore:
         observe_after: str = "compact",
         max_retries: int = 3,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
+        clean_eid = str(env_id or "").strip()
+        if not clean_eid:
+            raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
         if not isinstance(actions, list) or not actions:
             raise HarnessError("'actions' must be a non-empty list of action objects.", "BAD_REQUEST", 400)
 
@@ -2819,8 +2953,8 @@ class BrowserHarnessCore:
         stopped_at_step: int | None = None
         stopped_reason: str | None = None
 
-        async with self._lock_for(env_id):
-            cdp, _ = await self._get_exclusive_session(env_id)
+        async with self._op_lock_for(clean_eid):
+            cdp, _ = await self._get_exclusive_session(clean_eid)
 
             # Compliance pre-check if currently sitting on a full-page challenge interstitial
             pre_gate, pre_reason = detect_passive_compliance_gate(
@@ -3050,30 +3184,31 @@ class BrowserHarnessCore:
                         stopped_reason = "navigation_or_popup"
                         break
 
-        summary_obj: dict[str, Any] = {
-            "executed_steps": len(step_results),
-            "total_steps": len(actions),
-            "steps": step_results,
-        }
-        if stopped_at_step is not None:
-            summary_obj["stopped_at_step"] = stopped_at_step
-            summary_obj["reason"] = stopped_reason
+            summary_obj: dict[str, Any] = {
+                "executed_steps": len(step_results),
+                "total_steps": len(actions),
+                "steps": step_results,
+            }
+            if stopped_at_step is not None:
+                summary_obj["stopped_at_step"] = stopped_at_step
+                summary_obj["reason"] = stopped_reason
 
-        summary_line = f"[BATCH_ACT: executed={len(step_results)}/{len(actions)}"
-        if stopped_at_step is not None:
-            summary_line += f" | stopped_at_step={stopped_at_step} reason={stopped_reason}"
-        summary_line += f" | steps={json.dumps(step_results, ensure_ascii=False)}]"
+            summary_line = f"[BATCH_ACT: executed={len(step_results)}/{len(actions)}"
+            if stopped_at_step is not None:
+                summary_line += f" | stopped_at_step={stopped_at_step} reason={stopped_reason}"
+            summary_line += f" | steps={json.dumps(step_results, ensure_ascii=False)}]"
 
-        if obs_mode == "none":
-            return summary_line, None, summary_obj
+            if obs_mode == "none":
+                return summary_line, None, summary_obj
 
-        obs_text, obs_img, obs_meta = await self.observe(
-            env_id,
-            mode=obs_mode,
-            max_retries=max_retries,
-        )
-        obs_meta["batch"] = summary_obj
-        return f"{obs_text}\n{summary_line}", obs_img, obs_meta
+            # Keep post-action snapshot + RefTable refresh inside the same per-env op lock (no re-entrant deadlock)
+            obs_text, obs_img, obs_meta = await self._observe_unlocked(
+                clean_eid,
+                mode=obs_mode,
+                max_retries=max_retries,
+            )
+            obs_meta["batch"] = summary_obj
+            return f"{obs_text}\n{summary_line}", obs_img, obs_meta
 
     async def shutdown(self) -> None:
         gw = self._get_gw() if self._gw is not None else None
@@ -3085,13 +3220,16 @@ class BrowserHarnessCore:
         self._sessions.clear()
 
         if gw is not None:
-            for (eid, mode), rec in list(self._leases.items()):
-                if rec.paused_by_handoff:
-                    continue
+            all_active: list[LeaseRecord] = [
+                rec for _, rec in list(self._leases.items()) if not rec.paused_by_handoff
+            ] + [
+                rec for rec in list(self._readonly_leases.values()) if not rec.paused_by_handoff
+            ]
+            for rec in all_active:
                 try:
                     await self._http.request_json(
                         "POST",
-                        f"{gw.http_base}/profiles/{urllib.parse.quote(eid)}/release",
+                        f"{gw.http_base}/profiles/{urllib.parse.quote(rec.env_id)}/release",
                         json_body={"lease_id": rec.lease_id},
                         headers={"X-Lease-Id": rec.lease_id},
                         timeout=4.0,
@@ -3101,4 +3239,5 @@ class BrowserHarnessCore:
                 except Exception:
                     pass
         self._leases.clear()
+        self._readonly_leases.clear()
         await self._http.close()

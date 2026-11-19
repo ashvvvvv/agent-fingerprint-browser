@@ -5,6 +5,7 @@ set -e
 : "${FP_LANG:=en-US}"
 : "${FP_TIMEZONE:=UTC}"
 : "${RDP_USER:=admin}"
+: "${ENABLE_NOVNC:=true}"
 : "${VNC_PASSWORD:=${VNC_PW:-}}"
 : "${RDP_PASSWORD:=${VNC_PASSWORD:-}}"
 : "${CDP_TOKEN:=}"
@@ -12,9 +13,28 @@ set -e
 : "${GL_BACKEND:=gl}"
 : "${TLS_CN:=fp-browser.local}"
 
+NOVNC_ENABLED=1
+case "$(printf '%s' "$ENABLE_NOVNC" | tr '[:upper:]' '[:lower:]')" in
+  false|0|no|off)
+    NOVNC_ENABLED=0
+    ;;
+esac
+
 if [ -z "$CDP_TOKEN" ] || [ "$CDP_TOKEN" = "local" ]; then
   echo "ERROR: CDP_TOKEN not set" >&2
   exit 1
+fi
+
+if [ "$NOVNC_ENABLED" = "1" ]; then
+  if [ -z "$VNC_PASSWORD" ]; then
+    echo "ERROR: VNC_PASSWORD (or VNC_PW) must be set when ENABLE_NOVNC is enabled" >&2
+    exit 1
+  fi
+  VNCPASS_BIN="$(command -v tigervncpasswd || command -v vncpasswd || true)"
+  if [ -z "$VNCPASS_BIN" ]; then
+    echo "ERROR: tigervncpasswd (or vncpasswd) binary not found; refusing to start VNC" >&2
+    exit 1
+  fi
 fi
 
 if [ -z "$RDP_PASSWORD" ]; then
@@ -26,7 +46,7 @@ SCREEN_W=$(echo "$SCREEN_SIZE" | cut -d',' -f1)
 SCREEN_H=$(echo "$SCREEN_SIZE" | cut -d',' -f2)
 
 # Clean all stale locks, sockets & PID files across container restarts
-rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 /run/dbus/pid /run/dbus/system_bus_socket
+rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 /tmp/.vncpasswd /run/dbus/pid /run/dbus/system_bus_socket
 rm -f /run/xrdp*.pid /var/run/xrdp*.pid /run/xrdp/*.pid /var/run/xrdp/*.pid
 rm -rf /run/xrdp/sockdir
 rm -f /profile/SingletonLock /profile/SingletonCookie /profile/SingletonSocket
@@ -36,6 +56,20 @@ chmod 1777 /run/xrdp /run/xrdp/sockdir /run/xrdp/sockdir/0 /tmp/.X11-unix
 chmod 700 /tmp/runtime-root
 export XDG_RUNTIME_DIR=/tmp/runtime-root
 export LP_NUM_THREADS=4
+
+# Initialize internal service token & curl header config (0600, never exposed in ps aux)
+if [ -z "${MANAGER_INTERNAL_TOKEN:-}" ]; then
+  MANAGER_INTERNAL_TOKEN="$(openssl rand -hex 32)"
+fi
+export MANAGER_INTERNAL_TOKEN
+rm -f /run/fp-internal.token /run/fp-curl-internal.cfg
+(
+  umask 077
+  printf '%s\n' "$MANAGER_INTERNAL_TOKEN" > /run/fp-internal.token
+  ESCAPED_INTERNAL_TOKEN=$(printf '%s' "$MANAGER_INTERNAL_TOKEN" | sed 's/\\/\\\\/g; s/"/\\"/g')
+  printf 'header = "X-Internal-Token: %s"\n' "$ESCAPED_INTERNAL_TOKEN" > /run/fp-curl-internal.cfg
+)
+chmod 600 /run/fp-internal.token /run/fp-curl-internal.cfg
 
 # Null ALSA device prevents headless audio polling overhead & error spam (0 MB RAM)
 cat << 'ALSAEOF' > /etc/asound.conf
@@ -72,15 +106,36 @@ dbus-daemon --system --fork >/dev/null 2>&1 || true
 eval "$(dbus-launch --sh-syntax)" >/dev/null 2>&1 || true
 
 # Helper to launch or focus the built-in multi-workspace console inside Xorg :99
-cat << PANELEOF > /usr/local/bin/open-fp-panel
+cat << 'PANELEOF' > /usr/local/bin/open-fp-panel
 #!/bin/sh
-export DISPLAY="\${DISPLAY:-:99}"
-WID=\$(xdotool search --onlyvisible --class "fp-manager-ui" 2>/dev/null | tail -n 1)
-if [ -n "\$WID" ]; then
-  xdotool windowraise "\$WID" >/dev/null 2>&1 || true
-  xdotool windowactivate --sync "\$WID" >/dev/null 2>&1 || true
+export DISPLAY="${DISPLAY:-:99}"
+WID=$(xdotool search --onlyvisible --class "fp-manager-ui" 2>/dev/null | tail -n 1)
+if [ -n "$WID" ]; then
+  xdotool windowraise "$WID" >/dev/null 2>&1 || true
+  xdotool windowactivate --sync "$WID" >/dev/null 2>&1 || true
   exit 0
 fi
+TICKET=$(curl -sf --max-time 2 -X POST -K /run/fp-curl-internal.cfg http://127.0.0.1:9300/api/internal/desktop-ticket 2>/dev/null || true)
+if [ -n "$TICKET" ]; then
+  case "$TICKET" in
+    *'"ticket"'*)
+      TICKET=$(printf '%s' "$TICKET" | tr -d '\r\n' | sed -n 's/.*"ticket"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+      ;;
+    *)
+      TICKET=$(printf '%s' "$TICKET" | tr -d ' \t\r\n"')
+      ;;
+  esac
+  case "$TICKET" in
+    ''|*[!A-Za-z0-9._~-]*)
+      TICKET=""
+      ;;
+  esac
+fi
+PANEL_URL="http://127.0.0.1:9300/"
+if [ -n "$TICKET" ]; then
+  PANEL_URL="http://127.0.0.1:9300/auth/desktop-bootstrap?ticket=${TICKET}"
+fi
+unset ADMIN_PASSWORD MANAGER_INTERNAL_TOKEN CDP_TOKEN VNC_PASSWORD VNC_PW RDP_PASSWORD
 nohup /opt/fp-chromium/chrome \
   --no-sandbox \
   --test-type \
@@ -93,17 +148,19 @@ nohup /opt/fp-chromium/chrome \
   --no-default-browser-check \
   --enable-unsafe-swiftshader \
   --use-gl=angle \
-  --use-angle=${GL_BACKEND} \
+  --use-angle=__GL_BACKEND__ \
   --ignore-gpu-blocklist \
-  --app=http://127.0.0.1:9300/ >/tmp/fp-panel-ui.log 2>&1 </dev/null &
+  --app="$PANEL_URL" >/tmp/fp-panel-ui.log 2>&1 </dev/null &
 PANELEOF
+sed -i "s|__GL_BACKEND__|${GL_BACKEND}|g" /usr/local/bin/open-fp-panel
 chmod +x /usr/local/bin/open-fp-panel
 
 # Ensure Linux user for RDP PAM authentication and map its chansrv UID dir to root's :99 chansrv socket dir
 if ! id "$RDP_USER" >/dev/null 2>&1; then
   useradd -m -s /bin/sh "$RDP_USER"
 fi
-echo "${RDP_USER}:${RDP_PASSWORD}" | chpasswd
+printf '%s:%s\n' "$RDP_USER" "$RDP_PASSWORD" | chpasswd
+unset RDP_PASSWORD
 RDP_UID=$(id -u "$RDP_USER")
 if [ "$RDP_UID" != "0" ] && [ ! -e "/run/xrdp/sockdir/${RDP_UID}" ]; then
   ln -s /run/xrdp/sockdir/0 "/run/xrdp/sockdir/${RDP_UID}"
@@ -432,7 +489,7 @@ panel_monitor = all
 strut_policy = follow_size
 
 execp = new
-execp_command = curl -sf --max-time 1 http://127.0.0.1:9300/api/taskbar || echo " 浏览环境 "
+execp_command = curl -sf --max-time 1 -K /run/fp-curl-internal.cfg http://127.0.0.1:9300/api/taskbar || echo " 浏览环境 "
 execp_interval = 3
 execp_continuous = 0
 execp_has_icon = 0
@@ -460,7 +517,7 @@ clock_font_color = #1e293b 100
 T2EOF
 
 # 1. Start persistent standalone Xorg + xorgxrdp on :99 (24-bit color preserved, dynamic resize enabled)
-XRDP_START_WIDTH="$SCREEN_W" XRDP_START_HEIGHT="$SCREEN_H" XRDP_SOCKET_PATH=/run/xrdp/sockdir \
+env -u VNC_PASSWORD -u VNC_PW XRDP_START_WIDTH="$SCREEN_W" XRDP_START_HEIGHT="$SCREEN_H" XRDP_SOCKET_PATH=/run/xrdp/sockdir \
   /usr/lib/xorg/Xorg :99 -config xrdp/xorg.conf -noreset -nolisten tcp -dpi 96 -dpms -s 0 -logfile /tmp/xorg.log >/tmp/xorg.out 2>&1 &
 XORG_PID=$!
 
@@ -470,29 +527,41 @@ kill -0 $XORG_PID 2>/dev/null || { echo "Xorg failed"; cat /tmp/xorg.log; exit 1
 
 export DISPLAY=:99
 xset s off -dpms 2>/dev/null || true
-openbox >/tmp/openbox.log 2>&1 &
-tint2 -c /root/.config/tint2/tint2rc >/tmp/tint2.log 2>&1 &
+env -u VNC_PASSWORD -u VNC_PW -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN openbox >/tmp/openbox.log 2>&1 &
+env -u VNC_PASSWORD -u VNC_PW -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN tint2 -c /root/.config/tint2/tint2rc >/tmp/tint2.log 2>&1 &
 
 # 2. Start xrdp + xrdp-sesman + xrdp-chansrv (Native H.264 EGFX RDP on 3389 + 0ms clipboard)
-DISPLAY=:99 XRDP_SOCKET_PATH=/run/xrdp/sockdir /usr/sbin/xrdp-chansrv >/tmp/chansrv.log 2>&1 &
+env -u VNC_PASSWORD -u VNC_PW -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN DISPLAY=:99 XRDP_SOCKET_PATH=/run/xrdp/sockdir /usr/sbin/xrdp-chansrv >/tmp/chansrv.log 2>&1 &
 sleep 0.3
 chmod -R 777 /run/xrdp/sockdir 2>/dev/null || true
-/usr/sbin/xrdp-sesman >/tmp/sesman.log 2>&1
-/usr/sbin/xrdp >/tmp/xrdp-daemon.log 2>&1
+env -u VNC_PASSWORD -u VNC_PW -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN /usr/sbin/xrdp-sesman >/tmp/sesman.log 2>&1
+env -u VNC_PASSWORD -u VNC_PW -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN /usr/sbin/xrdp >/tmp/xrdp-daemon.log 2>&1
 
-# 3. Start Web channel (X0tigervnc + noVNC on 6080, 15fps cap for low lag during dynamic web playback)
-VNC_SEC_ARGS="-SecurityTypes None"
-VNCPASS_BIN=$(command -v tigervncpasswd || command -v vncpasswd || true)
-if [ -n "$VNC_PASSWORD" ] && [ -n "$VNCPASS_BIN" ]; then
-  if printf '%s\n' "$VNC_PASSWORD" | "$VNCPASS_BIN" -f > /tmp/.vncpasswd 2>/dev/null && [ -s /tmp/.vncpasswd ]; then
-    chmod 600 /tmp/.vncpasswd
-    VNC_SEC_ARGS="-SecurityTypes VncAuth -PasswordFile /tmp/.vncpasswd"
+# 3. Start Web channel (X0tigervnc + noVNC on 6080, 15fps cap, VncAuth fail-closed)
+rm -f /tmp/.vncpasswd
+if [ "$NOVNC_ENABLED" = "1" ]; then
+  if [ -z "$VNC_PASSWORD" ]; then
+    echo "ERROR: VNC_PASSWORD (or VNC_PW) must be set when ENABLE_NOVNC is enabled" >&2
+    exit 1
   fi
+  VNCPASS_BIN="$(command -v tigervncpasswd || command -v vncpasswd || true)"
+  if [ -z "$VNCPASS_BIN" ]; then
+    echo "ERROR: tigervncpasswd (or vncpasswd) binary not found; refusing to start VNC" >&2
+    exit 1
+  fi
+  if ! (umask 077 && printf '%s\n' "$VNC_PASSWORD" | "$VNCPASS_BIN" -f > /tmp/.vncpasswd) || [ ! -f /tmp/.vncpasswd ] || [ ! -s /tmp/.vncpasswd ]; then
+    rm -f /tmp/.vncpasswd
+    echo "ERROR: Failed to generate non-empty VNC password file /tmp/.vncpasswd" >&2
+    exit 1
+  fi
+  chmod 600 /tmp/.vncpasswd
+  unset VNC_PASSWORD VNC_PW
+  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN vncconfig -display :99 -nowin >/tmp/vncconfig.log 2>&1 &
+  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN x0tigervncserver -display :99 -localhost yes -rfbport 5900 -SecurityTypes VncAuth -PasswordFile /tmp/.vncpasswd -AlwaysShared=1 -AcceptSetDesktopSize=1 -FrameRate=15 >/tmp/x0vnc.log 2>&1 &
+  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/tmp/novnc.log 2>&1 &
+else
+  unset VNC_PASSWORD VNC_PW
 fi
-vncconfig -display :99 -nowin >/tmp/vncconfig.log 2>&1 &
-# shellcheck disable=SC2086
-x0tigervncserver -display :99 -localhost yes -rfbport 5900 $VNC_SEC_ARGS -AlwaysShared=1 -AcceptSetDesktopSize=1 -FrameRate=15 >/tmp/x0vnc.log 2>&1 &
-websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/tmp/novnc.log 2>&1 &
 
 sleep 0.4
 

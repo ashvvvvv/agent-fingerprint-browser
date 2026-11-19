@@ -40,7 +40,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl xz-utils openssl \
     xrdp xserver-xorg-core xorgxrdp \
     libx264-164 libturbojpeg0 libopus0 libpam0g \
-    tigervnc-scraping-server tigervnc-common novnc python3-websockify \
+    tigervnc-scraping-server tigervnc-common tigervnc-tools novnc python3-websockify \
     x11-utils x11-xserver-utils xauth dbus-x11 \
     openbox tint2 xdotool xclip xsel \
     libnss3 libxss1 libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libcups2t64 libdrm2 \

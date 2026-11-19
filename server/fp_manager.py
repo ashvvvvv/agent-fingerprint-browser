@@ -5,6 +5,7 @@ import asyncio
 import base64
 import ctypes
 from datetime import datetime, timedelta, timezone
+import hashlib
 import html
 import ipaddress
 import json
@@ -19,12 +20,13 @@ import ssl
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-PROFILE_ROOT = Path("/profile")
+PROFILE_ROOT = Path(os.environ.get("FP_PROFILE_ROOT", "/profile"))
 MANAGER_DIR = PROFILE_ROOT / "_fp_manager"
 ENVS_DIR = MANAGER_DIR / "envs"
 PROFILES_FILE = MANAGER_DIR / "profiles.json"
@@ -40,9 +42,18 @@ DEFAULT_PLATFORM = os.environ.get("FP_PLATFORM", "windows")
 DEFAULT_LANG = os.environ.get("FP_LANG", "en-US")
 DEFAULT_TIMEZONE = os.environ.get("FP_TIMEZONE", "UTC")
 GL_BACKEND = os.environ.get("GL_BACKEND", "gl")
-CHROME_BIN = "/opt/fp-chromium/chrome"
+CHROME_BIN = os.environ.get("FP_CHROME_BIN", "/opt/fp-chromium/chrome")
 SINGBOX_BIN = os.environ.get("SINGBOX_BIN", "/usr/local/bin/sing-box")
-SINGBOX_TMP_DIR = Path("/tmp")
+SINGBOX_TMP_DIR = Path(
+    os.environ.get("FP_TMP_DIR") or ("/tmp" if os.name != "nt" else tempfile.gettempdir())
+)
+INTERNAL_TOKEN_FILE = Path(os.environ.get("FP_INTERNAL_TOKEN_FILE", "/run/fp-internal.token"))
+ADMIN_SESSION_COOKIE = "fp_admin_session"
+ADMIN_SESSION_TTL_SEC = max(60, int(os.environ.get("ADMIN_SESSION_TTL", "86400")))
+DESKTOP_TICKET_TTL_SEC = 15.0
+IMPLICIT_WS_TTL_SEC = 45.0
+CLAIM_IDEMPOTENCY_TTL_SEC = 120.0
+MAX_READONLY_LEASES_PER_ENV = 5
 
 CDP_PORT_MIN = 19201
 CDP_PORT_MAX = 19299
@@ -104,6 +115,7 @@ PALETTE_LIST = [
     ("cyan", "碧海青", "#0891B2"),
     ("lime", "青柠绿", "#65A30D"),
     ("indigo", "靛青蓝", "#4F46E5"),
+    ("teal", "松石青", "#0D9488"),
 ]
 COLOR_MAP = {k: h for k, _label, h in PALETTE_LIST}
 
@@ -149,6 +161,18 @@ HANDOFF_REASON_LABELS = {
 REASON_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
 
+class UnauthorizedError(Exception):
+    def __init__(self, message: str = "未授权访问，请先完成身份认证", error_code: str = "UNAUTHORIZED"):
+        super().__init__(message)
+        self.error_code = error_code
+
+
+class CSRFError(Exception):
+    def __init__(self, message: str = "CSRF 令牌缺失或校验失败", error_code: str = "CSRF_INVALID"):
+        super().__init__(message)
+        self.error_code = error_code
+
+
 class ConflictError(Exception):
     def __init__(self, message: str, error_code: str = "CONFLICT", extra: dict | None = None):
         super().__init__(message)
@@ -161,6 +185,43 @@ class LockedError(Exception):
         super().__init__(message)
         self.error_code = error_code
         self.extra = extra or {}
+
+
+def load_or_init_internal_token(explicit_token: str | None = None) -> str:
+    if explicit_token is not None and explicit_token.strip():
+        return explicit_token.strip()
+    env_tok = os.environ.get("MANAGER_INTERNAL_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    try:
+        if INTERNAL_TOKEN_FILE.is_file():
+            file_tok = INTERNAL_TOKEN_FILE.read_text(encoding="utf-8").strip()
+            if file_tok:
+                return file_tok
+    except OSError:
+        pass
+    gen_tok = secrets.token_hex(32)
+    try:
+        INTERNAL_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp_tok = INTERNAL_TOKEN_FILE.with_name(INTERNAL_TOKEN_FILE.name + ".tmp")
+        fd = os.open(str(tmp_tok), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            try:
+                os.chmod(fd, 0o600)
+            except (OSError, NotImplementedError, TypeError):
+                pass
+            os.write(fd, (gen_tok + "\n").encode("ascii"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp_tok, INTERNAL_TOKEN_FILE)
+        try:
+            os.chmod(INTERNAL_TOKEN_FILE, 0o600)
+        except OSError:
+            pass
+    except OSError as exc:
+        log(f"内部服务令牌文件写入跳过 ({INTERNAL_TOKEN_FILE}): {exc}")
+    return gen_tok
 
 
 def _build_active_tab(tabs_list: list[dict]) -> dict | None:
@@ -900,13 +961,19 @@ def _write_0600_json(path: Path, data: dict) -> None:
     tmp_path = path.with_name(path.name + ".tmp")
     fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        os.chmod(fd, 0o600)
+        try:
+            os.chmod(fd, 0o600)
+        except (OSError, NotImplementedError, TypeError):
+            pass
         os.write(fd, raw_bytes)
         os.fsync(fd)
     finally:
         os.close(fd)
     os.replace(tmp_path, path)
-    os.chmod(path, 0o600)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 
 def _allocate_ephemeral_loopback_port() -> int:
@@ -927,7 +994,74 @@ class SingBoxRelay:
         self._op_lock = asyncio.Lock()
         self._stderr_tail: list[str] = []
         self._stderr_task: asyncio.Task | None = None
+        self._monitor_task: asyncio.Task | None = None
         self._want_running = False
+        self._generation = 0
+        self.unexpected_exit = False
+        self.last_error = ""
+        self._auto_restart_attempted = False
+
+    @classmethod
+    async def validate_proxy_config(cls, proxy_url: str) -> dict:
+        sb_cfg = build_singbox_config(19999, proxy_url)
+        chk_path = SINGBOX_TMP_DIR / f"fp-sb-chk-{secrets.token_hex(8)}.json"
+        _write_0600_json(chk_path, sb_cfg)
+        try:
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    SINGBOX_BIN,
+                    "check",
+                    "-c",
+                    str(chk_path),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+            except FileNotFoundError as exc:
+                if os.name == "nt" and SINGBOX_BIN == "/usr/local/bin/sing-box":
+                    return sb_cfg
+                raise ValueError("未找到 sing-box 可执行文件，无法校验代理配置") from exc
+            try:
+                out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+            except asyncio.TimeoutError as exc:
+                try:
+                    proc.kill()
+                    await proc.wait()
+                except Exception:
+                    pass
+                raise ValueError("sing-box 配置校验超时") from exc
+            if proc.returncode != 0:
+                detail = (err_b or out_b or b"").decode("utf-8", "replace").strip()[:200]
+                raise ValueError(f"代理节点未通过 sing-box 配置校验: {detail or f'exit={proc.returncode}'}")
+            return sb_cfg
+        finally:
+            for p in (chk_path, chk_path.with_name(chk_path.name + ".tmp")):
+                try:
+                    p.unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+    @classmethod
+    async def probe_ephemeral_startup(cls, proxy_url: str) -> None:
+        await cls.validate_proxy_config(proxy_url)
+        eph_port = _allocate_ephemeral_loopback_port()
+        eph_cfg = SINGBOX_TMP_DIR / f"fp-sb-probe-{secrets.token_hex(8)}.json"
+        probe = cls(eph_port, proxy_url, config_path=eph_cfg)
+        try:
+            await probe.start()
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError(f"新代理节点试启动监听失败: {exc}") from exc
+        finally:
+            await probe.stop()
+
+    def is_alive(self) -> bool:
+        return bool(
+            self._want_running
+            and not self.unexpected_exit
+            and self.proc is not None
+            and self.proc.returncode is None
+        )
 
     def _cleanup_files(self) -> None:
         for p in (self.config_path, self.config_path.with_name(self.config_path.name + ".tmp")):
@@ -952,9 +1086,43 @@ class SingBoxRelay:
         except Exception:
             pass
 
+    async def _monitor_proc(self, proc: asyncio.subprocess.Process, gen: int) -> None:
+        try:
+            rc = await proc.wait()
+        except asyncio.CancelledError:
+            return
+        except Exception:
+            return
+        async with self._op_lock:
+            if not self._want_running or self._generation != gen or self.proc is not proc:
+                return
+            tail = "; ".join(self._stderr_tail[-2:]) if self._stderr_tail else f"code={rc}"
+            self.proc = None
+            self.unexpected_exit = True
+            self.last_error = f"本地代理中继异常退出 ({tail})"
+            self._cleanup_files()
+            log(f"代理中继端口 {self.listen_port} 进程意外退出 ({tail})")
+            auto_recover = os.environ.get("FP_RELAY_AUTO_RESTART", "").strip().lower() in ("1", "true", "yes", "on")
+            if auto_recover and not self._auto_restart_attempted:
+                self._auto_restart_attempted = True
+                try:
+                    sb_cfg = build_singbox_config(self.listen_port, self.proxy_url)
+                    self._generation += 1
+                    await self._spawn_locked(sb_cfg)
+                    self.unexpected_exit = False
+                    self.last_error = ""
+                    log(f"代理中继端口 {self.listen_port} 已自动恢复监听")
+                except Exception as exc:
+                    self.unexpected_exit = True
+                    self.last_error = f"本地代理中继异常退出且自动恢复失败: {exc}"
+
     async def _terminate_proc_locked(self) -> None:
+        self._generation += 1
         proc = self.proc
         self.proc = None
+        if self._monitor_task is not None:
+            self._monitor_task.cancel()
+            self._monitor_task = None
         if proc is not None and proc.returncode is None:
             try:
                 proc.terminate()
@@ -977,6 +1145,7 @@ class SingBoxRelay:
     async def _spawn_locked(self, sb_cfg: dict) -> None:
         _write_0600_json(self.config_path, sb_cfg)
         self._stderr_tail = []
+        cur_gen = self._generation
         try:
             proc = await asyncio.create_subprocess_exec(
                 SINGBOX_BIN,
@@ -996,9 +1165,10 @@ class SingBoxRelay:
         ready = False
         while time.monotonic() < deadline:
             if proc.returncode is not None:
+                err_hint = "; ".join(self._stderr_tail[-2:]) if self._stderr_tail else f"code={proc.returncode}"
                 await self._terminate_proc_locked()
                 self._cleanup_files()
-                raise RuntimeError("本地代理中继进程启动失败，请检查节点参数是否有效")
+                raise RuntimeError(f"本地代理中继进程启动失败 ({err_hint})")
             try:
                 _r, w = await asyncio.wait_for(
                     asyncio.open_connection("127.0.0.1", self.listen_port),
@@ -1019,26 +1189,58 @@ class SingBoxRelay:
             self._cleanup_files()
             raise RuntimeError(f"本地代理中继端口 {self.listen_port} 就绪超时")
 
+        self.unexpected_exit = False
+        self.last_error = ""
+        self._monitor_task = asyncio.create_task(self._monitor_proc(proc, cur_gen))
+
     async def start(self) -> None:
         sb_cfg = build_singbox_config(self.listen_port, self.proxy_url)
         async with self._op_lock:
             self._want_running = True
+            self._auto_restart_attempted = False
             await self._terminate_proc_locked()
             await self._spawn_locked(sb_cfg)
 
-    async def update_upstream(self, proxy_url: str) -> None:
-        new_cfg = parse_proxy_url(proxy_url)
-        sb_cfg = build_singbox_config(self.listen_port, proxy_url)
+    async def switch_upstream_with_rollback(self, new_proxy_url: str, fallback_proxy_url: str) -> None:
+        new_cfg = parse_proxy_url(new_proxy_url)
+        new_sb_cfg = build_singbox_config(self.listen_port, new_proxy_url)
         async with self._op_lock:
-            self.proxy_url = proxy_url
-            self.cfg = new_cfg
-            if self._want_running:
-                await self._terminate_proc_locked()
-                await self._spawn_locked(sb_cfg)
+            self._want_running = True
+            await self._terminate_proc_locked()
+            try:
+                await self._spawn_locked(new_sb_cfg)
+                self.proxy_url = new_proxy_url
+                self.cfg = new_cfg
+                self._auto_restart_attempted = False
+            except Exception as switch_exc:
+                fb_url = (fallback_proxy_url or self.proxy_url).strip()
+                try:
+                    fb_cfg = parse_proxy_url(fb_url)
+                    fb_sb_cfg = build_singbox_config(self.listen_port, fb_url)
+                    await self._terminate_proc_locked()
+                    await self._spawn_locked(fb_sb_cfg)
+                    self.proxy_url = fb_url
+                    self.cfg = fb_cfg
+                    self.unexpected_exit = False
+                    self.last_error = ""
+                except Exception as rb_exc:
+                    self.unexpected_exit = True
+                    self.last_error = f"代理热切换失败且回滚异常: {rb_exc}"
+                    raise RuntimeError(
+                        f"代理节点切换失败且原节点回滚异常: {switch_exc}; 回滚错误: {rb_exc}"
+                    ) from switch_exc
+                raise ValueError(
+                    f"新代理节点在固定中继端口启动失败，已无损自动回滚至原代理节点: {switch_exc}"
+                ) from switch_exc
+
+    async def update_upstream(self, proxy_url: str) -> None:
+        await self.switch_upstream_with_rollback(proxy_url, fallback_proxy_url=self.proxy_url)
 
     async def stop(self) -> None:
         async with self._op_lock:
             self._want_running = False
+            self.unexpected_exit = False
+            self.last_error = ""
             await self._terminate_proc_locked()
             self._cleanup_files()
 
@@ -1426,31 +1628,197 @@ class ProfileRuntime:
         relay: LocalProxyRelay | None,
         launched_proxy: str,
         launched_color: str = "blue",
+        *,
+        launched_seed: int | None = None,
+        launched_platform: str = "",
+        launched_lang: str = "",
+        launched_timezone: str = "",
     ):
         self.env_id = env_id
         self.proc = proc
         self.relay = relay
         self.launched_proxy = launched_proxy
         self.launched_color = launched_color
+        self.launched_seed = launched_seed
+        self.launched_platform = launched_platform
+        self.launched_lang = launched_lang
+        self.launched_timezone = launched_timezone
         self.started_at = utc_now_iso()
 
 
 class FingerprintManager:
-    def __init__(self) -> None:
+    """
+    Global lock ordering invariant (deadlock-free):
+        config_lock(env_id) -> profile_lock(env_id) -> state_lock
+    Never acquire config_lock or profile_lock while holding state_lock.
+    Never acquire config_lock while holding profile_lock.
+    """
+
+    def __init__(
+        self,
+        *,
+        admin_password: str | None = None,
+        internal_token: str | None = None,
+    ) -> None:
         self.state_lock = asyncio.Lock()
         self.profile_locks: dict[str, asyncio.Lock] = {}
+        self.config_locks: dict[str, asyncio.Lock] = {}
         self.runtimes: dict[str, ProfileRuntime] = {}
         self.state: dict = {}
         self.shutting_down = False
         self.decor_proc: asyncio.subprocess.Process | None = None
-        # In-memory Swarm lease, WS presence & Handoff state (never persisted to disk)
+
+        # Dual-track credentials (strictly separated from CDP_TOKEN)
+        self._explicit_admin_pw = admin_password
+        self._pw_iterations = 150_000
+        self._pw_salt = secrets.token_bytes(16)
+        init_pw = admin_password if admin_password is not None else os.environ.get("ADMIN_PASSWORD", "")
+        self._cached_pw_raw = init_pw
+        self._admin_pw_enabled = bool(init_pw)
+        self._pw_dk = hashlib.pbkdf2_hmac(
+            "sha256",
+            (init_pw or "fp-admin-disabled-placeholder").encode("utf-8"),
+            self._pw_salt,
+            self._pw_iterations,
+        )
+
+        self._explicit_internal_token = internal_token
+        self.internal_token = load_or_init_internal_token(internal_token)
+
+        # In-memory Web admin sessions & one-time desktop bootstrap tickets
+        self.admin_sessions: dict[str, dict] = {}
+        self.desktop_tickets: dict[str, dict] = {}
+
+        # In-memory Swarm lease, atomic implicit WS slots, idempotency & Handoff state
         self.exclusive_leases: dict[str, dict] = {}
         self.readonly_leases: dict[str, dict[str, dict]] = {}
+        self.implicit_ws_slots: dict[str, dict] = {}
         self.implicit_presence: dict[str, dict] = {}
+        self.claim_idempotency: dict[tuple, dict] = {}
+        self.state_epochs: dict[str, int] = {}
         self.ws_stats: dict[str, dict] = {}
         self.handoffs: dict[str, dict] = {}
         self.handoff_events: dict[str, asyncio.Event] = {}
         self.handoff_queue: list[str] = []
+
+    # ------------------------- Auth & Session Helpers -------------------------
+
+    def _refresh_admin_pw_cache_if_needed(self) -> None:
+        if self._explicit_admin_pw is not None:
+            return
+        cur_pw = os.environ.get("ADMIN_PASSWORD", "")
+        if cur_pw != self._cached_pw_raw:
+            self._cached_pw_raw = cur_pw
+            self._admin_pw_enabled = bool(cur_pw)
+            self._pw_salt = secrets.token_bytes(16)
+            self._pw_dk = hashlib.pbkdf2_hmac(
+                "sha256",
+                (cur_pw or "fp-admin-disabled-placeholder").encode("utf-8"),
+                self._pw_salt,
+                self._pw_iterations,
+            )
+
+    def verify_admin_password(self, candidate: str | None) -> bool:
+        self._refresh_admin_pw_cache_if_needed()
+        cand_str = candidate if isinstance(candidate, str) else ""
+        cand_dk = hashlib.pbkdf2_hmac(
+            "sha256",
+            cand_str.encode("utf-8"),
+            self._pw_salt,
+            self._pw_iterations,
+        )
+        matched = secrets.compare_digest(cand_dk, self._pw_dk)
+        return bool(self._admin_pw_enabled and cand_str and matched)
+
+    def verify_internal_token(self, token: str | None) -> bool:
+        expected = self.internal_token
+        if self._explicit_internal_token is None:
+            env_tok = os.environ.get("MANAGER_INTERNAL_TOKEN", "").strip()
+            if env_tok:
+                expected = env_tok
+        cand = (token or "").strip()
+        return bool(cand and expected and secrets.compare_digest(cand, expected))
+
+    def _sweep_auth_state(self, now_mono: float) -> None:
+        for sid, sess in list(self.admin_sessions.items()):
+            if now_mono >= sess["expires_mono"]:
+                self.admin_sessions.pop(sid, None)
+        for tkt, info in list(self.desktop_tickets.items()):
+            if now_mono >= info["expires_mono"]:
+                self.desktop_tickets.pop(tkt, None)
+
+    def create_admin_session(self) -> dict:
+        now_mono = time.monotonic()
+        self._sweep_auth_state(now_mono)
+        if len(self.admin_sessions) >= 256:
+            oldest_sid = min(self.admin_sessions, key=lambda k: self.admin_sessions[k]["created_mono"])
+            self.admin_sessions.pop(oldest_sid, None)
+        sid = secrets.token_hex(32)
+        csrf_token = secrets.token_hex(32)
+        sess = {
+            "sid": sid,
+            "csrf_token": csrf_token,
+            "created_mono": now_mono,
+            "expires_mono": now_mono + ADMIN_SESSION_TTL_SEC,
+            "created_at": utc_now_iso(),
+        }
+        self.admin_sessions[sid] = sess
+        return sess
+
+    def get_valid_admin_session(self, sid: str | None, *, slide: bool = True) -> dict | None:
+        now_mono = time.monotonic()
+        self._sweep_auth_state(now_mono)
+        raw_sid = (sid or "").strip()
+        if not raw_sid:
+            return None
+        sess = self.admin_sessions.get(raw_sid)
+        if sess is None or not secrets.compare_digest(raw_sid, sess["sid"]):
+            return None
+        if now_mono >= sess["expires_mono"]:
+            self.admin_sessions.pop(raw_sid, None)
+            return None
+        if slide:
+            sess["expires_mono"] = now_mono + ADMIN_SESSION_TTL_SEC
+        return sess
+
+    def destroy_admin_session(self, sid: str | None) -> bool:
+        raw_sid = (sid or "").strip()
+        if not raw_sid:
+            return False
+        return self.admin_sessions.pop(raw_sid, None) is not None
+
+    def issue_desktop_ticket(self) -> str:
+        now_mono = time.monotonic()
+        self._sweep_auth_state(now_mono)
+        if len(self.desktop_tickets) >= 64:
+            oldest_t = min(self.desktop_tickets, key=lambda k: self.desktop_tickets[k]["expires_mono"])
+            self.desktop_tickets.pop(oldest_t, None)
+        tkt = secrets.token_hex(24)
+        self.desktop_tickets[tkt] = {
+            "ticket": tkt,
+            "expires_mono": now_mono + DESKTOP_TICKET_TTL_SEC,
+        }
+        return tkt
+
+    def consume_desktop_ticket(self, ticket: str | None) -> dict | None:
+        now_mono = time.monotonic()
+        self._sweep_auth_state(now_mono)
+        raw_t = (ticket or "").strip()
+        if not raw_t:
+            return None
+        entry = self.desktop_tickets.pop(raw_t, None)
+        if entry is None or not secrets.compare_digest(raw_t, entry["ticket"]):
+            return None
+        if now_mono >= entry["expires_mono"]:
+            return None
+        return self.create_admin_session()
+
+    # ------------------------- Epoch, Lease & State Helpers -------------------------
+
+    def _bump_epoch_locked(self, env_id: str) -> int:
+        nxt = self.state_epochs.get(env_id, 0) + 1
+        self.state_epochs[env_id] = nxt
+        return nxt
 
     def _get_handoff_event(self, env_id: str) -> asyncio.Event:
         ev = self.handoff_events.get(env_id)
@@ -1475,9 +1843,17 @@ class FingerprintManager:
             if not ro_map:
                 self.readonly_leases.pop(eid, None)
 
+        for eid, slot in list(self.implicit_ws_slots.items()):
+            if now_mono >= slot["expires_mono"]:
+                self.implicit_ws_slots.pop(eid, None)
+
         for eid, imp in list(self.implicit_presence.items()):
             if imp.get("active_ws", 0) <= 0 and now_mono >= imp.get("grace_until", 0.0):
                 self.implicit_presence.pop(eid, None)
+
+        for ikey, rec in list(self.claim_idempotency.items()):
+            if now_mono >= rec["record_expires_mono"]:
+                self.claim_idempotency.pop(ikey, None)
 
     def _compute_availability_locked(self, env_id: str, now_mono: float) -> str:
         if self.handoffs.get(env_id, {}).get("state") == "pending":
@@ -1486,10 +1862,89 @@ class FingerprintManager:
             return "leased"
         if self.readonly_leases.get(env_id):
             return "verifying"
+        if env_id in self.implicit_ws_slots:
+            return "busy_implicit"
         imp = self.implicit_presence.get(env_id)
         if imp and (imp.get("active_ws", 0) > 0 or now_mono < imp.get("grace_until", 0.0)):
             return "busy_implicit"
         return "free"
+
+    def _can_claim_locked(
+        self,
+        env_id: str,
+        mode: str,
+        now_mono: float,
+        req_lid: str = "",
+    ) -> tuple[bool, str, str, dict]:
+        prof = self.find_profile(env_id)
+        if not prof or not prof.get("agent_enabled", False):
+            return (
+                False,
+                "forbidden",
+                "FORBIDDEN",
+                {"message": f"工作区 '{env_id}' 未授予 Agent 控制权限", "extra": {"env_id": env_id}},
+            )
+        if self.handoffs.get(env_id, {}).get("state") == "pending":
+            return (
+                False,
+                "locked",
+                "ENV_HANDOFF_PENDING",
+                {
+                    "message": f"工作区 '{env_id}' 正等待人工处理，禁止申领租约或截屏",
+                    "extra": {"env_id": env_id, "handoff": self._public_handoff_locked(env_id)},
+                },
+            )
+        avail = self._compute_availability_locked(env_id, now_mono)
+        if mode == "exclusive":
+            ex = self.exclusive_leases.get(env_id)
+            if ex is not None:
+                if req_lid and secrets.compare_digest(req_lid, ex["lease_id"]):
+                    return (True, "renew_existing", "", {})
+                return (
+                    False,
+                    "conflict",
+                    "ENV_LEASED",
+                    {
+                        "message": f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定",
+                        "extra": {"env_id": env_id, "lease": self._public_lease_locked(env_id, now_mono)},
+                    },
+                )
+            if self.readonly_leases.get(env_id):
+                return (
+                    False,
+                    "conflict",
+                    "ENV_VERIFYING",
+                    {
+                        "message": f"工作区 '{env_id}' 正在执行只读巡检核验",
+                        "extra": {"env_id": env_id},
+                    },
+                )
+            if avail == "busy_implicit":
+                return (
+                    False,
+                    "conflict",
+                    "ENV_BUSY_IMPLICIT",
+                    {
+                        "message": f"工作区 '{env_id}' 存在单客户端直连活跃会话",
+                        "extra": {"env_id": env_id},
+                    },
+                )
+            return (True, "fresh", "", {})
+
+        ro_map = self.readonly_leases.get(env_id) or {}
+        if req_lid and req_lid in ro_map:
+            return (True, "renew_existing", "", {})
+        if len(ro_map) >= MAX_READONLY_LEASES_PER_ENV:
+            return (
+                False,
+                "conflict",
+                "TOO_MANY_READONLY_LEASES",
+                {
+                    "message": f"该工作区并发只读巡检连接已达上限 ({MAX_READONLY_LEASES_PER_ENV})",
+                    "extra": {"env_id": env_id, "max_readonly": MAX_READONLY_LEASES_PER_ENV},
+                },
+            )
+        return (True, "fresh", "", {})
 
     def _public_lease_locked(self, env_id: str, now_mono: float) -> dict | None:
         ls = self.exclusive_leases.get(env_id)
@@ -1539,9 +1994,14 @@ class FingerprintManager:
         return out
 
     def _purge_env_agent_state_locked(self, env_id: str, clear_handoff: bool = True) -> str | None:
+        self._bump_epoch_locked(env_id)
         self.exclusive_leases.pop(env_id, None)
         self.readonly_leases.pop(env_id, None)
+        self.implicit_ws_slots.pop(env_id, None)
         self.implicit_presence.pop(env_id, None)
+        for ikey, rec in list(self.claim_idempotency.items()):
+            if rec.get("env_id") == env_id:
+                self.claim_idempotency.pop(ikey, None)
         next_focus_eid: str | None = None
         if clear_handoff:
             was_head = bool(self.handoff_queue and self.handoff_queue[0] == env_id)
@@ -1571,6 +2031,11 @@ class FingerprintManager:
         if env_id not in self.profile_locks:
             self.profile_locks[env_id] = asyncio.Lock()
         return self.profile_locks[env_id]
+
+    def _get_config_lock(self, env_id: str) -> asyncio.Lock:
+        if env_id not in self.config_locks:
+            self.config_locks[env_id] = asyncio.Lock()
+        return self.config_locks[env_id]
 
     def find_profile(self, env_id: str) -> dict | None:
         for prof in self.state.get("profiles", []):
@@ -1620,7 +2085,7 @@ class FingerprintManager:
                         "timezone": DEFAULT_TIMEZONE,
                         "proxy": "",
                         "notes": "默认持久化工作区",
-                        "user_data_dir": "/profile",
+                        "user_data_dir": str(PROFILE_ROOT),
                         "cdp_port": 19201,
                         "auto_start": True,
                         "created_at": now,
@@ -1730,9 +2195,10 @@ class FingerprintManager:
         if not rt or rt.proc.returncode is not None:
             return False
         pid = rt.proc.pid
+        eff_retry = retry_sec if Path("/tmp/.X11-unix").exists() else 0.0
 
         def _focus():
-            deadline = time.monotonic() + max(0.0, retry_sec)
+            deadline = time.monotonic() + max(0.0, eff_retry)
             wids: list[str] = []
             while True:
                 res = subprocess.run(
@@ -1825,156 +2291,220 @@ class FingerprintManager:
         log(f"工作区 {env_id} 浏览器进程已退出 (pid={rt.proc.pid}, code={code})，容器保持运行")
         if rt.relay is not None:
             await rt.relay.stop()
-        if self.runtimes.get(env_id) is rt:
-            self.runtimes.pop(env_id, None)
+        async with self.state_lock:
+            if self.runtimes.get(env_id) is rt:
+                self.runtimes.pop(env_id, None)
+                self._bump_epoch_locked(env_id)
+
+    async def _start_profile_locked(self, env_id: str, focus_window: bool = False, from_agent: bool = False) -> dict:
+        async with self.state_lock:
+            prof_ref = self.find_profile(env_id)
+            if not prof_ref:
+                raise KeyError(f"工作区 '{env_id}' 不存在")
+            prof_snap = dict(prof_ref)
+            head_handoff = self.handoff_queue[0] if self.handoff_queue else None
+        if from_agent and head_handoff and head_handoff != env_id:
+            focus_window = False
+
+        rt = self.runtimes.get(env_id)
+        if rt and rt.proc.returncode is None:
+            ready, _ = await self._probe_cdp(prof_snap["cdp_port"])
+            if ready:
+                if focus_window:
+                    await self.focus_profile_window(env_id)
+                async with self.state_lock:
+                    latest_prof = self.find_profile(env_id)
+                    if not latest_prof:
+                        raise KeyError(f"工作区 '{env_id}' 不存在")
+                    return latest_prof
+
+        user_data_dir = Path(prof_snap["user_data_dir"])
+        _sanitize_profile_before_launch(user_data_dir, prof_snap)
+
+        proxy_url = (prof_snap.get("proxy") or "").strip()
+        relay: LocalProxyRelay | None = None
+        relay_port = int(prof_snap["cdp_port"]) + 1000
+        if proxy_url:
+            relay = LocalProxyRelay(
+                relay_port,
+                proxy_url,
+                config_path=SINGBOX_TMP_DIR / f"fp-sb-{env_id}.json",
+            )
+            await relay.start()
+
+        cmd = [
+            CHROME_BIN,
+            "--hide-crash-restore-bubble",
+            "--no-sandbox",
+            f"--fingerprint={prof_snap['seed']}",
+            f"--fingerprint-platform={prof_snap['platform']}",
+            "--fingerprint-brand=Chrome",
+            f"--lang={prof_snap['lang']}",
+            f"--timezone={prof_snap['timezone']}",
+            "--enable-unsafe-swiftshader",
+            "--use-gl=angle",
+            f"--use-angle={GL_BACKEND}",
+            "--ignore-gpu-blocklist",
+            "--disable-backgrounding-occluded-windows",
+            "--disable-renderer-backgrounding",
+            "--disable-background-timer-throttling",
+            "--start-maximized",
+            "--remote-debugging-address=127.0.0.1",
+            f"--remote-debugging-port={prof_snap['cdp_port']}",
+            f"--user-data-dir={prof_snap['user_data_dir']}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ]
+        if relay is not None:
+            cmd.append(f"--proxy-server=http://127.0.0.1:{relay_port}")
+            cmd.append("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE ::1")
+        cmd.append("about:blank")
+
+        proc: asyncio.subprocess.Process | None = None
+        try:
+            log_path = SINGBOX_TMP_DIR / f"chrome-{env_id}.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_fh = open(log_path, "w", encoding="utf-8", errors="replace")
+            child_env = {
+                k: v
+                for k, v in os.environ.items()
+                if k not in ("ADMIN_PASSWORD", "MANAGER_INTERNAL_TOKEN", "CDP_TOKEN", "VNC_PASSWORD", "VNC_PW", "RDP_PASSWORD")
+            }
+            child_env["DISPLAY"] = ":99"
+            child_env["TZ"] = prof_snap["timezone"]
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdout=log_fh,
+                    stderr=asyncio.subprocess.STDOUT,
+                    env=child_env,
+                )
+            finally:
+                log_fh.close()
+
+            rt = ProfileRuntime(
+                env_id,
+                proc,
+                relay,
+                proxy_url,
+                prof_snap.get("color", "blue"),
+                launched_seed=int(prof_snap["seed"]),
+                launched_platform=str(prof_snap["platform"]),
+                launched_lang=str(prof_snap["lang"]),
+                launched_timezone=str(prof_snap["timezone"]),
+            )
+            async with self.state_lock:
+                self.runtimes[env_id] = rt
+            asyncio.create_task(self._watch_process(env_id, rt))
+
+            deadline = time.monotonic() + 18.0
+            ready = False
+            while time.monotonic() < deadline:
+                if proc.returncode is not None:
+                    raise RuntimeError(f"工作区 {env_id} 启动失败，退出码={proc.returncode}")
+                ready, _ = await self._probe_cdp(prof_snap["cdp_port"])
+                if ready:
+                    break
+                await asyncio.sleep(0.25)
+
+            if not ready:
+                raise RuntimeError(f"工作区 {env_id} CDP 端口 {prof_snap['cdp_port']} 就绪超时")
+        except Exception:
+            if proc is not None and proc.returncode is None:
+                try:
+                    proc.kill()
+                    await proc.wait()
+                except Exception:
+                    pass
+            if relay is not None:
+                await relay.stop()
+            async with self.state_lock:
+                if self.runtimes.get(env_id) is rt:
+                    self.runtimes.pop(env_id, None)
+            raise
+
+        log(
+            f"工作区 {env_id} 已启动 (pid={proc.pid}, cdp={prof_snap['cdp_port']}, "
+            f"seed={prof_snap['seed']}, proxy={bool(proxy_url)})"
+        )
+        async with self.state_lock:
+            latest_prof = self.find_profile(env_id)
+        if not latest_prof:
+            raise KeyError(f"工作区 '{env_id}' 不存在")
+        return latest_prof
+
+    async def _post_start_focus(self, env_id: str, focus_window: bool, from_agent: bool) -> None:
+        async with self.state_lock:
+            cur_head = self.handoff_queue[0] if self.handoff_queue else None
+        if from_agent and cur_head and cur_head != env_id:
+            focus_window = False
+        if cur_head == env_id:
+            await self.focus_profile_window(env_id)
+            await self._sync_handoff_x11(focus_head=True)
+        elif focus_window:
+            if Path("/tmp/.X11-unix").exists():
+                await asyncio.sleep(0.25)
+            await self.focus_profile_window(env_id)
+        elif cur_head and cur_head != env_id:
+            asyncio.create_task(self._guard_handoff_focus_after_bg_launch(env_id))
+
+    async def _stop_profile_locked(self, env_id: str, preserve_lease: bool = False) -> str | None:
+        rt = self.runtimes.get(env_id)
+        if rt:
+            if rt.proc.returncode is None:
+                try:
+                    rt.proc.terminate()
+                    await asyncio.wait_for(rt.proc.wait(), timeout=6.0)
+                except asyncio.TimeoutError:
+                    try:
+                        rt.proc.kill()
+                        await rt.proc.wait()
+                    except Exception:
+                        pass
+                except ProcessLookupError:
+                    pass
+            if rt.relay is not None:
+                await rt.relay.stop()
+            log(f"工作区 {env_id} 已停止")
+
+        next_focus: str | None = None
+        async with self.state_lock:
+            if self.runtimes.get(env_id) is rt:
+                self.runtimes.pop(env_id, None)
+            self._bump_epoch_locked(env_id)
+            if not preserve_lease:
+                next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+                self.ws_stats.pop(env_id, None)
+        return next_focus
 
     async def start_profile(self, env_id: str, focus_window: bool = False, from_agent: bool = False) -> dict:
         lock = self._get_profile_lock(env_id)
         async with lock:
-            prof = self.find_profile(env_id)
-            if not prof:
-                raise KeyError(f"工作区 '{env_id}' 不存在")
-
-            async with self.state_lock:
-                head_handoff = self.handoff_queue[0] if self.handoff_queue else None
-            if from_agent and head_handoff and head_handoff != env_id:
-                focus_window = False
-
-            rt = self.runtimes.get(env_id)
-            if rt and rt.proc.returncode is None:
-                ready, _ = await self._probe_cdp(prof["cdp_port"])
-                if ready:
-                    if focus_window:
-                        await self.focus_profile_window(env_id)
-                    return prof
-
-            user_data_dir = Path(prof["user_data_dir"])
-            _sanitize_profile_before_launch(user_data_dir, prof)
-
-            proxy_url = (prof.get("proxy") or "").strip()
-            relay: LocalProxyRelay | None = None
-            relay_port = int(prof["cdp_port"]) + 1000
-            if proxy_url:
-                relay = LocalProxyRelay(
-                    relay_port,
-                    proxy_url,
-                    config_path=SINGBOX_TMP_DIR / f"fp-sb-{env_id}.json",
-                )
-                await relay.start()
-
-            cmd = [
-                CHROME_BIN,
-                "--hide-crash-restore-bubble",
-                "--no-sandbox",
-                f"--fingerprint={prof['seed']}",
-                f"--fingerprint-platform={prof['platform']}",
-                "--fingerprint-brand=Chrome",
-                f"--lang={prof['lang']}",
-                f"--timezone={prof['timezone']}",
-                "--enable-unsafe-swiftshader",
-                "--use-gl=angle",
-                f"--use-angle={GL_BACKEND}",
-                "--ignore-gpu-blocklist",
-                "--disable-backgrounding-occluded-windows",
-                "--disable-renderer-backgrounding",
-                "--disable-background-timer-throttling",
-                "--start-maximized",
-                "--remote-debugging-address=127.0.0.1",
-                f"--remote-debugging-port={prof['cdp_port']}",
-                f"--user-data-dir={prof['user_data_dir']}",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-            ]
-            if relay is not None:
-                cmd.append(f"--proxy-server=http://127.0.0.1:{relay_port}")
-                cmd.append("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE ::1")
-            cmd.append("about:blank")
-
-            proc: asyncio.subprocess.Process | None = None
-            try:
-                log_fh = open(f"/tmp/chrome-{env_id}.log", "w", encoding="utf-8", errors="replace")
-                try:
-                    proc = await asyncio.create_subprocess_exec(
-                        *cmd,
-                        stdout=log_fh,
-                        stderr=asyncio.subprocess.STDOUT,
-                        env={**os.environ, "DISPLAY": ":99", "TZ": prof["timezone"]},
-                    )
-                finally:
-                    log_fh.close()
-
-                rt = ProfileRuntime(env_id, proc, relay, proxy_url, prof.get("color", "blue"))
-                self.runtimes[env_id] = rt
-                asyncio.create_task(self._watch_process(env_id, rt))
-
-                deadline = time.monotonic() + 18.0
-                ready = False
-                while time.monotonic() < deadline:
-                    if proc.returncode is not None:
-                        raise RuntimeError(f"工作区 {env_id} 启动失败，退出码={proc.returncode}")
-                    ready, _ = await self._probe_cdp(prof["cdp_port"])
-                    if ready:
-                        break
-                    await asyncio.sleep(0.25)
-
-                if not ready:
-                    raise RuntimeError(f"工作区 {env_id} CDP 端口 {prof['cdp_port']} 就绪超时")
-            except Exception:
-                if proc is not None and proc.returncode is None:
-                    try:
-                        proc.kill()
-                        await proc.wait()
-                    except Exception:
-                        pass
-                if relay is not None:
-                    await relay.stop()
-                self.runtimes.pop(env_id, None)
-                raise
-
-            log(f"工作区 {env_id} 已启动 (pid={proc.pid}, cdp={prof['cdp_port']}, seed={prof['seed']}, proxy={bool(proxy_url)})")
-            if focus_window:
-                await asyncio.sleep(0.25)
-                await self.focus_profile_window(env_id)
-            else:
-                async with self.state_lock:
-                    cur_head = self.handoff_queue[0] if self.handoff_queue else None
-                if cur_head and cur_head != env_id:
-                    asyncio.create_task(self._guard_handoff_focus_after_bg_launch(env_id))
-            return prof
+            prof = await self._start_profile_locked(env_id, focus_window=False, from_agent=from_agent)
+        await self._post_start_focus(env_id, focus_window=focus_window, from_agent=from_agent)
+        return prof
 
     async def stop_profile(self, env_id: str, preserve_lease: bool = False) -> None:
         lock = self._get_profile_lock(env_id)
         async with lock:
-            rt = self.runtimes.get(env_id)
-            if rt:
-                if rt.proc.returncode is None:
-                    try:
-                        rt.proc.terminate()
-                        await asyncio.wait_for(rt.proc.wait(), timeout=6.0)
-                    except asyncio.TimeoutError:
-                        rt.proc.kill()
-                        await rt.proc.wait()
-                    except ProcessLookupError:
-                        pass
-                if rt.relay is not None:
-                    await rt.relay.stop()
-                self.runtimes.pop(env_id, None)
-                log(f"工作区 {env_id} 已停止")
-
-        next_focus: str | None = None
-        if not preserve_lease:
-            async with self.state_lock:
-                next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
-                self.ws_stats.pop(env_id, None)
+            next_focus = await self._stop_profile_locked(env_id, preserve_lease=preserve_lease)
         if next_focus:
             await self.focus_profile_window(next_focus)
         if not preserve_lease:
             await self._sync_handoff_x11(focus_head=bool(next_focus))
 
     async def restart_profile(self, env_id: str, from_agent: bool = False, preserve_lease: bool = False) -> dict:
-        await self.stop_profile(env_id, preserve_lease=preserve_lease)
-        return await self.start_profile(env_id, focus_window=(not from_agent), from_agent=from_agent)
+        lock = self._get_profile_lock(env_id)
+        async with lock:
+            next_focus = await self._stop_profile_locked(env_id, preserve_lease=preserve_lease)
+            started = await self._start_profile_locked(env_id, focus_window=False, from_agent=from_agent)
+        if next_focus:
+            await self.focus_profile_window(next_focus)
+        if not preserve_lease:
+            await self._sync_handoff_x11(focus_head=bool(next_focus))
+        await self._post_start_focus(env_id, focus_window=(not from_agent), from_agent=from_agent)
+        return started
 
     async def open_panel_window(self) -> bool:
         def _run():
@@ -1982,6 +2512,33 @@ class FingerprintManager:
             return True
 
         return await asyncio.to_thread(_run)
+
+    @staticmethod
+    def _compute_proxy_runtime_status(prof: dict, rt: ProfileRuntime | None, running: bool) -> tuple[str, bool, str, str]:
+        """Returns (proxy_apply_status, needs_restart, applied_proxy_masked, proxy_error)."""
+        desired_proxy = (prof.get("proxy") or "").strip()
+        if not running or rt is None:
+            status = "configured" if desired_proxy else "direct"
+            return status, False, "", ""
+
+        launched_proxy = (rt.launched_proxy or "").strip()
+        applied_masked = mask_proxy_url(launched_proxy) if launched_proxy else ""
+        fp_changed = bool(
+            (rt.launched_seed is not None and int(prof.get("seed", 0)) != rt.launched_seed)
+            or (rt.launched_platform and str(prof.get("platform", "")) != rt.launched_platform)
+            or (rt.launched_lang and str(prof.get("lang", "")) != rt.launched_lang)
+            or (rt.launched_timezone and str(prof.get("timezone", "")) != rt.launched_timezone)
+        )
+        proxy_mismatch = (desired_proxy != launched_proxy)
+        needs_restart = bool(proxy_mismatch or fp_changed)
+
+        if rt.relay is not None and not rt.relay.is_alive():
+            return "relay_error", needs_restart, applied_masked, (rt.relay.last_error or "本地代理中继异常退出")
+        if proxy_mismatch:
+            return "pending_restart", True, applied_masked, ""
+        if desired_proxy and rt.relay is not None and rt.relay.is_alive() and launched_proxy == desired_proxy:
+            return "applied", needs_restart, applied_masked, ""
+        return "direct", needs_restart, "", ""
 
     async def serialize_profile(self, prof: dict, active_id: str, include_tabs: bool = False) -> dict:
         eid = prof["id"]
@@ -1994,10 +2551,9 @@ class FingerprintManager:
             cdp_ready, tabs_list = await self._probe_cdp_tabs(prof["cdp_port"])
             tabs_count = len(tabs_list)
         saved_proxy = (prof.get("proxy") or "").strip()
-        needs_restart = False
-        if running and rt is not None:
-            if bool(saved_proxy) != bool(rt.launched_proxy):
-                needs_restart = True
+        proxy_apply_status, needs_restart, applied_proxy_masked, proxy_error = self._compute_proxy_runtime_status(
+            prof, rt, running
+        )
         agent_enabled = bool(prof.get("agent_enabled", False))
 
         async with self.state_lock:
@@ -2019,8 +2575,11 @@ class FingerprintManager:
             "lang": prof["lang"],
             "timezone": prof["timezone"],
             "proxy_masked": mask_proxy_url(saved_proxy),
+            "applied_proxy_masked": applied_proxy_masked,
             "proxy_configured": bool(saved_proxy),
             "has_proxy": bool(saved_proxy),
+            "proxy_apply_status": proxy_apply_status,
+            "proxy_error": proxy_error,
             "protected": (eid == "env-01"),
             "notes": prof.get("notes", ""),
             "user_data_dir": prof["user_data_dir"],
@@ -2043,29 +2602,63 @@ class FingerprintManager:
             out["tabs"] = tabs_list
         return out
 
+    async def serialize_decor_state(self) -> dict:
+        async with self.state_lock:
+            now_mono = time.monotonic()
+            self._sweep_expired_locked(now_mono)
+            head_id = self.handoff_queue[0] if self.handoff_queue else None
+            h_queue = list(self.handoff_queue)
+            out = []
+            for prof in self.state.get("profiles", []):
+                eid = prof["id"]
+                rt = self.runtimes.get(eid)
+                running = rt is not None and rt.proc.returncode is None
+                out.append({
+                    "id": eid,
+                    "name": prof["name"],
+                    "color": prof.get("color", "blue"),
+                    "color_hex": resolve_color_hex(prof.get("color")),
+                    "agent_enabled": bool(prof.get("agent_enabled", False)),
+                    "user_data_dir": prof["user_data_dir"],
+                    "running": running,
+                    "pid": rt.proc.pid if running and rt else None,
+                    "availability": self._compute_availability_locked(eid, now_mono),
+                    "lease": self._public_lease_locked(eid, now_mono),
+                    "handoff": self._public_handoff_locked(eid),
+                })
+        return {
+            "ok": True,
+            "handoff_head_id": head_id,
+            "handoff_queue": h_queue,
+            "profiles": out,
+        }
+
     async def serialize_profiles(self) -> dict:
         async with self.state_lock:
             active_id = self.state.get("agent_active_id") or ""
             head_id = self.handoff_queue[0] if self.handoff_queue else None
             h_queue = list(self.handoff_queue)
-            profs_raw = list(self.state.get("profiles", []))
+            profs_raw = [dict(p) for p in self.state.get("profiles", [])]
         out = []
         for prof in profs_raw:
             out.append(await self.serialize_profile(prof, active_id))
+        palette_out = [{"key": k, "label": lbl, "hex": hx} for k, lbl, hx in PALETTE_LIST]
         return {
             "agent_active_id": active_id or None,
             "handoff_head_id": head_id,
             "handoff_queue": h_queue,
             "public_gateway_url": PUBLIC_GATEWAY_URL,
+            "palette": palette_out,
             "profiles": out,
         }
 
     async def agent_list_profiles(self) -> dict:
-        active_id = self.state.get("agent_active_id") or ""
+        async with self.state_lock:
+            active_id = self.state.get("agent_active_id") or ""
+            auth_profs = [dict(p) for p in self.state.get("profiles", []) if p.get("agent_enabled", False)]
         out = []
-        for prof in self.state.get("profiles", []):
-            if prof.get("agent_enabled", False):
-                out.append(await self.serialize_profile(prof, active_id))
+        for prof in auth_profs:
+            out.append(await self.serialize_profile(prof, active_id))
         summary = {
             "authorized": len(out),
             "running": sum(1 for p in out if p.get("running")),
@@ -2084,7 +2677,7 @@ class FingerprintManager:
 
     async def agent_get_profile(self, env_id: str) -> dict:
         async with self.state_lock:
-            prof = self._require_agent_profile_locked(env_id)
+            prof = dict(self._require_agent_profile_locked(env_id))
             active_id = self.state.get("agent_active_id") or ""
         return await self.serialize_profile(prof, active_id, include_tabs=True)
 
@@ -2103,42 +2696,69 @@ class FingerprintManager:
         await self.focus_profile_window(env_id)
         return {"ok": True, "env_id": env_id, "tab": tab}
 
+    @staticmethod
+    def _validate_lang_and_tz(lang_raw: str, tz_raw: str) -> tuple[str, str]:
+        lang_val = lang_raw.strip()
+        tz_val = tz_raw.strip()
+        if not lang_val or len(lang_val) > 32 or any(c in lang_val for c in (" ", "\t", "\r", "\n", ";", "\x00")):
+            raise ValueError("语言参数格式无效")
+        if not tz_val or len(tz_val) > 64 or any(c in tz_val for c in (" ", "\t", "\r", "\n", "\x00")):
+            raise ValueError("时区参数格式无效")
+        return lang_val, tz_val
+
     async def create_profile(self, payload: dict) -> dict:
+        if not isinstance(payload, dict):
+            raise ValueError("请求体必须为 JSON 对象")
+        raw_id = (payload.get("id") or "").strip().lower()
+        if raw_id and not ENV_ID_RE.match(raw_id):
+            raise ValueError("工作区 ID 仅允许小写字母、数字、连字符和下划线（1-32 位）")
+
+        seed_raw = payload.get("seed")
+        if isinstance(seed_raw, bool):
+            raise ValueError("Seed 必须为正整数")
+        if seed_raw in (None, "", 0, "0"):
+            seed = secrets.randbelow(899_999_999) + 100_000_000
+        else:
+            try:
+                seed = int(seed_raw)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Seed 必须为正整数") from exc
+            if seed <= 0 or seed > 2_147_483_647:
+                raise ValueError("Seed 必须为 1 ~ 2147483647 之间的正整数")
+
+        platform = str(payload.get("platform") if payload.get("platform") is not None else DEFAULT_PLATFORM).strip().lower()
+        if platform not in ALLOWED_PLATFORMS:
+            raise ValueError("platform 仅支持 windows / macos / linux")
+
+        lang_in = str(payload.get("lang") if payload.get("lang") is not None else DEFAULT_LANG) or DEFAULT_LANG
+        tz_in = str(payload.get("timezone") if payload.get("timezone") is not None else DEFAULT_TIMEZONE) or DEFAULT_TIMEZONE
+        lang, tz = self._validate_lang_and_tz(lang_in, tz_in)
+
+        proxy_raw = payload.get("proxy")
+        if proxy_raw is not None and not isinstance(proxy_raw, str):
+            raise ValueError("proxy 必须为字符串")
+        proxy = (proxy_raw or "").strip()
+        if proxy:
+            await SingBoxRelay.probe_ephemeral_startup(proxy)
+
+        notes = str(payload.get("notes") or "").strip()
+        auto_start = bool(payload.get("auto_start", False))
+        agent_enabled = bool(payload.get("agent_enabled", False))
+
         async with self.state_lock:
-            env_id = (payload.get("id") or "").strip().lower() or self._next_env_id()
+            env_id = raw_id or self._next_env_id()
             if not ENV_ID_RE.match(env_id):
                 raise ValueError("工作区 ID 仅允许小写字母、数字、连字符和下划线（1-32 位）")
             if self.find_profile(env_id):
                 raise ValueError(f"工作区 ID '{env_id}' 已存在")
 
             short_num = env_id[4:] if env_id.startswith("env-") else env_id
-            name = (payload.get("name") or "").strip() or f"工作区 {short_num}"
-            seed_raw = payload.get("seed")
-            if seed_raw in (None, "", 0, "0"):
-                seed = secrets.randbelow(899_999_999) + 100_000_000
-            else:
-                seed = int(seed_raw)
-                if seed <= 0:
-                    raise ValueError("Seed 必须为正整数")
-
-            platform = (payload.get("platform") or DEFAULT_PLATFORM).strip().lower()
-            if platform not in ALLOWED_PLATFORMS:
-                raise ValueError("platform 仅支持 windows / macos / linux")
-
-            lang = (payload.get("lang") or DEFAULT_LANG).strip() or DEFAULT_LANG
-            tz = (payload.get("timezone") or DEFAULT_TIMEZONE).strip() or DEFAULT_TIMEZONE
-            proxy = (payload.get("proxy") or "").strip()
-            if proxy:
-                parse_proxy_url(proxy)
-
-            notes = (payload.get("notes") or "").strip()
-            auto_start = bool(payload.get("auto_start", False))
-            agent_enabled = bool(payload.get("agent_enabled", False))
+            name = str(payload.get("name") or "").strip() or f"工作区 {short_num}"
             cdp_port = self._allocate_cdp_port()
             user_data_dir = str(ENVS_DIR / env_id)
             Path(user_data_dir).mkdir(parents=True, exist_ok=True)
-
             color = normalize_color(payload.get("color"), len(self.state["profiles"]))
+
             prof = {
                 "id": env_id,
                 "name": name,
@@ -2164,94 +2784,202 @@ class FingerprintManager:
         return prof
 
     async def update_profile(self, env_id: str, payload: dict) -> dict:
-        next_focus: str | None = None
-        proxy_changed = False
-        applied_proxy = ""
-        async with self.state_lock:
-            prof = self.find_profile(env_id)
-            if not prof:
-                raise KeyError(f"工作区 '{env_id}' 不存在")
-            if "name" in payload and (payload["name"] or "").strip():
-                prof["name"] = payload["name"].strip()
-            if "color" in payload and payload["color"] is not None:
-                prof["color"] = normalize_color(str(payload["color"]), 0)
-            if "agent_enabled" in payload:
-                was_enabled = bool(prof.get("agent_enabled", False))
-                new_enabled = bool(payload["agent_enabled"])
-                prof["agent_enabled"] = new_enabled
-                if was_enabled and not new_enabled:
-                    next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
-            if "seed" in payload and payload["seed"] not in (None, ""):
-                seed = int(payload["seed"])
-                if seed <= 0:
+        if not isinstance(payload, dict):
+            raise ValueError("请求体必须为 JSON 对象")
+
+        cfg_lock = self._get_config_lock(env_id)
+        async with cfg_lock:
+            async with self.state_lock:
+                now_mono = time.monotonic()
+                self._sweep_expired_locked(now_mono)
+                prof_cur = self.find_profile(env_id)
+                if not prof_cur:
+                    raise KeyError(f"工作区 '{env_id}' 不存在")
+                old_prof = dict(prof_cur)
+                has_active_lease = bool(env_id in self.exclusive_leases or self.readonly_leases.get(env_id))
+
+            # Full-field transactional pre-validation (ZERO mutation before every field passes!)
+            staged: dict = {}
+
+            if "name" in payload:
+                if not isinstance(payload["name"], str) or not payload["name"].strip():
+                    raise ValueError("环境名称不能为空")
+                staged["name"] = payload["name"].strip()
+
+            if "color" in payload:
+                if payload["color"] is None or not str(payload["color"]).strip():
+                    raise ValueError("颜色标识不能为空")
+                staged["color"] = normalize_color(str(payload["color"]), 0)
+
+            if "seed" in payload:
+                raw_seed = payload["seed"]
+                if isinstance(raw_seed, bool) or raw_seed in (None, ""):
                     raise ValueError("Seed 必须为正整数")
-                prof["seed"] = seed
-            if "platform" in payload and payload["platform"]:
-                plat = str(payload["platform"]).strip().lower()
+                try:
+                    seed_val = int(raw_seed)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("Seed 必须为正整数") from exc
+                if seed_val <= 0 or seed_val > 2_147_483_647:
+                    raise ValueError("Seed 必须为 1 ~ 2147483647 之间的正整数")
+                staged["seed"] = seed_val
+
+            if "platform" in payload:
+                plat = str(payload["platform"] or "").strip().lower()
                 if plat not in ALLOWED_PLATFORMS:
                     raise ValueError("platform 仅支持 windows / macos / linux")
-                prof["platform"] = plat
-            if "lang" in payload and (payload["lang"] or "").strip():
-                prof["lang"] = payload["lang"].strip()
-            if "timezone" in payload and (payload["timezone"] or "").strip():
-                prof["timezone"] = payload["timezone"].strip()
-            if "notes" in payload and payload["notes"] is not None:
-                prof["notes"] = str(payload["notes"]).strip()
+                staged["platform"] = plat
+
+            if "lang" in payload:
+                if not isinstance(payload["lang"], str):
+                    raise ValueError("语言参数必须为字符串")
+                lang_val, _ = self._validate_lang_and_tz(payload["lang"], old_prof.get("timezone") or DEFAULT_TIMEZONE)
+                staged["lang"] = lang_val
+
+            if "timezone" in payload:
+                if not isinstance(payload["timezone"], str):
+                    raise ValueError("时区参数必须为字符串")
+                _, tz_val = self._validate_lang_and_tz(old_prof.get("lang") or DEFAULT_LANG, payload["timezone"])
+                staged["timezone"] = tz_val
+
+            if "notes" in payload:
+                if payload["notes"] is None or not isinstance(payload["notes"], str):
+                    raise ValueError("备注必须为字符串")
+                staged["notes"] = payload["notes"].strip()
+
             if "auto_start" in payload:
-                prof["auto_start"] = bool(payload["auto_start"])
-            if "proxy" in payload and payload["proxy"] is not None:
-                new_proxy = str(payload["proxy"]).strip()
-                old_proxy = (prof.get("proxy") or "").strip()
+                if not isinstance(payload["auto_start"], bool):
+                    staged["auto_start"] = bool(payload["auto_start"])
+                else:
+                    staged["auto_start"] = payload["auto_start"]
+
+            if "agent_enabled" in payload:
+                staged["agent_enabled"] = bool(payload["agent_enabled"])
+
+            want_immediate_restart = bool(payload.get("apply_immediately", False))
+            will_remain_agent_enabled = staged.get("agent_enabled", bool(old_prof.get("agent_enabled", False)))
+            if want_immediate_restart and has_active_lease and will_remain_agent_enabled and not payload.get("force"):
+                raise LockedError(
+                    f"工作区 '{env_id}' 当前正被 Agent 租约占用，无法立即重启中断任务；可先保存待重启生效或强制释放租约",
+                    "ENV_LEASED",
+                    {"env_id": env_id},
+                )
+
+            old_proxy = (old_prof.get("proxy") or "").strip()
+            rt_peek = self.runtimes.get(env_id)
+            relay_unhealthy = bool(
+                rt_peek and rt_peek.proc.returncode is None and rt_peek.relay is not None and not rt_peek.relay.is_alive()
+            )
+            if "proxy" in payload:
+                if payload["proxy"] is None:
+                    new_proxy = ""
+                elif isinstance(payload["proxy"], str):
+                    new_proxy = payload["proxy"].strip()
+                else:
+                    raise ValueError("proxy 必须为字符串")
+
                 if old_proxy and new_proxy == mask_proxy_url(old_proxy):
                     new_proxy = old_proxy
-                elif new_proxy:
-                    parse_proxy_url(new_proxy)
-                if new_proxy != old_proxy:
-                    prof["proxy"] = new_proxy
-                    proxy_changed = True
-                    applied_proxy = new_proxy
-            self._reconcile_agent_active()
-            self.save_state_sync()
 
-        if proxy_changed:
-            lock = self._get_profile_lock(env_id)
-            async with lock:
-                rt = self.runtimes.get(env_id)
-                if rt and rt.proc.returncode is None and rt.relay is not None:
-                    if applied_proxy:
-                        await rt.relay.update_upstream(applied_proxy)
-                        rt.launched_proxy = applied_proxy
-                        log(f"工作区 {env_id} 代理出口已平滑热切换 ({mask_proxy_url(applied_proxy)})")
-                    else:
-                        await rt.relay.stop()
-                        rt.relay = None
-                        log(f"工作区 {env_id} 本地代理中继已停止，重启后恢复本机直连")
+                if new_proxy and (new_proxy != old_proxy or relay_unhealthy):
+                    await SingBoxRelay.probe_ephemeral_startup(new_proxy)
+                staged["proxy"] = new_proxy
 
-        if next_focus:
-            await self.focus_profile_window(next_focus)
-        if "agent_enabled" in payload:
-            await self._sync_handoff_x11(focus_head=bool(next_focus))
-        return prof
+            next_focus: str | None = None
+            need_runtime_lock = bool(
+                want_immediate_restart
+                or (
+                    "proxy" in staged
+                    and staged["proxy"] != ""
+                    and rt_peek is not None
+                    and rt_peek.proc.returncode is None
+                    and rt_peek.relay is not None
+                    and rt_peek.launched_proxy
+                    and (staged["proxy"] != rt_peek.launched_proxy or not rt_peek.relay.is_alive())
+                )
+            )
+
+            if need_runtime_lock:
+                prof_lock = self._get_profile_lock(env_id)
+                async with prof_lock:
+                    rt = self.runtimes.get(env_id)
+                    running = rt is not None and rt.proc.returncode is None
+                    if (
+                        running
+                        and not want_immediate_restart
+                        and rt is not None
+                        and rt.relay is not None
+                        and rt.launched_proxy
+                        and "proxy" in staged
+                        and staged["proxy"] != ""
+                        and (staged["proxy"] != rt.launched_proxy or not rt.relay.is_alive())
+                    ):
+                        prev_launched = rt.launched_proxy
+                        await rt.relay.switch_upstream_with_rollback(
+                            staged["proxy"],
+                            fallback_proxy_url=prev_launched,
+                        )
+                        rt.launched_proxy = staged["proxy"]
+                        log(f"工作区 {env_id} 代理节点已平滑热切换 ({mask_proxy_url(staged['proxy'])})")
+
+                    async with self.state_lock:
+                        prof = self.find_profile(env_id)
+                        if not prof:
+                            raise KeyError(f"工作区 '{env_id}' 不存在")
+                        was_enabled = bool(prof.get("agent_enabled", False))
+                        prof.update(staged)
+                        if was_enabled and not bool(prof.get("agent_enabled", False)):
+                            next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+                        self._reconcile_agent_active()
+                        self.save_state_sync()
+
+                    if want_immediate_restart and running:
+                        await self._stop_profile_locked(env_id, preserve_lease=(not bool(next_focus)))
+                        prof = await self._start_profile_locked(env_id, focus_window=False, from_agent=False)
+            else:
+                # Note: Direct -> Proxy A or Proxy A -> Direct while running NEVER stops rt.relay here!
+                # Proxy A -> Direct keeps rt.relay alive so Chrome with --proxy-server never loses network,
+                # marking needs_restart=True & proxy_apply_status="pending_restart" until browser restart.
+                async with self.state_lock:
+                    prof = self.find_profile(env_id)
+                    if not prof:
+                        raise KeyError(f"工作区 '{env_id}' 不存在")
+                    was_enabled = bool(prof.get("agent_enabled", False))
+                    prof.update(staged)
+                    if was_enabled and not bool(prof.get("agent_enabled", False)):
+                        next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+                    self._reconcile_agent_active()
+                    self.save_state_sync()
+
+            if next_focus:
+                await self.focus_profile_window(next_focus)
+            if "agent_enabled" in staged:
+                await self._sync_handoff_x11(focus_head=bool(next_focus))
+            return prof
 
     async def delete_profile(self, env_id: str) -> None:
         if env_id == "env-01":
             raise ValueError("默认工作区 env-01 绑定主持久化目录，受保护不可删除")
-        rt = self.runtimes.get(env_id)
-        if rt and rt.proc.returncode is None:
-            await self.stop_profile(env_id)
+        cfg_lock = self._get_config_lock(env_id)
+        prof_lock = self._get_profile_lock(env_id)
         next_focus: str | None = None
-        async with self.state_lock:
-            prof = self.find_profile(env_id)
-            if not prof:
-                raise KeyError(f"工作区 '{env_id}' 不存在")
-            next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
-            self.handoffs.pop(env_id, None)
-            self.handoff_events.pop(env_id, None)
-            self.ws_stats.pop(env_id, None)
-            udir = Path(prof["user_data_dir"]).resolve()
-            self.state["profiles"] = [p for p in self.state["profiles"] if p["id"] != env_id]
-            self._reconcile_agent_active()
-            self.save_state_sync()
+        async with cfg_lock:
+            async with prof_lock:
+                async with self.state_lock:
+                    if not self.find_profile(env_id):
+                        raise KeyError(f"工作区 '{env_id}' 不存在")
+                await self._stop_profile_locked(env_id, preserve_lease=False)
+                async with self.state_lock:
+                    prof = self.find_profile(env_id)
+                    if not prof:
+                        raise KeyError(f"工作区 '{env_id}' 不存在")
+                    next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+                    self.handoffs.pop(env_id, None)
+                    self.handoff_events.pop(env_id, None)
+                    self.ws_stats.pop(env_id, None)
+                    udir = Path(prof["user_data_dir"]).resolve()
+                    self.state["profiles"] = [p for p in self.state["profiles"] if p["id"] != env_id]
+                    self._reconcile_agent_active()
+                    self.save_state_sync()
         envs_root = ENVS_DIR.resolve()
         if envs_root in udir.parents and udir.exists():
             shutil.rmtree(udir, ignore_errors=True)
@@ -2266,6 +2994,7 @@ class FingerprintManager:
         allow_auto_grant: bool = False,
         req_lease_id: str | None = None,
     ) -> dict:
+        req_lid = (req_lease_id or "").strip()
         async with self.state_lock:
             now_mono = time.monotonic()
             self._sweep_expired_locked(now_mono)
@@ -2281,14 +3010,27 @@ class FingerprintManager:
                 if self.handoffs.get(env_id, {}).get("state") == "pending":
                     raise LockedError(f"工作区 '{env_id}' 正等待人工处理，无法切换为默认路由", "ENV_HANDOFF_PENDING", {"env_id": env_id})
                 ex = self.exclusive_leases.get(env_id)
-                if ex and not (req_lease_id and secrets.compare_digest(req_lease_id, ex["lease_id"])):
+                ro_map = self.readonly_leases.get(env_id) or {}
+                if req_lid:
+                    if not (ex and secrets.compare_digest(req_lid, ex["lease_id"])) and req_lid not in ro_map:
+                        raise LockedError("提供的租约已过期或无效，请重新申领", "LEASE_EXPIRED", {"env_id": env_id})
+                if ex and not (req_lid and secrets.compare_digest(req_lid, ex["lease_id"])):
                     raise LockedError(f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定", "ENV_LEASED", {"env_id": env_id, "owner": ex["owner"]})
-                if self.readonly_leases.get(env_id) and not ex:
+                if ro_map and not ex:
                     raise LockedError(f"工作区 '{env_id}' 正在执行只读巡检", "ENV_VERIFYING", {"env_id": env_id})
             self.state["agent_active_id"] = env_id
             self.save_state_sync()
+            snap_epoch = self.state_epochs.get(env_id, 0)
         if auto_start:
             await self.start_profile(env_id, focus_window=False, from_agent=(not allow_auto_grant))
+            if not allow_auto_grant:
+                async with self.state_lock:
+                    self._require_agent_profile_locked(env_id)
+                    if self.handoffs.get(env_id, {}).get("state") == "pending":
+                        raise LockedError(f"工作区 '{env_id}' 正等待人工处理", "ENV_HANDOFF_PENDING", {"env_id": env_id})
+                    if not req_lid and self.state_epochs.get(env_id, 0) != snap_epoch:
+                        if self.exclusive_leases.get(env_id):
+                            raise LockedError(f"工作区 '{env_id}' 已被独占锁定", "ENV_LEASED", {"env_id": env_id})
         return {
             "ok": True,
             "agent_active_id": env_id,
@@ -2370,16 +3112,244 @@ class FingerprintManager:
                         {"env_id": target_id},
                     )
                 effective_mode = "implicit"
+            snap_epoch = self.state_epochs.get(target_id, 0)
 
         started = await self.start_profile(target_id, focus_window=False, from_agent=True)
-        rt = self.runtimes.get(target_id)
+
+        # Bug C: Mandatory post-cold-start re-validation under state_lock (TOCTOU guard)
+        async with self.state_lock:
+            now_after = time.monotonic()
+            self._sweep_expired_locked(now_after)
+            self._require_agent_profile_locked(target_id)
+            if self.handoffs.get(target_id, {}).get("state") == "pending":
+                raise LockedError(
+                    f"工作区 '{target_id}' 正等待人工处理，已冻结一切 CDP 访问与截屏",
+                    "ENV_HANDOFF_PENDING",
+                    {"env_id": target_id, "handoff": self._public_handoff_locked(target_id)},
+                )
+            rt = self.runtimes.get(target_id)
+            if not rt or rt.proc.returncode is not None:
+                raise LockedError(f"工作区 '{target_id}' 已停止运行", "ENV_STOPPED", {"env_id": target_id})
+
+            ex_after = self.exclusive_leases.get(target_id)
+            ro_after = self.readonly_leases.get(target_id) or {}
+            if req_lid:
+                if effective_mode == "exclusive":
+                    if not ex_after or not secrets.compare_digest(req_lid, ex_after["lease_id"]) or ex_after.get("paused_by_handoff"):
+                        raise LockedError("提供的租约已过期或已被释放，请重新申领", "LEASE_EXPIRED", {"env_id": target_id})
+                    if touch:
+                        ex_after["expires_mono"] = now_after + ex_after["ttl_sec"]
+                else:
+                    if req_lid not in ro_after:
+                        raise LockedError("提供的只读租约已过期或已被释放，请重新申领", "LEASE_EXPIRED", {"env_id": target_id})
+                    if touch:
+                        ro_after[req_lid]["expires_mono"] = now_after + ro_after[req_lid]["ttl_sec"]
+            else:
+                if ex_after is not None:
+                    raise LockedError(
+                        f"工作区 '{target_id}' 已被 '{ex_after['owner']}' 独占锁定，拒绝无租约访问",
+                        "ENV_LEASED",
+                        {"env_id": target_id, "owner": ex_after["owner"]},
+                    )
+                if ro_after:
+                    raise LockedError(
+                        f"工作区 '{target_id}' 正在执行只读巡检，拒绝无租约访问",
+                        "ENV_VERIFYING",
+                        {"env_id": target_id},
+                    )
+                if self.state_epochs.get(target_id, 0) != snap_epoch:
+                    raise LockedError(f"工作区 '{target_id}' 状态已变更，请重试连接", "ENV_LOCKED", {"env_id": target_id})
+            pid_out = rt.proc.pid
+
         return {
             "ok": True,
             "env_id": target_id,
             "cdp_port": started["cdp_port"],
-            "pid": rt.proc.pid if rt and rt.proc.returncode is None else None,
+            "pid": pid_out,
             "mode": effective_mode,
         }
+
+    async def agent_ws_acquire(
+        self,
+        env_id: str | None,
+        req_lease_id: str | None = None,
+        conn_id: str | None = None,
+    ) -> dict:
+        req_lid = (req_lease_id or "").strip()
+        cid = (conn_id or "").strip() or ("ws_" + secrets.token_hex(10))
+        reserved_implicit = False
+        target_id = ""
+
+        async with self.state_lock:
+            now_mono = time.monotonic()
+            self._sweep_expired_locked(now_mono)
+            if env_id:
+                self._require_agent_profile_locked(env_id)
+                target_id = env_id
+            else:
+                if self._reconcile_agent_active():
+                    self.save_state_sync()
+                active_id = self.state.get("agent_active_id") or ""
+                prof = self.find_profile(active_id) if active_id else None
+                if not prof or not prof.get("agent_enabled", False):
+                    raise PermissionError("当前没有已授予 Agent 权限的浏览器工作区，请先在工作台开启权限")
+                target_id = active_id
+
+            if self.handoffs.get(target_id, {}).get("state") == "pending":
+                raise LockedError(
+                    f"工作区 '{target_id}' 正等待人工处理，已冻结一切 CDP 访问与截屏",
+                    "ENV_HANDOFF_PENDING",
+                    {"env_id": target_id, "handoff": self._public_handoff_locked(target_id)},
+                )
+
+            ex = self.exclusive_leases.get(target_id)
+            ro_map = self.readonly_leases.get(target_id) or {}
+            snap_epoch = self.state_epochs.get(target_id, 0)
+            if req_lid:
+                if ex and secrets.compare_digest(req_lid, ex["lease_id"]):
+                    if not ex.get("paused_by_handoff"):
+                        ex["expires_mono"] = now_mono + ex["ttl_sec"]
+                    effective_mode = "exclusive"
+                elif req_lid in ro_map:
+                    ro_map[req_lid]["expires_mono"] = now_mono + ro_map[req_lid]["ttl_sec"]
+                    effective_mode = "readonly"
+                else:
+                    raise LockedError(
+                        "提供的租约已过期或无效，请重新申领",
+                        "LEASE_EXPIRED",
+                        {"env_id": target_id},
+                    )
+            else:
+                if ex is not None:
+                    raise LockedError(
+                        f"工作区 '{target_id}' 已被 '{ex['owner']}' 独占锁定，拒绝无租约访问",
+                        "ENV_LEASED",
+                        {"env_id": target_id, "owner": ex["owner"]},
+                    )
+                if ro_map:
+                    raise LockedError(
+                        f"工作区 '{target_id}' 正在执行只读巡检，拒绝无租约访问",
+                        "ENV_VERIFYING",
+                        {"env_id": target_id},
+                    )
+                existing_slot = self.implicit_ws_slots.get(target_id)
+                if existing_slot is not None and existing_slot.get("conn_id") != cid:
+                    raise LockedError(
+                        f"工作区 '{target_id}' 已有活跃的无租约直连连接，拒绝并发写入",
+                        "ENV_BUSY_IMPLICIT",
+                        {"env_id": target_id},
+                    )
+                effective_mode = "implicit"
+                self.implicit_ws_slots[target_id] = {
+                    "conn_id": cid,
+                    "acquired_mono": now_mono,
+                    "last_renew_mono": now_mono,
+                    "acquired_at": utc_now_iso(),
+                    "expires_mono": now_mono + IMPLICIT_WS_TTL_SEC,
+                    "epoch": snap_epoch,
+                }
+                reserved_implicit = True
+
+        try:
+            started = await self.start_profile(target_id, focus_window=False, from_agent=True)
+        except Exception:
+            if reserved_implicit:
+                async with self.state_lock:
+                    cur_slot = self.implicit_ws_slots.get(target_id)
+                    if cur_slot and cur_slot.get("conn_id") == cid:
+                        self.implicit_ws_slots.pop(target_id, None)
+            raise
+
+        # Bug C: Mandatory post-cold-start re-validation under state_lock (with rollback)
+        async with self.state_lock:
+            now_after = time.monotonic()
+            self._sweep_expired_locked(now_after)
+
+            def _rollback_implicit() -> None:
+                if reserved_implicit:
+                    cur_s = self.implicit_ws_slots.get(target_id)
+                    if cur_s and cur_s.get("conn_id") == cid:
+                        self.implicit_ws_slots.pop(target_id, None)
+
+            try:
+                self._require_agent_profile_locked(target_id)
+            except Exception:
+                _rollback_implicit()
+                raise
+
+            if self.handoffs.get(target_id, {}).get("state") == "pending":
+                _rollback_implicit()
+                raise LockedError(
+                    f"工作区 '{target_id}' 正等待人工处理，已冻结一切 CDP 访问与截屏",
+                    "ENV_HANDOFF_PENDING",
+                    {"env_id": target_id, "handoff": self._public_handoff_locked(target_id)},
+                )
+
+            rt = self.runtimes.get(target_id)
+            if not rt or rt.proc.returncode is not None:
+                _rollback_implicit()
+                raise LockedError(f"工作区 '{target_id}' 已停止运行", "ENV_STOPPED", {"env_id": target_id})
+
+            ex_after = self.exclusive_leases.get(target_id)
+            ro_after = self.readonly_leases.get(target_id) or {}
+            if req_lid:
+                if effective_mode == "exclusive":
+                    if not ex_after or not secrets.compare_digest(req_lid, ex_after["lease_id"]) or ex_after.get("paused_by_handoff"):
+                        raise LockedError("提供的租约已过期或已被释放，请重新申领", "LEASE_EXPIRED", {"env_id": target_id})
+                    ex_after["expires_mono"] = now_after + ex_after["ttl_sec"]
+                else:
+                    if req_lid not in ro_after:
+                        raise LockedError("提供的只读租约已过期或已被释放，请重新申领", "LEASE_EXPIRED", {"env_id": target_id})
+                    ro_after[req_lid]["expires_mono"] = now_after + ro_after[req_lid]["ttl_sec"]
+            else:
+                cur_slot = self.implicit_ws_slots.get(target_id)
+                if ex_after is not None:
+                    _rollback_implicit()
+                    raise LockedError(
+                        f"工作区 '{target_id}' 已被 '{ex_after['owner']}' 独占锁定，拒绝无租约访问",
+                        "ENV_LEASED",
+                        {"env_id": target_id, "owner": ex_after["owner"]},
+                    )
+                if ro_after:
+                    _rollback_implicit()
+                    raise LockedError(
+                        f"工作区 '{target_id}' 正在执行只读巡检，拒绝无租约访问",
+                        "ENV_VERIFYING",
+                        {"env_id": target_id},
+                    )
+                if not cur_slot or cur_slot.get("conn_id") != cid or self.state_epochs.get(target_id, 0) != snap_epoch:
+                    _rollback_implicit()
+                    raise LockedError(
+                        f"工作区 '{target_id}' 隐式连接预约在冷启动期间已失效",
+                        "ENV_LOCKED",
+                        {"env_id": target_id},
+                    )
+                cur_slot["expires_mono"] = now_after + IMPLICIT_WS_TTL_SEC
+                cur_slot["last_renew_mono"] = now_after
+            pid_out = rt.proc.pid
+
+        return {
+            "ok": True,
+            "env_id": target_id,
+            "conn_id": cid,
+            "cdp_port": started["cdp_port"],
+            "pid": pid_out,
+            "mode": effective_mode,
+        }
+
+    async def agent_ws_release(self, env_id: str, conn_id: str) -> dict:
+        eid = (env_id or "").strip()
+        cid = (conn_id or "").strip()
+        released = False
+        async with self.state_lock:
+            now_mono = time.monotonic()
+            self._sweep_expired_locked(now_mono)
+            cur_slot = self.implicit_ws_slots.get(eid)
+            if cur_slot and cid and cur_slot.get("conn_id") == cid:
+                self.implicit_ws_slots.pop(eid, None)
+                self.implicit_presence.pop(eid, None)
+                released = True
+        return {"ok": True, "env_id": eid, "conn_id": cid, "released": released}
 
     async def agent_ensure_active(self, req_lease_id: str | None = None) -> dict:
         return await self.agent_authorize_cdp(None, req_lease_id=req_lease_id)
@@ -2387,7 +3357,12 @@ class FingerprintManager:
     async def agent_ensure_running(self, env_id: str, req_lease_id: str | None = None) -> dict:
         return await self.agent_authorize_cdp(env_id, req_lease_id=req_lease_id)
 
-    async def agent_claim_profile(self, env_id: str | None, payload: dict) -> dict:
+    async def agent_claim_profile(
+        self,
+        env_id: str | None,
+        payload: dict,
+        idempotency_key: str | None = None,
+    ) -> dict:
         mode = str(payload.get("mode") or "exclusive").strip().lower()
         if mode not in ("exclusive", "readonly"):
             raise ValueError("mode 仅支持 exclusive 或 readonly")
@@ -2397,10 +3372,14 @@ class FingerprintManager:
         default_ttl = 60 if mode == "readonly" else 120
         try:
             ttl_sec = int(payload.get("ttl_sec") or default_ttl)
-        except Exception:
-            raise ValueError("ttl_sec 必须为整数")
+        except Exception as exc:
+            raise ValueError("ttl_sec 必须为整数") from exc
         ttl_sec = max(15, min(1800, ttl_sec))
         req_lid = str(payload.get("lease_id") or "").strip()
+
+        raw_idem = (idempotency_key or payload.get("request_id") or "").strip()
+        idem_key = raw_idem[:128] if raw_idem else ""
+        idem_tuple = (idem_key, env_id or "*", mode, owner) if idem_key else None
 
         created_fresh = False
         chosen_id = ""
@@ -2410,43 +3389,59 @@ class FingerprintManager:
             now_mono = time.monotonic()
             self._sweep_expired_locked(now_mono)
 
-            if env_id:
-                self._require_agent_profile_locked(env_id)
-                avail = self._compute_availability_locked(env_id, now_mono)
-                if avail == "handoff_pending":
-                    raise LockedError(
-                        f"工作区 '{env_id}' 正等待人工处理，禁止申领租约或截屏",
-                        "ENV_HANDOFF_PENDING",
-                        {"env_id": env_id, "handoff": self._public_handoff_locked(env_id)},
-                    )
-                chosen_id = env_id
-                if mode == "exclusive":
-                    ex = self.exclusive_leases.get(env_id)
-                    if ex is not None:
-                        if req_lid and secrets.compare_digest(req_lid, ex["lease_id"]):
+            # Bug E: Check short-lived claim idempotency table first
+            if idem_tuple is not None and idem_tuple in self.claim_idempotency:
+                prev_rec = self.claim_idempotency[idem_tuple]
+                prev_eid = str(prev_rec.get("env_id") or "")
+                prev_lid = str(prev_rec.get("lease_id") or "")
+                prev_prof = self.find_profile(prev_eid)
+                prev_valid = bool(
+                    prev_prof
+                    and prev_prof.get("agent_enabled", False)
+                    and self.handoffs.get(prev_eid, {}).get("state") != "pending"
+                )
+                matched_ls: dict | None = None
+                if prev_valid:
+                    if mode == "exclusive":
+                        ex_prev = self.exclusive_leases.get(prev_eid)
+                        if ex_prev and ex_prev.get("lease_id") == prev_lid and not ex_prev.get("paused_by_handoff"):
+                            matched_ls = ex_prev
+                    else:
+                        ro_prev = (self.readonly_leases.get(prev_eid) or {}).get(prev_lid)
+                        if ro_prev:
+                            matched_ls = ro_prev
+                if matched_ls is not None:
+                    matched_ls["ttl_sec"] = ttl_sec
+                    matched_ls["expires_mono"] = now_mono + ttl_sec
+                    prev_rec["record_expires_mono"] = now_mono + CLAIM_IDEMPOTENCY_TTL_SEC
+                    chosen_id = prev_eid
+                    lease_obj = matched_ls
+                else:
+                    self.claim_idempotency.pop(idem_tuple, None)
+
+            if not chosen_id:
+                if env_id:
+                    self._require_agent_profile_locked(env_id)
+                    ok, err_kind, err_code, err_info = self._can_claim_locked(env_id, mode, now_mono, req_lid=req_lid)
+                    if not ok:
+                        if err_kind == "locked":
+                            raise LockedError(err_info["message"], err_code, err_info.get("extra"))
+                        raise ConflictError(err_info["message"], err_code, err_info.get("extra"))
+
+                    chosen_id = env_id
+                    if err_kind == "renew_existing":
+                        if mode == "exclusive":
+                            ex = self.exclusive_leases[env_id]
                             ex["ttl_sec"] = ttl_sec
                             ex["expires_mono"] = now_mono + ttl_sec
                             if purpose:
                                 ex["purpose"] = purpose
                             lease_obj = ex
                         else:
-                            raise ConflictError(
-                                f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定",
-                                "ENV_LEASED",
-                                {"env_id": env_id, "lease": self._public_lease_locked(env_id, now_mono)},
-                            )
-                    elif self.readonly_leases.get(env_id):
-                        raise ConflictError(
-                            f"工作区 '{env_id}' 正在执行只读巡检核验",
-                            "ENV_VERIFYING",
-                            {"env_id": env_id},
-                        )
-                    elif avail == "busy_implicit":
-                        raise ConflictError(
-                            f"工作区 '{env_id}' 存在单客户端直连活跃会话",
-                            "ENV_BUSY_IMPLICIT",
-                            {"env_id": env_id},
-                        )
+                            ro_ls = self.readonly_leases[env_id][req_lid]
+                            ro_ls["ttl_sec"] = ttl_sec
+                            ro_ls["expires_mono"] = now_mono + ttl_sec
+                            lease_obj = ro_ls
                     else:
                         lid = "ls_" + secrets.token_hex(12)
                         lease_obj = {
@@ -2454,7 +3449,7 @@ class FingerprintManager:
                             "lease_id": lid,
                             "owner": owner,
                             "role": role,
-                            "mode": "exclusive",
+                            "mode": mode,
                             "purpose": purpose,
                             "ttl_sec": ttl_sec,
                             "acquired_mono": now_mono,
@@ -2462,112 +3457,141 @@ class FingerprintManager:
                             "expires_mono": now_mono + ttl_sec,
                             "paused_by_handoff": False,
                         }
-                        self.exclusive_leases[env_id] = lease_obj
+                        if mode == "exclusive":
+                            self.exclusive_leases[env_id] = lease_obj
+                            self._bump_epoch_locked(env_id)
+                        else:
+                            self.readonly_leases.setdefault(env_id, {})[lid] = lease_obj
                         created_fresh = True
                 else:
-                    ro_map = self.readonly_leases.setdefault(env_id, {})
-                    if req_lid and req_lid in ro_map:
-                        ro_map[req_lid]["ttl_sec"] = ttl_sec
-                        ro_map[req_lid]["expires_mono"] = now_mono + ttl_sec
-                        lease_obj = ro_map[req_lid]
+                    prefer_id = str(payload.get("prefer_id") or "").strip()
+                    raw_excl = payload.get("exclude_ids") or []
+                    excl_set = {str(x).strip() for x in raw_excl} if isinstance(raw_excl, list) else set()
+                    req_plat = str(payload.get("platform") or "").strip().lower()
+
+                    auth_profs = [
+                        p for p in self.state.get("profiles", [])
+                        if p.get("agent_enabled", False)
+                        and p["id"] not in excl_set
+                        and (not req_plat or p.get("platform") == req_plat)
+                    ]
+                    if not auth_profs:
+                        raise PermissionError("当前没有符合条件且已授予 Agent 权限的工作区")
+
+                    def _sort_key(p: dict) -> tuple[int, int]:
+                        is_pref = 0 if (prefer_id and p["id"] == prefer_id) else 1
+                        rt_c = self.runtimes.get(p["id"])
+                        is_run = 0 if (rt_c and rt_c.proc.returncode is None) else 1
+                        return (is_pref, is_run)
+
+                    auth_profs.sort(key=_sort_key)
+                    last_code = "NO_FREE_ENV"
+                    for p in auth_profs:
+                        cand_id = p["id"]
+                        ok, _ekind, ecode, _einfo = self._can_claim_locked(cand_id, mode, now_mono, req_lid="")
+                        if ok:
+                            chosen_id = cand_id
+                            break
+                        if ecode == "TOO_MANY_READONLY_LEASES":
+                            last_code = ecode
+
+                    if not chosen_id:
+                        msg = (
+                            f"所有已授权工作区的并发只读巡检均已达上限 ({MAX_READONLY_LEASES_PER_ENV})"
+                            if last_code == "TOO_MANY_READONLY_LEASES"
+                            else "当前所有已授权工作区均在忙碌或等待人工处理"
+                        )
+                        raise ConflictError(msg, last_code, {})
+
+                    lid = "ls_" + secrets.token_hex(12)
+                    lease_obj = {
+                        "env_id": chosen_id,
+                        "lease_id": lid,
+                        "owner": owner,
+                        "role": role,
+                        "mode": mode,
+                        "purpose": purpose,
+                        "ttl_sec": ttl_sec,
+                        "acquired_mono": now_mono,
+                        "acquired_at": utc_now_iso(),
+                        "expires_mono": now_mono + ttl_sec,
+                        "paused_by_handoff": False,
+                    }
+                    if mode == "exclusive":
+                        self.exclusive_leases[chosen_id] = lease_obj
+                        self._bump_epoch_locked(chosen_id)
                     else:
-                        if len(ro_map) >= 5:
-                            raise ConflictError("该工作区并发只读巡检连接已达上限", "TOO_MANY_READONLY_LEASES", {"env_id": env_id})
-                        lid = "ls_" + secrets.token_hex(12)
-                        lease_obj = {
-                            "env_id": env_id,
-                            "lease_id": lid,
-                            "owner": owner,
-                            "role": role,
-                            "mode": "readonly",
-                            "purpose": purpose,
-                            "ttl_sec": ttl_sec,
-                            "acquired_mono": now_mono,
-                            "acquired_at": utc_now_iso(),
-                            "expires_mono": now_mono + ttl_sec,
-                            "paused_by_handoff": False,
-                        }
-                        ro_map[lid] = lease_obj
-                        created_fresh = True
-            else:
-                prefer_id = str(payload.get("prefer_id") or "").strip()
-                raw_excl = payload.get("exclude_ids") or []
-                excl_set = {str(x).strip() for x in raw_excl} if isinstance(raw_excl, list) else set()
-                req_plat = str(payload.get("platform") or "").strip().lower()
+                        self.readonly_leases.setdefault(chosen_id, {})[lid] = lease_obj
+                    created_fresh = True
 
-                auth_profs = [
-                    p for p in self.state.get("profiles", [])
-                    if p.get("agent_enabled", False)
-                    and p["id"] not in excl_set
-                    and (not req_plat or p.get("platform") == req_plat)
-                ]
-                if not auth_profs:
-                    raise PermissionError("当前没有符合条件且已授予 Agent 权限的工作区")
+                if idem_tuple is not None:
+                    self.claim_idempotency[idem_tuple] = {
+                        "env_id": chosen_id,
+                        "lease_id": lease_obj["lease_id"],
+                        "mode": mode,
+                        "record_expires_mono": now_mono + CLAIM_IDEMPOTENCY_TTL_SEC,
+                    }
 
-                def _sort_key(p: dict) -> tuple[int, int]:
-                    is_pref = 0 if (prefer_id and p["id"] == prefer_id) else 1
-                    rt = self.runtimes.get(p["id"])
-                    is_run = 0 if (rt and rt.proc.returncode is None) else 1
-                    return (is_pref, is_run)
-
-                auth_profs.sort(key=_sort_key)
-                for p in auth_profs:
-                    cand_id = p["id"]
-                    av = self._compute_availability_locked(cand_id, now_mono)
-                    if mode == "exclusive" and av == "free":
-                        chosen_id = cand_id
-                        break
-                    if mode == "readonly" and av != "handoff_pending":
-                        chosen_id = cand_id
-                        break
-
-                if not chosen_id:
-                    raise ConflictError(
-                        "当前所有已授权工作区均在忙碌或等待人工处理",
-                        "NO_FREE_ENV",
-                        {},
-                    )
-
-                lid = "ls_" + secrets.token_hex(12)
-                lease_obj = {
-                    "env_id": chosen_id,
-                    "lease_id": lid,
-                    "owner": owner,
-                    "role": role,
-                    "mode": mode,
-                    "purpose": purpose,
-                    "ttl_sec": ttl_sec,
-                    "acquired_mono": now_mono,
-                    "acquired_at": utc_now_iso(),
-                    "expires_mono": now_mono + ttl_sec,
-                    "paused_by_handoff": False,
-                }
-                if mode == "exclusive":
-                    self.exclusive_leases[chosen_id] = lease_obj
-                else:
-                    self.readonly_leases.setdefault(chosen_id, {})[lid] = lease_obj
-                created_fresh = True
-
-            active_id = self.state.get("agent_active_id") or ""
-            target_prof = self.find_profile(chosen_id)
+        def _rollback_claim_locked() -> None:
+            if created_fresh:
+                if mode == "exclusive" and self.exclusive_leases.get(chosen_id) is lease_obj:
+                    self.exclusive_leases.pop(chosen_id, None)
+                elif mode == "readonly":
+                    rmap = self.readonly_leases.get(chosen_id)
+                    if rmap:
+                        rmap.pop(lease_obj["lease_id"], None)
+                        if not rmap:
+                            self.readonly_leases.pop(chosen_id, None)
+            if idem_tuple is not None:
+                rec = self.claim_idempotency.get(idem_tuple)
+                if rec and rec.get("lease_id") == lease_obj.get("lease_id"):
+                    self.claim_idempotency.pop(idem_tuple, None)
 
         try:
             await self.start_profile(chosen_id, focus_window=False, from_agent=True)
         except Exception:
-            if created_fresh:
-                async with self.state_lock:
-                    if mode == "exclusive" and self.exclusive_leases.get(chosen_id) is lease_obj:
-                        self.exclusive_leases.pop(chosen_id, None)
-                    elif mode == "readonly":
-                        rmap = self.readonly_leases.get(chosen_id)
-                        if rmap:
-                            rmap.pop(lease_obj["lease_id"], None)
-                            if not rmap:
-                                self.readonly_leases.pop(chosen_id, None)
+            async with self.state_lock:
+                _rollback_claim_locked()
             raise
 
+        # Bug C: Mandatory post-cold-start re-validation under state_lock (with rollback)
+        async with self.state_lock:
+            now_after = time.monotonic()
+            self._sweep_expired_locked(now_after)
+            try:
+                target_prof = dict(self._require_agent_profile_locked(chosen_id))
+            except Exception:
+                _rollback_claim_locked()
+                raise
+
+            if self.handoffs.get(chosen_id, {}).get("state") == "pending":
+                _rollback_claim_locked()
+                raise LockedError(
+                    f"工作区 '{chosen_id}' 正等待人工处理，禁止申领租约或截屏",
+                    "ENV_HANDOFF_PENDING",
+                    {"env_id": chosen_id, "handoff": self._public_handoff_locked(chosen_id)},
+                )
+
+            rt_after = self.runtimes.get(chosen_id)
+            if not rt_after or rt_after.proc.returncode is not None:
+                _rollback_claim_locked()
+                raise LockedError(f"工作区 '{chosen_id}' 已停止运行", "ENV_STOPPED", {"env_id": chosen_id})
+
+            if mode == "exclusive":
+                if self.exclusive_leases.get(chosen_id) is not lease_obj or lease_obj.get("paused_by_handoff"):
+                    _rollback_claim_locked()
+                    raise LockedError("租约在启动期间已被释放或抢占，请重新申领", "LEASE_EXPIRED", {"env_id": chosen_id})
+            else:
+                ro_after = self.readonly_leases.get(chosen_id) or {}
+                if lease_obj["lease_id"] not in ro_after:
+                    _rollback_claim_locked()
+                    raise LockedError("只读租约在启动期间已被释放，请重新申领", "LEASE_EXPIRED", {"env_id": chosen_id})
+
+            lease_obj["expires_mono"] = now_after + ttl_sec
+            active_id = self.state.get("agent_active_id") or ""
+
         rem_sec = max(0, int(round(lease_obj["expires_mono"] - time.monotonic())))
-        prof_out = await self.serialize_profile(target_prof, active_id, include_tabs=True) if target_prof else None
+        prof_out = await self.serialize_profile(target_prof, active_id, include_tabs=True)
         return {
             "ok": True,
             "env_id": chosen_id,
@@ -2587,7 +3611,7 @@ class FingerprintManager:
         async with self.state_lock:
             now_mono = time.monotonic()
             self._sweep_expired_locked(now_mono)
-            prof = self._require_agent_profile_locked(env_id)
+            prof = dict(self._require_agent_profile_locked(env_id))
             if not req_lid:
                 raise ValueError("缺少 lease_id 参数")
             if self.handoffs.get(env_id, {}).get("state") == "pending":
@@ -2612,7 +3636,7 @@ class FingerprintManager:
             elif req_lid in ro_map:
                 target_ls = ro_map[req_lid]
             if target_ls is None:
-                raise ConflictError("租约不存在或已过期，请重新申领", "LEASE_EXPIRED", {"env_id": env_id})
+                raise LockedError("租约不存在或已过期，请重新申领", "LEASE_EXPIRED", {"env_id": env_id})
 
             if payload.get("ttl_sec") is not None:
                 target_ls["ttl_sec"] = max(15, min(1800, int(payload["ttl_sec"])))
@@ -2656,6 +3680,11 @@ class FingerprintManager:
             elif ex is not None:
                 raise PermissionError("lease_id 不匹配，无权释放其他 Agent 持有的独占租约")
 
+            if released:
+                for ikey, rec in list(self.claim_idempotency.items()):
+                    if rec.get("env_id") == env_id and rec.get("lease_id") == req_lid:
+                        self.claim_idempotency.pop(ikey, None)
+
             return {"ok": True, "env_id": env_id, "released": released}
 
     async def _trigger_handoff_internal(
@@ -2677,23 +3706,36 @@ class FingerprintManager:
             now_mono = time.monotonic()
             self._sweep_expired_locked(now_mono)
             if require_agent_perm:
-                prof = self._require_agent_profile_locked(env_id)
+                prof_ref = self._require_agent_profile_locked(env_id)
             else:
-                prof = self.find_profile(env_id)
-                if not prof:
+                prof_ref = self.find_profile(env_id)
+                if not prof_ref:
                     raise KeyError(f"工作区 '{env_id}' 不存在")
+            prof = dict(prof_ref)
 
             ex = self.exclusive_leases.get(env_id)
             if require_agent_perm and ex is not None:
-                if not req_lid or not secrets.compare_digest(req_lid, ex["lease_id"]):
+                if not req_lid:
                     raise LockedError(
                         f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定，无权发起挂起",
                         "ENV_LEASED",
                         {"env_id": env_id, "owner": ex["owner"]},
                     )
+                if not secrets.compare_digest(req_lid, ex["lease_id"]):
+                    raise LockedError(
+                        "提供的租约已过期或无效，无权发起挂起",
+                        "LEASE_EXPIRED",
+                        {"env_id": env_id, "owner": ex["owner"]},
+                    )
+            elif require_agent_perm and req_lid:
+                ro_map = self.readonly_leases.get(env_id) or {}
+                if req_lid not in ro_map:
+                    raise LockedError("提供的租约已过期或无效", "LEASE_EXPIRED", {"env_id": env_id})
 
-            # Immediately drop all readonly verifier leases so no background inspection lingers
+            # Bump epoch & drop all readonly/implicit access immediately
+            self._bump_epoch_locked(env_id)
             self.readonly_leases.pop(env_id, None)
+            self.implicit_ws_slots.pop(env_id, None)
             self.implicit_presence.pop(env_id, None)
 
             requested_by = str(payload.get("owner") or (ex["owner"] if ex else "agent")).strip()[:48]
@@ -2722,8 +3764,14 @@ class FingerprintManager:
                 self.handoff_queue.append(env_id)
             is_queue_head = (self.handoff_queue[0] == env_id)
             active_id = self.state.get("agent_active_id") or ""
+            rt_cur = self.runtimes.get(env_id)
+            already_running = rt_cur is not None and rt_cur.proc.returncode is None
 
-        await self.start_profile(env_id, focus_window=False, from_agent=True)
+        # Never block on profile_lock if another coroutine is already mid-cold-start!
+        prof_lock = self._get_profile_lock(env_id)
+        if not already_running and not prof_lock.locked():
+            await self.start_profile(env_id, focus_window=False, from_agent=True)
+
         focused = False
         suppressed_reason = None
         if want_focus:
@@ -2754,11 +3802,12 @@ class FingerprintManager:
             now_mono = time.monotonic()
             self._sweep_expired_locked(now_mono)
             if require_agent_perm:
-                prof = self._require_agent_profile_locked(env_id)
+                prof_ref = self._require_agent_profile_locked(env_id)
             else:
-                prof = self.find_profile(env_id)
-                if not prof:
+                prof_ref = self.find_profile(env_id)
+                if not prof_ref:
                     raise KeyError(f"工作区 '{env_id}' 不存在")
+            prof = dict(prof_ref)
 
             was_head = bool(self.handoff_queue and self.handoff_queue[0] == env_id)
             if env_id in self.handoff_queue:
@@ -2808,7 +3857,7 @@ class FingerprintManager:
     async def agent_wait_resume(self, env_id: str, seq: int = 0, timeout_sec: float = 25.0) -> dict:
         wait_s = max(0.1, min(28.0, float(timeout_sec)))
         async with self.state_lock:
-            prof = self._require_agent_profile_locked(env_id)
+            self._require_agent_profile_locked(env_id)
             cur_h = self.handoffs.get(env_id) or {"state": "none", "seq": 0}
             ev = self._get_handoff_event(env_id)
             already_done = (cur_h.get("state") != "pending") or (seq > 0 and int(cur_h.get("seq", 0)) > seq and cur_h.get("state") != "pending")
@@ -2820,7 +3869,7 @@ class FingerprintManager:
                 pass
 
         async with self.state_lock:
-            prof = self._require_agent_profile_locked(env_id)
+            prof = dict(self._require_agent_profile_locked(env_id))
             h_after = self._public_handoff_locked(env_id)
             resolved = h_after.get("state") != "pending"
             active_id = self.state.get("agent_active_id") or ""
@@ -2866,7 +3915,10 @@ class FingerprintManager:
             for eid, imp in list(self.implicit_presence.items()):
                 if eid not in seen_eids and imp.get("active_ws", 0) > 0:
                     imp["active_ws"] = 0
-                    imp["grace_until"] = now_mono + 15.0
+                    imp["grace_until"] = now_mono + 3.0
+            for eid, slot in list(self.implicit_ws_slots.items()):
+                if eid not in seen_eids and (now_mono - slot.get("last_renew_mono", slot["acquired_mono"])) > 5.0:
+                    self.implicit_ws_slots.pop(eid, None)
 
             for eid, info in conn_in.items():
                 if not isinstance(info, dict):
@@ -2874,6 +3926,7 @@ class FingerprintManager:
                 act_ws = int(info.get("active_ws") or 0)
                 ro_ws = int(info.get("readonly_ws") or 0)
                 imp_ws = int(info.get("implicit_ws") or 0)
+                imp_cids = [str(x) for x in (info.get("implicit_conn_ids") or []) if x]
                 touch_lids = info.get("touch_lease_ids") or []
 
                 prev_stat = self.ws_stats.get(eid) or {}
@@ -2883,15 +3936,24 @@ class FingerprintManager:
                     "last_activity_at": now_iso if act_ws > 0 else prev_stat.get("last_activity_at"),
                 }
 
+                cur_slot = self.implicit_ws_slots.get(eid)
+                if cur_slot is not None:
+                    if cur_slot["conn_id"] in imp_cids:
+                        cur_slot["expires_mono"] = now_mono + IMPLICIT_WS_TTL_SEC
+                        cur_slot["last_renew_mono"] = now_mono
+                    elif (now_mono - cur_slot.get("last_renew_mono", cur_slot["acquired_mono"])) > 5.0:
+                        self.implicit_ws_slots.pop(eid, None)
+                        cur_slot = None
+
                 if imp_ws > 0:
                     self.implicit_presence[eid] = {
                         "active_ws": imp_ws,
-                        "grace_until": now_mono + 15.0,
+                        "grace_until": now_mono + 3.0,
                         "last_activity_at": now_iso,
                     }
                 elif eid in self.implicit_presence and self.implicit_presence[eid].get("active_ws", 0) > 0:
                     self.implicit_presence[eid]["active_ws"] = 0
-                    self.implicit_presence[eid]["grace_until"] = now_mono + 15.0
+                    self.implicit_presence[eid]["grace_until"] = now_mono + 3.0
 
                 ex = self.exclusive_leases.get(eid)
                 ro_map = self.readonly_leases.get(eid) or {}
@@ -2902,14 +3964,22 @@ class FingerprintManager:
                         ro_map[lid]["expires_mono"] = now_mono + ro_map[lid]["ttl_sec"]
 
                 prof = self.find_profile(eid)
+                agent_ok = bool(prof and prof.get("agent_enabled", False))
+                handoff_pend = bool(self.handoffs.get(eid, {}).get("state") == "pending")
                 valid_lids = []
                 if ex:
                     valid_lids.append(ex["lease_id"])
                 valid_lids.extend(ro_map.keys())
+                valid_imp = (
+                    [cur_slot["conn_id"]]
+                    if (cur_slot and agent_ok and not handoff_pend and not ex and not ro_map)
+                    else []
+                )
                 directives[eid] = {
-                    "agent_enabled": bool(prof and prof.get("agent_enabled", False)),
-                    "handoff_pending": bool(self.handoffs.get(eid, {}).get("state") == "pending"),
+                    "agent_enabled": agent_ok,
+                    "handoff_pending": handoff_pend,
                     "valid_lease_ids": valid_lids,
+                    "valid_implicit_conn_ids": valid_imp,
                     "has_lock": bool(ex or ro_map),
                 }
 
@@ -2921,18 +3991,19 @@ class FingerprintManager:
         action: str,
         payload: dict | None = None,
         req_lease_id: str | None = None,
+        idempotency_key: str | None = None,
     ) -> dict:
         body = payload if isinstance(payload, dict) else {}
         req_lid = (req_lease_id or body.get("lease_id") or "").strip()
 
-        # Step 2 Priority: ALWAYS enforce existence (404) & agent_enabled (403) before any lock/handoff state!
+        # Always enforce existence (404) & agent_enabled (403) before any lock/handoff state!
         async with self.state_lock:
             now_mono = time.monotonic()
             self._sweep_expired_locked(now_mono)
             self._require_agent_profile_locked(env_id)
 
         if action == "claim":
-            return await self.agent_claim_profile(env_id, body)
+            return await self.agent_claim_profile(env_id, body, idempotency_key=idempotency_key)
         if action == "renew":
             return await self.agent_renew_lease(env_id, body)
         if action == "release":
@@ -2955,14 +4026,26 @@ class FingerprintManager:
             if action in ("start", "stop", "restart"):
                 if is_pending:
                     raise LockedError(f"工作区 '{env_id}' 正等待人工处理，禁止启停操作", "ENV_HANDOFF_PENDING", {"env_id": env_id})
-                if ex and not (req_lid and secrets.compare_digest(req_lid, ex["lease_id"])):
-                    raise LockedError(f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定", "ENV_LEASED", {"env_id": env_id, "owner": ex["owner"]})
-                if ro_map and not (ex and req_lid and secrets.compare_digest(req_lid, ex["lease_id"])):
-                    raise LockedError(f"工作区 '{env_id}' 正在执行只读巡检", "ENV_VERIFYING", {"env_id": env_id})
+                if req_lid:
+                    if not (ex and secrets.compare_digest(req_lid, ex["lease_id"])):
+                        if req_lid in ro_map:
+                            raise LockedError(f"工作区 '{env_id}' 只读巡检租约无权执行启停操作", "READONLY_LEASE", {"env_id": env_id})
+                        raise LockedError("提供的租约已过期或无效，请重新申领", "LEASE_EXPIRED", {"env_id": env_id})
+                else:
+                    if ex is not None:
+                        raise LockedError(f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定", "ENV_LEASED", {"env_id": env_id, "owner": ex["owner"]})
+                    if ro_map:
+                        raise LockedError(f"工作区 '{env_id}' 正在执行只读巡检", "ENV_VERIFYING", {"env_id": env_id})
+                    if env_id in self.implicit_ws_slots and action in ("stop", "restart"):
+                        raise LockedError(f"工作区 '{env_id}' 存在活跃直连连接", "ENV_BUSY_IMPLICIT", {"env_id": env_id})
                 preserve_own = bool(ex and req_lid and secrets.compare_digest(req_lid, ex["lease_id"]))
 
         if action == "start":
             await self.start_profile(env_id, focus_window=False, from_agent=True)
+            async with self.state_lock:
+                self._require_agent_profile_locked(env_id)
+                if self.handoffs.get(env_id, {}).get("state") == "pending":
+                    raise LockedError(f"工作区 '{env_id}' 正等待人工处理", "ENV_HANDOFF_PENDING", {"env_id": env_id})
             return {"ok": True, "env_id": env_id, "running": True}
         if action == "stop":
             await self.stop_profile(env_id, preserve_lease=False)
@@ -2990,7 +4073,11 @@ class FingerprintManager:
                 self.decor_proc = await asyncio.create_subprocess_exec(
                     sys.executable,
                     DECOR_BIN,
-                    env={**os.environ, "DISPLAY": ":99"},
+                    env={
+                        **os.environ,
+                        "DISPLAY": ":99",
+                        "MANAGER_INTERNAL_TOKEN": self.internal_token,
+                    },
                 )
                 code = await self.decor_proc.wait()
                 if not self.shutting_down:
@@ -3902,6 +4989,67 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
     transform: translateY(0);
   }
 
+  /* Login Gate */
+  .login-gate {
+    min-height: 100vh;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: var(--bg-sidebar);
+  }
+  .login-card {
+    width: 100%;
+    max-width: 360px;
+    padding: 28px 26px 24px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 6px 20px rgba(9, 9, 11, 0.05);
+  }
+  .login-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--fg);
+    margin-bottom: 6px;
+  }
+  .login-brand svg {
+    width: 17px;
+    height: 17px;
+    color: var(--fg);
+  }
+  .login-sub {
+    font-size: 12.5px;
+    color: var(--fg-muted);
+    margin: 0 0 18px;
+  }
+  .login-err {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--danger);
+    min-height: 17px;
+  }
+  .sb-logout-btn {
+    margin-top: 6px;
+    width: 100%;
+    height: 27px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--bg-surface);
+    color: var(--fg-2);
+    font-family: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .sb-logout-btn:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+
   @media (max-width: 860px) {
     .sidebar { width: 168px; flex-basis: 168px; }
     .search-box { width: 170px; }
@@ -3911,7 +5059,26 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
 </head>
 <body>
 
-<div class="shell">
+<div id="loginGate" class="login-gate">
+  <form class="login-card" onsubmit="submitLogin(event)">
+    <div class="login-brand">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="1.75" y="2.5" width="12.5" height="11" rx="2"/>
+        <line x1="1.75" y1="5.75" x2="14.25" y2="5.75"/>
+      </svg>
+      <span>浏览环境控制台</span>
+    </div>
+    <p class="login-sub">请输入管理员访问口令以继续管理浏览器工作区</p>
+    <div class="f-row">
+      <label class="f-label" for="loginPwInput">管理员密码</label>
+      <input id="loginPwInput" class="field-input" type="password" autocomplete="current-password" required placeholder="输入 ADMIN_PASSWORD">
+    </div>
+    <div id="loginErr" class="login-err"></div>
+    <button id="btnLoginSubmit" type="submit" class="btn btn-primary" style="width:100%;margin-top:8px">登录控制台</button>
+  </form>
+</div>
+
+<div id="appShell" class="shell" style="display:none">
   <!-- Sidebar -->
   <aside class="sidebar">
     <div class="sb-brand">
@@ -3975,6 +5142,7 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
         <span>默认路由</span>
         <span class="sb-foot-val mono" id="sbDefaultRoute">-</span>
       </div>
+      <button type="button" class="sb-logout-btn" onclick="doLogout()">退出登录</button>
     </div>
   </aside>
 
@@ -4026,7 +5194,7 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
           </div>
           <div class="kv-cell">
             <div class="kv-k">公网接入域名</div>
-            <div class="kv-v mono" id="apiPubUrl">__PUBLIC_GATEWAY_URL__</div>
+            <div class="kv-v mono" id="apiPubUrl">-</div>
           </div>
           <div class="kv-cell">
             <div class="kv-k">已授权环境数</div>
@@ -4232,6 +5400,9 @@ let editingId = null;
 let proxyDirty = false;
 let pickedColor = 'blue';
 let menuTargetId = null;
+let csrfToken = '';
+let isAuthed = false;
+let pollTimer = null;
 
 function esc(v) {
   return String(v == null ? '' : v)
@@ -4250,13 +5421,105 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
 }
 
+function enterLoginView(errMsg = '') {
+  isAuthed = false;
+  csrfToken = '';
+  state.profiles = [];
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  closeRowMenu();
+  closeEditor();
+  document.getElementById('tbody').innerHTML = '';
+  document.getElementById('appShell').style.display = 'none';
+  document.getElementById('loginGate').style.display = 'flex';
+  document.getElementById('loginErr').textContent = errMsg || '';
+  setTimeout(() => {
+    const inp = document.getElementById('loginPwInput');
+    if (inp) inp.focus();
+  }, 40);
+}
+
+function enterAppShell(newCsrf) {
+  isAuthed = true;
+  if (newCsrf) csrfToken = newCsrf;
+  document.getElementById('loginErr').textContent = '';
+  document.getElementById('loginGate').style.display = 'none';
+  document.getElementById('appShell').style.display = 'flex';
+  if (!pollTimer) {
+    pollTimer = setInterval(() => {
+      if (isAuthed && !editingId && !menuTargetId) loadProfiles();
+    }, 4000);
+  }
+}
+
 async function api(path, opts = {}) {
   const clean = path.replace(/^\//, '');
+  const method = String(opts.method || 'GET').toUpperCase();
   const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
-  const res = await fetch('./' + clean, Object.assign({}, opts, { headers }));
+  if (csrfToken && (method === 'POST' || method === 'PATCH' || method === 'PUT' || method === 'DELETE')) {
+    headers['X-CSRF-Token'] = csrfToken;
+  }
+  const res = await fetch('./' + clean, Object.assign({ credentials: 'same-origin' }, opts, { method, headers }));
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && clean !== 'api/auth/login') {
+    enterLoginView('登录会话已失效，请重新登录');
+    throw new Error(data.error || '请先登录');
+  }
   if (!res.ok) throw new Error(data.error || ('请求失败 (' + res.status + ')'));
   return data;
+}
+
+async function submitLogin(ev) {
+  ev.preventDefault();
+  const pwInput = document.getElementById('loginPwInput');
+  const errEl = document.getElementById('loginErr');
+  const btn = document.getElementById('btnLoginSubmit');
+  const pw = pwInput.value;
+  if (!pw) return;
+  btn.disabled = true;
+  errEl.textContent = '';
+  try {
+    const r = await api('api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password: pw })
+    });
+    pwInput.value = '';
+    enterAppShell(r.csrf_token || '');
+    await loadProfiles();
+  } catch (e) {
+    errEl.textContent = e.message || '管理员登录失败';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function doLogout() {
+  try {
+    await api('api/auth/logout', { method: 'POST', body: '{}' });
+  } catch (_) {}
+  enterLoginView('');
+  toast('已安全退出');
+}
+
+async function bootstrapAuth() {
+  try {
+    const res = await fetch('./api/auth/session', {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/json' }
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (data && data.authenticated) {
+        enterAppShell(data.csrf_token || '');
+        await loadProfiles();
+        return;
+      }
+    }
+  } catch (_) {}
+  enterLoginView('');
 }
 
 async function loadProfiles(manual = false) {
@@ -4340,7 +5603,11 @@ function render() {
     const tags = [];
     if (p.protected) tags.push('<span class="tag-plain">主目录</span>');
     if (p.auto_start) tags.push('<span class="tag-plain">自启</span>');
-    if (p.needs_restart) tags.push('<span class="tag-plain tag-warn">待重启生效</span>');
+    if (p.proxy_apply_status === 'relay_error') {
+      tags.push('<span class="tag-plain tag-danger" title="' + esc(p.proxy_error || '代理中继进程异常退出') + '">代理进程异常</span>');
+    } else if (p.needs_restart || p.proxy_apply_status === 'pending_restart') {
+      tags.push('<span class="tag-plain tag-warn">配置待重启生效</span>');
+    }
     if (p.handoff && p.handoff.state === 'pending') {
       const hLbl = p.handoff.reason_label ? ('待人工 · ' + p.handoff.reason_label) : '待人工处理';
       tags.push('<span class="tag-plain tag-danger" title="' + esc(p.handoff.message || hLbl) + '">' + esc(hLbl) + '</span>');
@@ -4354,9 +5621,21 @@ function render() {
       ? '<span class="status-wrap"><span class="dot dot-on"></span><span class="st-on">运行中</span><span class="st-tabs mono">' + (p.tabs_count || 0) + ' 页</span></span>'
       : '<span class="status-wrap"><span class="dot dot-off"></span><span class="st-off">已停止</span></span>';
 
-    const proxyHtml = p.has_proxy
-      ? '<div class="cell-primary mono" title="' + esc(p.proxy_masked) + '">' + esc(p.proxy_masked) + '</div><div class="cell-secondary">本地中继已挂载</div>'
-      : '<div class="cell-secondary" style="margin-top:0">本机直连</div>';
+    let proxyHtml = '<div class="cell-secondary" style="margin-top:0">本机直连</div>';
+    if (p.proxy_apply_status === 'relay_error') {
+      const dispPx = p.applied_proxy_masked || p.proxy_masked || '本地中继';
+      proxyHtml = '<div class="cell-primary mono" title="' + esc(dispPx) + '">' + esc(dispPx) + '</div><div class="cell-secondary" style="color:var(--danger)">代理进程异常</div>';
+    } else if (p.proxy_apply_status === 'pending_restart') {
+      if (p.has_proxy) {
+        proxyHtml = '<div class="cell-primary mono" title="' + esc(p.proxy_masked) + '">' + esc(p.proxy_masked) + '</div><div class="cell-secondary" style="color:var(--amber)">配置待重启生效</div>';
+      } else {
+        proxyHtml = '<div class="cell-primary">待切回本机直连</div><div class="cell-secondary" style="color:var(--amber)">原代理维持中 · 待重启生效</div>';
+      }
+    } else if (p.proxy_apply_status === 'applied') {
+      proxyHtml = '<div class="cell-primary mono" title="' + esc(p.proxy_masked) + '">' + esc(p.proxy_masked) + '</div><div class="cell-secondary" style="color:#047857">代理已生效</div>';
+    } else if (p.has_proxy) {
+      proxyHtml = '<div class="cell-primary mono" title="' + esc(p.proxy_masked) + '">' + esc(p.proxy_masked) + '</div><div class="cell-secondary">已配置 · 启动后生效</div>';
+    }
 
     const isDef = p.agent_enabled && (p.id === state.agent_active_id);
     const permHtml =
@@ -4688,6 +5967,7 @@ async function submitEditor(ev) {
 /* Global Listeners & Keyboard Shortcuts */
 document.addEventListener('click', () => closeRowMenu());
 document.addEventListener('keydown', ev => {
+  if (!isAuthed) return;
   const tag = (ev.target && ev.target.tagName) || '';
   const inField = (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT');
   if (ev.key === 'Escape') {
@@ -4700,10 +5980,7 @@ document.addEventListener('keydown', ev => {
   }
 });
 
-loadProfiles();
-setInterval(() => {
-  if (!editingId && !menuTargetId) loadProfiles();
-}, 4000);
+bootstrapAuth();
 </script>
 </body>
 </html>
@@ -4862,40 +6139,151 @@ class AsyncHTTPServer:
     def __init__(self, mgr: FingerprintManager):
         self.mgr = mgr
 
-    async def _send_json(self, writer: asyncio.StreamWriter, status: int, data: dict) -> None:
-        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        reason = {
+    @staticmethod
+    def _reason_phrase(status: int) -> str:
+        return {
             200: "OK",
             201: "Created",
+            302: "Found",
             400: "Bad Request",
+            401: "Unauthorized",
             403: "Forbidden",
             404: "Not Found",
+            405: "Method Not Allowed",
             409: "Conflict",
             423: "Locked",
             500: "Internal Server Error",
         }.get(status, "OK")
-        hdr = (
-            f"HTTP/1.1 {status} {reason}\r\n"
-            f"Content-Type: application/json; charset=utf-8\r\n"
-            f"Content-Length: {len(body)}\r\n"
-            f"Cache-Control: no-store\r\n"
-            f"Connection: close\r\n\r\n"
-        ).encode("ascii")
+
+    @staticmethod
+    def _build_session_cookie(sid: str, headers: dict[str, str], *, clear: bool = False) -> str:
+        xfp = (headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
+        force_sec = os.environ.get("COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes", "on")
+        is_secure = (xfp == "https") or force_sec
+        if clear:
+            parts = [
+                f"{ADMIN_SESSION_COOKIE}=",
+                "HttpOnly",
+                "SameSite=Strict",
+                "Path=/",
+                "Max-Age=0",
+            ]
+        else:
+            parts = [
+                f"{ADMIN_SESSION_COOKIE}={sid}",
+                "HttpOnly",
+                "SameSite=Strict",
+                "Path=/",
+                f"Max-Age={ADMIN_SESSION_TTL_SEC}",
+            ]
+        if is_secure:
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _find_session_from_headers(self, headers: dict[str, str], *, slide: bool = True) -> dict | None:
+        raw_cookie = headers.get("cookie") or ""
+        if not raw_cookie:
+            return None
+        for seg in raw_cookie.split(";"):
+            k, eq, v = seg.strip().partition("=")
+            if eq == "=" and k.strip() == ADMIN_SESSION_COOKIE:
+                cand_sid = v.strip()
+                sess = self.mgr.get_valid_admin_session(cand_sid, slide=slide)
+                if sess is not None:
+                    return sess
+        return None
+
+    def _require_admin(self, headers: dict[str, str], method: str) -> dict:
+        sess = self._find_session_from_headers(headers, slide=True)
+        if sess is None:
+            raise UnauthorizedError("未登录或管理员会话已过期，请先登录", "UNAUTHORIZED")
+        if method in ("POST", "PATCH", "PUT", "DELETE"):
+            csrf_hdr = (headers.get("x-csrf-token") or "").strip()
+            if not csrf_hdr or not secrets.compare_digest(csrf_hdr, sess["csrf_token"]):
+                raise CSRFError("CSRF 令牌缺失或校验失败", "CSRF_INVALID")
+        return sess
+
+    def _require_internal(self, headers: dict[str, str]) -> None:
+        tok = headers.get("x-internal-token")
+        if not self.mgr.verify_internal_token(tok):
+            raise UnauthorizedError("内部服务鉴权失败，缺少有效 X-Internal-Token", "UNAUTHORIZED")
+
+    async def _send_json(
+        self,
+        writer: asyncio.StreamWriter,
+        status: int,
+        data: dict,
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        reason = self._reason_phrase(status)
+        hdr_lines = [
+            f"HTTP/1.1 {status} {reason}",
+            "Content-Type: application/json; charset=utf-8",
+            f"Content-Length: {len(body)}",
+            "Cache-Control: no-store",
+            "X-Content-Type-Options: nosniff",
+        ]
+        for hk, hv in (extra_headers or ()):
+            hdr_lines.append(f"{hk}: {hv}")
+        hdr_lines.append("Connection: close")
+        hdr = ("\r\n".join(hdr_lines) + "\r\n\r\n").encode("latin-1")
         writer.write(hdr + body)
         await writer.drain()
 
-    async def _send_text(self, writer: asyncio.StreamWriter, status: int, ctype: str, text: str) -> None:
+    async def _send_text(
+        self,
+        writer: asyncio.StreamWriter,
+        status: int,
+        ctype: str,
+        text: str,
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> None:
         body = text.encode("utf-8")
-        reason = "OK" if status == 200 else "Error"
-        hdr = (
-            f"HTTP/1.1 {status} {reason}\r\n"
-            f"Content-Type: {ctype}\r\n"
-            f"Content-Length: {len(body)}\r\n"
-            f"Cache-Control: no-store\r\n"
-            f"Connection: close\r\n\r\n"
-        ).encode("ascii")
+        reason = self._reason_phrase(status)
+        hdr_lines = [
+            f"HTTP/1.1 {status} {reason}",
+            f"Content-Type: {ctype}",
+            f"Content-Length: {len(body)}",
+            "Cache-Control: no-store",
+            "X-Content-Type-Options: nosniff",
+        ]
+        for hk, hv in (extra_headers or ()):
+            hdr_lines.append(f"{hk}: {hv}")
+        hdr_lines.append("Connection: close")
+        hdr = ("\r\n".join(hdr_lines) + "\r\n\r\n").encode("latin-1")
         writer.write(hdr + body)
         await writer.drain()
+
+    async def _send_redirect(
+        self,
+        writer: asyncio.StreamWriter,
+        location: str,
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> None:
+        hdr_lines = [
+            "HTTP/1.1 302 Found",
+            f"Location: {location}",
+            "Content-Length: 0",
+            "Cache-Control: no-store",
+        ]
+        for hk, hv in (extra_headers or ()):
+            hdr_lines.append(f"{hk}: {hv}")
+        hdr_lines.append("Connection: close")
+        writer.write(("\r\n".join(hdr_lines) + "\r\n\r\n").encode("latin-1"))
+        await writer.drain()
+
+    @staticmethod
+    def _parse_json_body(raw_body: bytes) -> dict:
+        if not raw_body:
+            return {}
+        try:
+            obj = json.loads(raw_body.decode("utf-8"))
+        except Exception as exc:
+            raise ValueError("请求体 JSON 格式无效") from exc
+        if not isinstance(obj, dict):
+            raise ValueError("请求体必须为 JSON 对象")
+        return obj
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -4915,13 +6303,24 @@ class AsyncHTTPServer:
             if len(parts) < 2:
                 return
             method, full_target = parts[0].upper(), parts[1]
-            headers = {}
+            headers: dict[str, str] = {}
             for line in lines[1:]:
                 if ":" in line:
                     k, v = line.split(":", 1)
-                    headers[k.strip().lower()] = v.strip()
-            clen = int(headers.get("content-length", "0") or "0")
-            while len(body_buf) < clen and clen <= 1048576:
+                    kl = k.strip().lower()
+                    vs = v.strip()
+                    if kl == "cookie" and kl in headers:
+                        headers[kl] = headers[kl] + "; " + vs
+                    else:
+                        headers[kl] = vs
+            try:
+                clen = int(headers.get("content-length", "0") or "0")
+            except ValueError:
+                clen = 0
+            if clen > 1048576:
+                await self._send_json(writer, 400, {"ok": False, "error": "Payload Too Large", "error_code": "BAD_REQUEST"})
+                return
+            while len(body_buf) < clen:
                 chunk = await asyncio.wait_for(reader.read(min(16384, clen - len(body_buf))), timeout=10.0)
                 if not chunk:
                     break
@@ -4930,151 +6329,255 @@ class AsyncHTTPServer:
             parsed = urllib.parse.urlsplit(full_target)
             path = parsed.path
 
+            # 1. Public Unauthenticated Endpoints (minimal attack surface, zero sensitive data)
             if method == "GET" and path in ("/", "/index.html"):
-                rendered_ui = WEB_UI_HTML.replace(
-                    "__PUBLIC_GATEWAY_URL__",
-                    html.escape(PUBLIC_GATEWAY_URL, quote=True),
-                )
-                await self._send_text(writer, 200, "text/html; charset=utf-8", rendered_ui)
-            elif method == "GET" and path == "/fp-check":
+                await self._send_text(writer, 200, "text/html; charset=utf-8", WEB_UI_HTML)
+                return
+
+            if method == "GET" and path == "/fp-check":
                 await self._send_text(writer, 200, "text/html; charset=utf-8", FP_CHECK_HTML)
-            elif method == "GET" and path == "/api/health":
-                run_cnt = sum(1 for rt in self.mgr.runtimes.values() if rt.proc.returncode is None)
-                auth_cnt = sum(1 for p in self.mgr.state.get("profiles", []) if p.get("agent_enabled"))
-                await self._send_json(writer, 200, {
-                    "ok": True,
-                    "total": len(self.mgr.state.get("profiles", [])),
-                    "running": run_cnt,
-                    "agent_authorized": auth_cnt,
-                    "agent_active_id": self.mgr.state.get("agent_active_id") or None,
-                    "handoff_pending": len(self.mgr.handoff_queue),
-                })
-            elif method == "GET" and path == "/api/taskbar":
-                run_cnt = sum(1 for rt in self.mgr.runtimes.values() if rt.proc.returncode is None)
-                tot_cnt = len(self.mgr.state.get("profiles", []))
-                pend_cnt = len(self.mgr.handoff_queue)
-                tb_label = f" 浏览环境  {run_cnt}/{tot_cnt} "
-                if pend_cnt > 0:
-                    tb_label = f" 浏览环境  {run_cnt}/{tot_cnt} · 待人工({pend_cnt}) "
-                await self._send_text(
-                    writer, 200, "text/plain; charset=utf-8",
-                    tb_label,
+                return
+
+            if method == "GET" and path == "/api/health":
+                await self._send_json(writer, 200, {"ok": True, "status": "healthy"})
+                return
+
+            if method == "POST" and path == "/api/auth/login":
+                payload = self._parse_json_body(raw_body)
+                pw_in = payload.get("password")
+                if not isinstance(pw_in, str) or not self.mgr.verify_admin_password(pw_in):
+                    raise UnauthorizedError("管理员登录失败，凭据无效", "AUTH_FAILED")
+                sess = self.mgr.create_admin_session()
+                cookie_hdr = self._build_session_cookie(sess["sid"], headers, clear=False)
+                await self._send_json(
+                    writer,
+                    200,
+                    {
+                        "ok": True,
+                        "authenticated": True,
+                        "csrf_token": sess["csrf_token"],
+                        "expires_in": ADMIN_SESSION_TTL_SEC,
+                    },
+                    extra_headers=[("Set-Cookie", cookie_hdr)],
                 )
-            elif method == "POST" and path == "/api/internal/ws-sync":
-                payload = json.loads(raw_body.decode("utf-8") or "{}")
-                await self._send_json(writer, 200, await self.mgr.sync_ws_presence(payload))
-            elif method == "GET" and path == "/api/profiles":
-                await self._send_json(writer, 200, await self.mgr.serialize_profiles())
-            elif method == "POST" and path == "/api/profiles":
-                payload = json.loads(raw_body.decode("utf-8") or "{}")
-                prof = await self.mgr.create_profile(payload)
-                pub_prof = await self.mgr.serialize_profile(prof, self.mgr.state.get("agent_active_id") or "")
-                await self._send_json(writer, 201, {"ok": True, "profile": pub_prof})
-            elif method == "POST" and path == "/api/test-proxy":
-                payload = json.loads(raw_body.decode("utf-8") or "{}")
-                target_proxy = str(payload.get("proxy") or "").strip()
-                ref_eid = str(payload.get("env_id") or "").strip()
-                if (not target_proxy or "://***" in target_proxy) and ref_eid:
-                    ref_prof = self.mgr.find_profile(ref_eid)
-                    if not ref_prof:
-                        raise KeyError(f"工作区 '{ref_eid}' 不存在")
-                    target_proxy = str(ref_prof.get("proxy") or "").strip()
-                res = await test_proxy_connectivity(target_proxy)
-                await self._send_json(writer, 200, res)
-            elif method == "POST" and path == "/api/panel/open":
-                ok = await self.mgr.open_panel_window()
-                await self._send_json(writer, 200, {"ok": ok})
-            # Legacy internal routes + Agent permission-enforced routes
-            elif method == "GET" and path == "/api/ensure-active":
-                await self._send_json(writer, 200, await self.mgr.ensure_active())
-            elif method == "GET" and path.startswith("/api/ensure-running/"):
-                eid = urllib.parse.unquote(path[len("/api/ensure-running/") :].strip("/"))
-                await self._send_json(writer, 200, await self.mgr.ensure_running(eid))
-            elif method == "POST" and path == "/api/agent/authorize-cdp":
-                payload = json.loads(raw_body.decode("utf-8") or "{}")
-                res = await self.mgr.agent_authorize_cdp(
-                    payload.get("env_id") or None,
-                    payload.get("lease_id") or headers.get("x-lease-id") or None,
-                )
-                await self._send_json(writer, 200, res)
-            elif method == "GET" and path == "/api/agent/profiles":
-                await self._send_json(writer, 200, await self.mgr.agent_list_profiles())
-            elif method == "POST" and path == "/api/agent/profiles/claim":
-                payload = json.loads(raw_body.decode("utf-8") or "{}")
-                if headers.get("x-lease-id") and "lease_id" not in payload:
-                    payload["lease_id"] = headers["x-lease-id"]
-                await self._send_json(writer, 200, await self.mgr.agent_claim_profile(None, payload))
-            elif method == "GET" and path == "/api/agent/ensure-active":
-                await self._send_json(writer, 200, await self.mgr.agent_ensure_active(headers.get("x-lease-id")))
-            elif method == "GET" and path.startswith("/api/agent/ensure-running/"):
-                eid = urllib.parse.unquote(path[len("/api/agent/ensure-running/") :].strip("/"))
-                await self._send_json(writer, 200, await self.mgr.agent_ensure_running(eid, headers.get("x-lease-id")))
-            elif path.startswith("/api/agent/profiles/"):
-                rest = [urllib.parse.unquote(s) for s in path[len("/api/agent/profiles/") :].strip("/").split("/") if s]
-                if len(rest) == 1 and method == "GET":
-                    await self._send_json(writer, 200, await self.mgr.agent_get_profile(rest[0]))
-                elif len(rest) == 2 and method == "GET" and rest[1] == "wait-resume":
-                    qmap = urllib.parse.parse_qs(parsed.query)
-                    seq_val = int((qmap.get("seq") or ["0"])[0] or 0)
-                    tmo_val = float((qmap.get("timeout") or ["25"])[0] or 25.0)
-                    await self._send_json(writer, 200, await self.mgr.agent_wait_resume(rest[0], seq=seq_val, timeout_sec=tmo_val))
-                elif len(rest) == 2 and method == "POST":
-                    payload = json.loads(raw_body.decode("utf-8") or "{}")
-                    res = await self.mgr.agent_profile_action(rest[0], rest[1], payload, headers.get("x-lease-id"))
+                return
+
+            if method == "GET" and path == "/auth/desktop-bootstrap":
+                qmap = urllib.parse.parse_qs(parsed.query)
+                tkt_in = (qmap.get("ticket") or [""])[0]
+                sess = self.mgr.consume_desktop_ticket(tkt_in)
+                if sess is None:
+                    raise UnauthorizedError("桌面登录票据无效或已过期", "TICKET_INVALID")
+                cookie_hdr = self._build_session_cookie(sess["sid"], headers, clear=False)
+                await self._send_redirect(writer, "/", extra_headers=[("Set-Cookie", cookie_hdr)])
+                return
+
+            # 2. Internal Service Endpoints (strictly require X-Internal-Token; never trust IP / XFF)
+            if (
+                path == "/api/taskbar"
+                or path.startswith("/api/internal/")
+                or path == "/api/internal"
+                or path.startswith("/api/agent/")
+                or path == "/api/agent"
+                or path == "/api/ensure-active"
+                or path.startswith("/api/ensure-running/")
+            ):
+                self._require_internal(headers)
+
+                if method == "GET" and path == "/api/taskbar":
+                    run_cnt = sum(1 for rt in self.mgr.runtimes.values() if rt.proc.returncode is None)
+                    tot_cnt = len(self.mgr.state.get("profiles", []))
+                    pend_cnt = len(self.mgr.handoff_queue)
+                    tb_label = f" 浏览环境  {run_cnt}/{tot_cnt} "
+                    if pend_cnt > 0:
+                        tb_label = f" 浏览环境  {run_cnt}/{tot_cnt} · 待人工({pend_cnt}) "
+                    await self._send_text(writer, 200, "text/plain; charset=utf-8", tb_label)
+                elif method == "GET" and path == "/api/internal/decor-state":
+                    await self._send_json(writer, 200, await self.mgr.serialize_decor_state())
+                elif method == "POST" and path == "/api/internal/desktop-ticket":
+                    tkt = self.mgr.issue_desktop_ticket()
+                    accept_hdr = (headers.get("accept") or "").lower()
+                    if "application/json" in accept_hdr:
+                        await self._send_json(writer, 200, {"ok": True, "ticket": tkt, "expires_in": int(DESKTOP_TICKET_TTL_SEC)})
+                    else:
+                        await self._send_text(writer, 200, "text/plain; charset=utf-8", tkt)
+                elif method == "POST" and path == "/api/internal/ws-sync":
+                    payload = self._parse_json_body(raw_body)
+                    await self._send_json(writer, 200, await self.mgr.sync_ws_presence(payload))
+                elif method == "GET" and path == "/api/ensure-active":
+                    await self._send_json(writer, 200, await self.mgr.ensure_active())
+                elif method == "GET" and path.startswith("/api/ensure-running/"):
+                    eid = urllib.parse.unquote(path[len("/api/ensure-running/") :].strip("/"))
+                    await self._send_json(writer, 200, await self.mgr.ensure_running(eid))
+                elif method == "POST" and path == "/api/agent/authorize-cdp":
+                    payload = self._parse_json_body(raw_body)
+                    res = await self.mgr.agent_authorize_cdp(
+                        payload.get("env_id") or None,
+                        payload.get("lease_id") or headers.get("x-lease-id") or None,
+                    )
                     await self._send_json(writer, 200, res)
-                else:
-                    await self._send_json(writer, 404, {"error": "路由不存在"})
-            elif path.startswith("/api/profiles/"):
-                rest = [urllib.parse.unquote(s) for s in path[len("/api/profiles/") :].strip("/").split("/") if s]
-                if len(rest) == 1 and method == "GET":
-                    prof = self.mgr.find_profile(rest[0])
-                    if not prof:
-                        raise KeyError(f"工作区 '{rest[0]}' 不存在")
-                    await self._send_json(writer, 200, await self.mgr.serialize_profile(prof, self.mgr.state.get("agent_active_id") or "", include_tabs=True))
-                elif len(rest) == 1 and method in ("PATCH", "PUT"):
-                    payload = json.loads(raw_body.decode("utf-8") or "{}")
-                    prof = await self.mgr.update_profile(rest[0], payload)
-                    pub_prof = await self.mgr.serialize_profile(prof, self.mgr.state.get("agent_active_id") or "")
-                    await self._send_json(writer, 200, {"ok": True, "profile": pub_prof})
-                elif len(rest) == 1 and method == "DELETE":
-                    await self.mgr.delete_profile(rest[0])
-                    await self._send_json(writer, 200, {"ok": True})
-                elif len(rest) == 2 and method == "POST":
-                    eid, action = rest
-                    if action == "start":
-                        await self.mgr.start_profile(eid, focus_window=True)
-                        await self._send_json(writer, 200, {"ok": True})
-                    elif action == "stop":
-                        await self.mgr.stop_profile(eid)
-                        await self._send_json(writer, 200, {"ok": True})
-                    elif action == "restart":
-                        await self.mgr.restart_profile(eid)
-                        await self._send_json(writer, 200, {"ok": True})
-                    elif action == "focus":
-                        focused = await self.mgr.focus_profile_window(eid)
-                        await self._send_json(writer, 200, {"ok": focused})
-                    elif action == "activate":
-                        res = await self.mgr.activate_for_agent(eid, auto_start=True, allow_auto_grant=True)
-                        await self._send_json(writer, 200, res)
-                    elif action == "resume":
-                        res = await self.mgr.admin_resume_profile(eid)
-                        await self._send_json(writer, 200, res)
-                    elif action == "handoff":
-                        payload = json.loads(raw_body.decode("utf-8") or "{}")
-                        res = await self.mgr.admin_handoff_profile(eid, payload)
-                        await self._send_json(writer, 200, res)
-                    elif action == "force-release":
-                        res = await self.mgr.admin_force_release(eid)
-                        await self._send_json(writer, 200, res)
-                    elif action == "open-check":
-                        res = await self.mgr.open_check_tab(eid)
+                elif method == "POST" and path == "/api/agent/ws-acquire":
+                    payload = self._parse_json_body(raw_body)
+                    res = await self.mgr.agent_ws_acquire(
+                        payload.get("env_id") or None,
+                        payload.get("lease_id") or headers.get("x-lease-id") or None,
+                        payload.get("conn_id") or None,
+                    )
+                    await self._send_json(writer, 200, res)
+                elif method == "POST" and path == "/api/agent/ws-release":
+                    payload = self._parse_json_body(raw_body)
+                    res = await self.mgr.agent_ws_release(
+                        str(payload.get("env_id") or ""),
+                        str(payload.get("conn_id") or ""),
+                    )
+                    await self._send_json(writer, 200, res)
+                elif method == "GET" and path == "/api/agent/profiles":
+                    await self._send_json(writer, 200, await self.mgr.agent_list_profiles())
+                elif method == "POST" and path == "/api/agent/profiles/claim":
+                    payload = self._parse_json_body(raw_body)
+                    if headers.get("x-lease-id") and "lease_id" not in payload:
+                        payload["lease_id"] = headers["x-lease-id"]
+                    await self._send_json(
+                        writer,
+                        200,
+                        await self.mgr.agent_claim_profile(
+                            None,
+                            payload,
+                            idempotency_key=headers.get("idempotency-key"),
+                        ),
+                    )
+                elif method == "GET" and path == "/api/agent/ensure-active":
+                    await self._send_json(writer, 200, await self.mgr.agent_ensure_active(headers.get("x-lease-id")))
+                elif method == "GET" and path.startswith("/api/agent/ensure-running/"):
+                    eid = urllib.parse.unquote(path[len("/api/agent/ensure-running/") :].strip("/"))
+                    await self._send_json(writer, 200, await self.mgr.agent_ensure_running(eid, headers.get("x-lease-id")))
+                elif path.startswith("/api/agent/profiles/"):
+                    rest = [urllib.parse.unquote(s) for s in path[len("/api/agent/profiles/") :].strip("/").split("/") if s]
+                    if len(rest) == 1 and method == "GET":
+                        await self._send_json(writer, 200, await self.mgr.agent_get_profile(rest[0]))
+                    elif len(rest) == 2 and method == "GET" and rest[1] == "wait-resume":
+                        qmap = urllib.parse.parse_qs(parsed.query)
+                        seq_val = int((qmap.get("seq") or ["0"])[0] or 0)
+                        tmo_val = float((qmap.get("timeout") or ["25"])[0] or 25.0)
+                        await self._send_json(writer, 200, await self.mgr.agent_wait_resume(rest[0], seq=seq_val, timeout_sec=tmo_val))
+                    elif len(rest) == 2 and method == "POST":
+                        payload = self._parse_json_body(raw_body)
+                        res = await self.mgr.agent_profile_action(
+                            rest[0],
+                            rest[1],
+                            payload,
+                            headers.get("x-lease-id"),
+                            idempotency_key=headers.get("idempotency-key"),
+                        )
                         await self._send_json(writer, 200, res)
                     else:
-                        await self._send_json(writer, 404, {"error": f"未知动作: {action}"})
+                        await self._send_json(writer, 404, {"ok": False, "error": "路由不存在", "error_code": "NOT_FOUND"})
                 else:
-                    await self._send_json(writer, 404, {"error": "路由不存在"})
-            else:
-                await self._send_json(writer, 404, {"error": "Not Found"})
+                    await self._send_json(writer, 404, {"ok": False, "error": "路由不存在", "error_code": "NOT_FOUND"})
+                return
+
+            # 3. Admin Console Endpoints (strictly require valid fp_admin_session Cookie + CSRF on writes)
+            if path.startswith("/api/"):
+                sess = self._require_admin(headers, method)
+
+                if method == "GET" and path == "/api/auth/session":
+                    await self._send_json(writer, 200, {
+                        "ok": True,
+                        "authenticated": True,
+                        "csrf_token": sess["csrf_token"],
+                    })
+                elif method == "POST" and path == "/api/auth/logout":
+                    self.mgr.destroy_admin_session(sess["sid"])
+                    clear_hdr = self._build_session_cookie("", headers, clear=True)
+                    await self._send_json(
+                        writer,
+                        200,
+                        {"ok": True},
+                        extra_headers=[("Set-Cookie", clear_hdr)],
+                    )
+                elif method == "GET" and path == "/api/profiles":
+                    await self._send_json(writer, 200, await self.mgr.serialize_profiles())
+                elif method == "POST" and path == "/api/profiles":
+                    payload = self._parse_json_body(raw_body)
+                    prof = await self.mgr.create_profile(payload)
+                    pub_prof = await self.mgr.serialize_profile(prof, self.mgr.state.get("agent_active_id") or "")
+                    await self._send_json(writer, 201, {"ok": True, "profile": pub_prof})
+                elif method == "POST" and path == "/api/test-proxy":
+                    payload = self._parse_json_body(raw_body)
+                    target_proxy = str(payload.get("proxy") or "").strip()
+                    ref_eid = str(payload.get("env_id") or "").strip()
+                    if (not target_proxy or "://***" in target_proxy) and ref_eid:
+                        async with self.mgr.state_lock:
+                            ref_prof = self.mgr.find_profile(ref_eid)
+                            if not ref_prof:
+                                raise KeyError(f"工作区 '{ref_eid}' 不存在")
+                            target_proxy = str(ref_prof.get("proxy") or "").strip()
+                    res = await test_proxy_connectivity(target_proxy)
+                    await self._send_json(writer, 200, res)
+                elif method == "POST" and path == "/api/panel/open":
+                    ok = await self.mgr.open_panel_window()
+                    await self._send_json(writer, 200, {"ok": ok})
+                elif path.startswith("/api/profiles/"):
+                    rest = [urllib.parse.unquote(s) for s in path[len("/api/profiles/") :].strip("/").split("/") if s]
+                    if len(rest) == 1 and method == "GET":
+                        async with self.mgr.state_lock:
+                            prof_ref = self.mgr.find_profile(rest[0])
+                            if not prof_ref:
+                                raise KeyError(f"工作区 '{rest[0]}' 不存在")
+                            prof = dict(prof_ref)
+                            act_id = self.mgr.state.get("agent_active_id") or ""
+                        await self._send_json(writer, 200, await self.mgr.serialize_profile(prof, act_id, include_tabs=True))
+                    elif len(rest) == 1 and method in ("PATCH", "PUT"):
+                        payload = self._parse_json_body(raw_body)
+                        prof = await self.mgr.update_profile(rest[0], payload)
+                        pub_prof = await self.mgr.serialize_profile(prof, self.mgr.state.get("agent_active_id") or "")
+                        await self._send_json(writer, 200, {"ok": True, "profile": pub_prof})
+                    elif len(rest) == 1 and method == "DELETE":
+                        await self.mgr.delete_profile(rest[0])
+                        await self._send_json(writer, 200, {"ok": True})
+                    elif len(rest) == 2 and method == "POST":
+                        eid, action = rest
+                        if action == "start":
+                            await self.mgr.start_profile(eid, focus_window=True)
+                            await self._send_json(writer, 200, {"ok": True})
+                        elif action == "stop":
+                            await self.mgr.stop_profile(eid)
+                            await self._send_json(writer, 200, {"ok": True})
+                        elif action == "restart":
+                            await self.mgr.restart_profile(eid)
+                            await self._send_json(writer, 200, {"ok": True})
+                        elif action == "focus":
+                            focused = await self.mgr.focus_profile_window(eid)
+                            await self._send_json(writer, 200, {"ok": focused})
+                        elif action == "activate":
+                            res = await self.mgr.activate_for_agent(eid, auto_start=True, allow_auto_grant=True)
+                            await self._send_json(writer, 200, res)
+                        elif action == "resume":
+                            res = await self.mgr.admin_resume_profile(eid)
+                            await self._send_json(writer, 200, res)
+                        elif action == "handoff":
+                            payload = self._parse_json_body(raw_body)
+                            res = await self.mgr.admin_handoff_profile(eid, payload)
+                            await self._send_json(writer, 200, res)
+                        elif action == "force-release":
+                            res = await self.mgr.admin_force_release(eid)
+                            await self._send_json(writer, 200, res)
+                        elif action == "open-check":
+                            res = await self.mgr.open_check_tab(eid)
+                            await self._send_json(writer, 200, res)
+                        else:
+                            await self._send_json(writer, 404, {"ok": False, "error": f"未知动作: {action}", "error_code": "NOT_FOUND"})
+                    else:
+                        await self._send_json(writer, 404, {"ok": False, "error": "路由不存在", "error_code": "NOT_FOUND"})
+                else:
+                    await self._send_json(writer, 404, {"ok": False, "error": "路由不存在", "error_code": "NOT_FOUND"})
+                return
+
+            await self._send_json(writer, 404, {"ok": False, "error": "Not Found", "error_code": "NOT_FOUND"})
+        except UnauthorizedError as exc:
+            await self._send_json(writer, 401, {"ok": False, "error": str(exc), "error_code": exc.error_code})
+        except CSRFError as exc:
+            await self._send_json(writer, 403, {"ok": False, "error": str(exc), "error_code": exc.error_code})
         except PermissionError as exc:
             await self._send_json(writer, 403, {"ok": False, "error": str(exc), "error_code": "FORBIDDEN"})
         except KeyError as exc:
@@ -5108,7 +6611,10 @@ async def main() -> int:
         stop_event.set()
 
     for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, _on_signal, sig.name)
+        try:
+            loop.add_signal_handler(sig, _on_signal, sig.name)
+        except NotImplementedError:
+            pass
 
     http_srv = AsyncHTTPServer(mgr)
     server = await asyncio.start_server(http_srv.handle, host=MANAGER_HOST, port=MANAGER_PORT, reuse_address=True)

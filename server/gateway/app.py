@@ -1,8 +1,10 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 import re
 import secrets
+import sys
 import time
 import urllib.parse
 
@@ -13,6 +15,25 @@ MANAGER_BASE = os.environ.get("MANAGER_BASE", "http://127.0.0.1:9300").rstrip("/
 CDP_UPSTREAM = os.environ.get("CDP_UPSTREAM", "http://127.0.0.1:19201").rstrip("/")
 PORT = int(os.environ.get("PORT", "9224"))
 CDP_TOKEN = os.environ.get("CDP_TOKEN", "")
+INTERNAL_TOKEN_FILE = Path(os.environ.get("FP_INTERNAL_TOKEN_FILE", "/run/fp-internal.token"))
+
+
+def resolve_internal_token(explicit_token: str | None = None) -> str:
+    if explicit_token is not None and explicit_token.strip():
+        return explicit_token.strip()
+    env_tok = os.environ.get("MANAGER_INTERNAL_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    try:
+        if INTERNAL_TOKEN_FILE.is_file():
+            file_tok = INTERNAL_TOKEN_FILE.read_text(encoding="utf-8").strip()
+            if file_tok:
+                return file_tok
+    except OSError:
+        pass
+    raise RuntimeError(
+        "FATAL: MANAGER_INTERNAL_TOKEN is not set and /run/fp-internal.token is missing or empty (Fail-Closed)."
+    )
 
 
 def _resolve_public_ws_base() -> str:
@@ -132,12 +153,29 @@ class ActiveWSConn:
         ws_client: web.WebSocketResponse,
         mode: str,
         lease_id: str | None,
+        conn_id: str = "",
     ):
         self.env_id = env_id
         self.ws_client = ws_client
         self.mode = mode  # "exclusive" | "readonly" | "implicit"
         self.lease_id = lease_id or None
+        self.conn_id = conn_id
         self.last_activity_mono = time.monotonic()
+
+
+def _mgr_base(app: web.Application) -> str:
+    return str(app.get("manager_base") or MANAGER_BASE).rstrip("/")
+
+
+def _mgr_headers(app: web.Application, extra: dict[str, str] | None = None) -> dict[str, str]:
+    tok = str(app.get("internal_token") or "")
+    if not tok:
+        tok = resolve_internal_token()
+        app["internal_token"] = tok
+    hdrs = {"X-Internal-Token": tok}
+    if extra:
+        hdrs.update(extra)
+    return hdrs
 
 
 def public_http_base() -> str:
@@ -188,6 +226,8 @@ def _raise_for_manager_error(status: int, raw: str) -> None:
     if isinstance(payload, dict):
         payload.setdefault("ok", False)
     body = json.dumps(payload, ensure_ascii=False)
+    if status == 401:
+        raise web.HTTPUnauthorized(text=body, content_type="application/json")
     if status == 403:
         raise web.HTTPForbidden(text=body, content_type="application/json")
     if status == 404:
@@ -202,16 +242,22 @@ def _raise_for_manager_error(status: int, raw: str) -> None:
 
 
 async def authorize_cdp_target(
-    session: aiohttp.ClientSession,
+    app: web.Application,
     env_id: str | None,
     lease_id: str | None,
 ) -> tuple[str, int, str]:
+    session: aiohttp.ClientSession = app["session"]
     payload = {
         "env_id": env_id or "",
         "lease_id": lease_id or "",
     }
-    url = f"{MANAGER_BASE}/api/agent/authorize-cdp"
-    async with session.post(url, json=payload, timeout=aiohttp.ClientTimeout(total=25)) as resp:
+    url = f"{_mgr_base(app)}/api/agent/authorize-cdp"
+    async with session.post(
+        url,
+        json=payload,
+        headers=_mgr_headers(app),
+        timeout=aiohttp.ClientTimeout(total=25),
+    ) as resp:
         raw = await resp.text()
         if resp.status >= 400:
             _raise_for_manager_error(resp.status, raw)
@@ -221,6 +267,61 @@ async def authorize_cdp_target(
             int(data["cdp_port"]),
             str(data.get("mode") or "implicit"),
         )
+
+
+async def ws_acquire_target(
+    app: web.Application,
+    env_id: str | None,
+    lease_id: str | None,
+    conn_id: str,
+) -> tuple[str, int, str]:
+    session: aiohttp.ClientSession = app["session"]
+    payload = {
+        "env_id": env_id or "",
+        "lease_id": lease_id or "",
+        "conn_id": conn_id,
+    }
+    url = f"{_mgr_base(app)}/api/agent/ws-acquire"
+    async with session.post(
+        url,
+        json=payload,
+        headers=_mgr_headers(app),
+        timeout=aiohttp.ClientTimeout(total=25),
+    ) as resp:
+        raw = await resp.text()
+        if resp.status >= 400:
+            _raise_for_manager_error(resp.status, raw)
+        data = json.loads(raw)
+        return (
+            str(data["env_id"]),
+            int(data["cdp_port"]),
+            str(data.get("mode") or "implicit"),
+        )
+
+
+async def ws_release_target(
+    app: web.Application,
+    env_id: str,
+    conn_id: str,
+) -> None:
+    session: aiohttp.ClientSession | None = app.get("session")
+    if session is None or session.closed or not env_id or not conn_id:
+        return
+
+    async def _do_release() -> None:
+        url = f"{_mgr_base(app)}/api/agent/ws-release"
+        async with session.post(
+            url,
+            json={"env_id": env_id, "conn_id": conn_id},
+            headers=_mgr_headers(app),
+            timeout=aiohttp.ClientTimeout(total=3.0),
+        ) as resp:
+            await resp.read()
+
+    try:
+        await asyncio.shield(_do_release())
+    except Exception:
+        pass
 
 
 def rewrite_cdp_json(text: str, env_id: str, lease_id: str | None = None) -> str:
@@ -402,6 +503,9 @@ def sanitize_profile_for_agent(
         "notes": prof.get("notes", ""),
         "proxy_configured": bool(prof.get("proxy_configured")),
         "proxy_masked": prof.get("proxy_masked", ""),
+        "applied_proxy_masked": prof.get("applied_proxy_masked", ""),
+        "proxy_apply_status": prof.get("proxy_apply_status", "direct"),
+        "needs_restart": bool(prof.get("needs_restart", False)),
         "cdp_port": prof.get("cdp_port"),
         "running": bool(prof.get("running")),
         "cdp_ready": bool(prof.get("cdp_ready")),
@@ -473,6 +577,7 @@ async def sync_ws_presence_once(app: web.Application) -> None:
             continue
         ro_cnt = sum(1 for c in live if c.mode == "readonly")
         imp_cnt = sum(1 for c in live if c.mode == "implicit")
+        imp_cids = sorted({c.conn_id for c in live if c.mode == "implicit" and c.conn_id})
         touch_lids = sorted({
             c.lease_id for c in live
             if c.lease_id and (now_mono - c.last_activity_mono) < 35.0
@@ -481,13 +586,15 @@ async def sync_ws_presence_once(app: web.Application) -> None:
             "active_ws": len(live),
             "readonly_ws": ro_cnt,
             "implicit_ws": imp_cnt,
+            "implicit_conn_ids": imp_cids,
             "touch_lease_ids": touch_lids,
         }
 
     try:
         async with session.post(
-            f"{MANAGER_BASE}/api/internal/ws-sync",
+            f"{_mgr_base(app)}/api/internal/ws-sync",
             json={"connections": report},
+            headers=_mgr_headers(app),
             timeout=aiohttp.ClientTimeout(total=2.0),
         ) as resp:
             if resp.status != 200:
@@ -511,6 +618,8 @@ async def sync_ws_presence_once(app: web.Application) -> None:
             await close_env_websockets(app, eid, code=4423, reason="ENV_HANDOFF_PENDING")
             continue
         valid_lids = set(st.get("valid_lease_ids") or [])
+        has_valid_imp = "valid_implicit_conn_ids" in st
+        valid_imp_ids = set(st.get("valid_implicit_conn_ids") or [])
         has_lock = bool(st.get("has_lock", False))
         for conn in conns:
             if conn.ws_client.closed:
@@ -520,7 +629,7 @@ async def sync_ws_presence_once(app: web.Application) -> None:
                     await conn.ws_client.close(code=4409, message=b"LEASE_EXPIRED")
                 except Exception:
                     pass
-            elif conn.mode == "implicit" and has_lock:
+            elif conn.mode == "implicit" and (has_lock or (has_valid_imp and conn.conn_id and conn.conn_id not in valid_imp_ids)):
                 try:
                     await conn.ws_client.close(code=4423, message=b"ENV_LEASED")
                 except Exception:
@@ -548,7 +657,11 @@ async def api_profiles(request: web.Request) -> web.Response:
     check_token(request)
     session: aiohttp.ClientSession = request.app["session"]
     vp_cache: dict = request.app["viewport_cache"]
-    async with session.get(f"{MANAGER_BASE}/api/agent/profiles", timeout=aiohttp.ClientTimeout(total=10)) as resp:
+    async with session.get(
+        f"{_mgr_base(request.app)}/api/agent/profiles",
+        headers=_mgr_headers(request.app),
+        timeout=aiohttp.ClientTimeout(total=10),
+    ) as resp:
         raw = await resp.text()
         if resp.status >= 400:
             _raise_for_manager_error(resp.status, raw)
@@ -587,11 +700,16 @@ async def api_pool_claim(request: web.Request) -> web.Response:
     hdr_lid = extract_lease_id(request, body_in)
     if hdr_lid and "lease_id" not in body_in:
         body_in["lease_id"] = hdr_lid
+    idem_hdr = (request.headers.get("Idempotency-Key") or "").strip()
+    extra_hdrs = {"Idempotency-Key": idem_hdr} if idem_hdr else None
+    if idem_hdr and "request_id" not in body_in:
+        body_in["request_id"] = idem_hdr
 
     session: aiohttp.ClientSession = request.app["session"]
     async with session.post(
-        f"{MANAGER_BASE}/api/agent/profiles/claim",
+        f"{_mgr_base(request.app)}/api/agent/profiles/claim",
         json=body_in,
+        headers=_mgr_headers(request.app, extra_hdrs),
         timeout=aiohttp.ClientTimeout(total=25),
     ) as resp:
         raw = await resp.text()
@@ -615,8 +733,12 @@ async def api_profile_detail(request: web.Request) -> web.Response:
     check_token(request)
     env_id = request.match_info["env_id"]
     session: aiohttp.ClientSession = request.app["session"]
-    url = f"{MANAGER_BASE}/api/agent/profiles/{urllib.parse.quote(env_id)}"
-    async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+    url = f"{_mgr_base(request.app)}/api/agent/profiles/{urllib.parse.quote(env_id)}"
+    async with session.get(
+        url,
+        headers=_mgr_headers(request.app),
+        timeout=aiohttp.ClientTimeout(total=10),
+    ) as resp:
         raw = await resp.text()
         if resp.status >= 400:
             _raise_for_manager_error(resp.status, raw)
@@ -635,8 +757,12 @@ async def api_wait_resume(request: web.Request) -> web.Response:
     timeout_s = request.query.get("timeout", "25")
     session: aiohttp.ClientSession = request.app["session"]
     qs = urllib.parse.urlencode({"seq": seq, "timeout": timeout_s})
-    url = f"{MANAGER_BASE}/api/agent/profiles/{urllib.parse.quote(env_id)}/wait-resume?{qs}"
-    async with session.get(url, timeout=aiohttp.ClientTimeout(total=35)) as resp:
+    url = f"{_mgr_base(request.app)}/api/agent/profiles/{urllib.parse.quote(env_id)}/wait-resume?{qs}"
+    async with session.get(
+        url,
+        headers=_mgr_headers(request.app),
+        timeout=aiohttp.ClientTimeout(total=35),
+    ) as resp:
         raw = await resp.text()
         if resp.status >= 400:
             _raise_for_manager_error(resp.status, raw)
@@ -670,10 +796,19 @@ async def api_profile_action(request: web.Request) -> web.Response:
     lid_in = extract_lease_id(request, body_in)
     if lid_in and "lease_id" not in body_in:
         body_in["lease_id"] = lid_in
+    idem_hdr = (request.headers.get("Idempotency-Key") or "").strip()
+    extra_hdrs = {"Idempotency-Key": idem_hdr} if idem_hdr else None
+    if idem_hdr and action == "claim" and "request_id" not in body_in:
+        body_in["request_id"] = idem_hdr
 
     session: aiohttp.ClientSession = request.app["session"]
-    url = f"{MANAGER_BASE}/api/agent/profiles/{urllib.parse.quote(env_id)}/{action}"
-    async with session.post(url, json=body_in, timeout=aiohttp.ClientTimeout(total=25)) as resp:
+    url = f"{_mgr_base(request.app)}/api/agent/profiles/{urllib.parse.quote(env_id)}/{action}"
+    async with session.post(
+        url,
+        json=body_in,
+        headers=_mgr_headers(request.app, extra_hdrs),
+        timeout=aiohttp.ClientTimeout(total=25),
+    ) as resp:
         raw = await resp.text()
         if resp.status >= 400:
             _raise_for_manager_error(resp.status, raw)
@@ -712,20 +847,7 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
         rest = "json/version"
 
     session: aiohttp.ClientSession = request.app["session"]
-    env_id, cdp_port, effective_mode = await authorize_cdp_target(session, pinned_env, req_lease_id)
-
     is_ws = request.headers.get("Upgrade", "").lower() == "websocket"
-    if not is_ws and effective_mode == "readonly":
-        clean_rest = rest.rstrip("/")
-        if request.method != "GET" or clean_rest not in READONLY_HTTP_JSON_PATHS:
-            raise web.HTTPForbidden(
-                text=json.dumps({
-                    "ok": False,
-                    "error": f"HTTP {request.method} /{rest} is forbidden in readonly lease",
-                    "error_code": "READONLY_LEASE",
-                }, ensure_ascii=False),
-                content_type="application/json",
-            )
 
     qs = request.query_string
     if qs and not rest.startswith("json/new"):
@@ -733,18 +855,20 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
         q_filtered = [(k, v) for k, v in q_pairs if k not in ("lease", "lease_id")]
         qs = urllib.parse.urlencode(q_filtered)
 
-    upstream_http = f"http://127.0.0.1:{cdp_port}/{rest}" + (f"?{qs}" if qs else "")
-    upstream_ws = f"ws://127.0.0.1:{cdp_port}/{rest}" + (f"?{qs}" if qs else "")
-
     if is_ws:
+        conn_id = "wsc_" + secrets.token_hex(12)
+        env_id, cdp_port, effective_mode = await ws_acquire_target(
+            request.app, pinned_env, req_lease_id, conn_id
+        )
+        upstream_ws = f"ws://127.0.0.1:{cdp_port}/{rest}" + (f"?{qs}" if qs else "")
+        conn_entry: ActiveWSConn | None = None
         ws_client = web.WebSocketResponse(max_msg_size=0, heartbeat=30.0)
-        await ws_client.prepare(request)
-
-        conn_entry = ActiveWSConn(env_id, ws_client, effective_mode, req_lease_id or None)
-        request.app["active_ws"].setdefault(env_id, set()).add(conn_entry)
-        asyncio.create_task(sync_ws_presence_once(request.app))
-
         try:
+            await ws_client.prepare(request)
+            conn_entry = ActiveWSConn(env_id, ws_client, effective_mode, req_lease_id or None, conn_id=conn_id)
+            request.app["active_ws"].setdefault(env_id, set()).add(conn_entry)
+            asyncio.create_task(sync_ws_presence_once(request.app))
+
             async with session.ws_connect(
                 upstream_ws,
                 headers={"Host": f"127.0.0.1:{cdp_port}"},
@@ -792,18 +916,42 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
                 done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for t in pending:
                     t.cancel()
+        except Exception:
+            if ws_client.prepared and not ws_client.closed:
+                try:
+                    await ws_client.close(code=1011, message=b"UPSTREAM_WS_ERROR")
+                except Exception:
+                    pass
+            else:
+                raise
         finally:
-            env_set = request.app["active_ws"].get(env_id)
-            if env_set is not None:
-                env_set.discard(conn_entry)
-                if not env_set:
-                    request.app["active_ws"].pop(env_id, None)
+            if conn_entry is not None:
+                env_set = request.app["active_ws"].get(env_id)
+                if env_set is not None:
+                    env_set.discard(conn_entry)
+                    if not env_set:
+                        request.app["active_ws"].pop(env_id, None)
+            await ws_release_target(request.app, env_id, conn_id)
             asyncio.create_task(sync_ws_presence_once(request.app))
         return ws_client
 
+    env_id, cdp_port, effective_mode = await authorize_cdp_target(request.app, pinned_env, req_lease_id)
+    if effective_mode == "readonly":
+        clean_rest = rest.rstrip("/")
+        if request.method != "GET" or clean_rest not in READONLY_HTTP_JSON_PATHS:
+            raise web.HTTPForbidden(
+                text=json.dumps({
+                    "ok": False,
+                    "error": f"HTTP {request.method} /{rest} is forbidden in readonly lease",
+                    "error_code": "READONLY_LEASE",
+                }, ensure_ascii=False),
+                content_type="application/json",
+            )
+
+    upstream_http = f"http://127.0.0.1:{cdp_port}/{rest}" + (f"?{qs}" if qs else "")
     fwd_headers = {
         k: v for k, v in request.headers.items()
-        if k.lower() not in HOP_BY_HOP and k.lower() != "x-lease-id"
+        if k.lower() not in HOP_BY_HOP and k.lower() not in ("x-lease-id", "x-internal-token", "idempotency-key")
     }
     fwd_headers["Host"] = f"127.0.0.1:{cdp_port}"
     body = await request.read()
@@ -829,6 +977,8 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
 
 
 async def on_startup(app: web.Application) -> None:
+    if not app.get("internal_token"):
+        app["internal_token"] = resolve_internal_token()
     app["session"] = aiohttp.ClientSession()
     app["active_ws"] = {}
     app["viewport_cache"] = {}
@@ -848,8 +998,16 @@ async def on_cleanup(app: web.Application) -> None:
     await app["session"].close()
 
 
-def create_app() -> web.Application:
+def create_app(
+    *,
+    manager_base: str | None = None,
+    internal_token: str | None = None,
+) -> web.Application:
+    tok = resolve_internal_token(internal_token)
     app = web.Application()
+    app["internal_token"] = tok
+    if manager_base:
+        app["manager_base"] = manager_base.rstrip("/")
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
     app.router.add_get("/healthz", healthz)
@@ -868,4 +1026,9 @@ def create_app() -> web.Application:
 
 
 if __name__ == "__main__":
-    web.run_app(create_app(), host="0.0.0.0", port=PORT)
+    try:
+        application = create_app()
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        sys.exit(1)
+    web.run_app(application, host="0.0.0.0", port=PORT)

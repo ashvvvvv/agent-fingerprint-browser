@@ -28,10 +28,10 @@ flowchart LR
         ENV1["env-01 (默认持久化工作区)"]
         ENV2["env-02 .. env-N (扩展隔离工作区)"]
 
-        GW <-->|"租约校验 / 状态同步"| MGR
+        GW <-->|"X-Internal-Token 租约校验 / 状态同步"| MGR
         GW <-->|"受控 CDP WebSocket 转发"| ENV1
         GW <-->|"受控 CDP WebSocket 转发"| ENV2
-        MGR -->|"进程托管 / 热切换"| SB
+        MGR -->|"进程托管 / 无损回滚"| SB
         MGR -->|"生命周期管理"| ENV1
         MGR -->|"生命周期管理"| ENV2
         SB -->|"127.0.0.1:relay_port"| ENV2
@@ -51,7 +51,8 @@ flowchart LR
 ### 2. 人机同屏防抢焦点与 X11 穿透式视觉标识
 - **零焦点干扰**：常驻 24-bit `Xorg :99` 配合定制 `Openbox` 窗口策略（禁用新窗口自动抢夺活动焦点），后台智能体拉起工作区或打开新标签页均不会打断人类操作员正在输入的窗口。
 - **XFixes 鼠标穿透彩色外框**：`fp_decor.py` 为每个工作区绘制专属 `3px` 彩色边框与顶部状态铭牌（空闲态显示环境名称，智能体运行态显示 `[AI · <owner>]` 或 `[巡检中]`，人工接管挂起态切换为 `#DC2626` 红色边框与 `[待人工 · <原因>]`）。装饰层通过 `XFixesSetWindowShapeRegion` 实现 100% 鼠标事件穿透，零网页 DOM 改动、零视口遮挡。
-- **双通道低带宽远程桌面**：内置 `xrdp`（启用 `[MS-RDPEGFX]` H.264 低延迟编码与自适应码率控制）与 `TigerVNC + noVNC` Web 通道，兼顾跨国高延迟网络下的流畅接管体验与免客户端浏览器直连。
+- **双通道低带宽远程桌面与 VNC Fail-Closed 门禁**：内置 `xrdp`（启用 `[MS-RDPEGFX]` H.264 低延迟编码与自适应码率控制）与可选 `TigerVNC + noVNC` Web 通道（通过 `ENABLE_NOVNC` 控制开关；启用时强制校验 `VNC_PASSWORD` 与 `VncAuth` 认证，缺失密码或密码文件生成失败立即中止启动，绝不回退无密码模式）。
+- **管理端与内部服务双轨鉴权隔离**：Web 控制台（`:9300`）采用独立 `ADMIN_PASSWORD`（PBKDF2-HMAC-SHA256 恒定时间校验）、`HttpOnly; SameSite=Strict` 会话 Cookie 与写操作强制 `X-CSRF-Token` 防护；容器远程桌面内点击任务栏通过一次性短效票据（`desktop-ticket`）完成免二次输密登录。内部组件（`fp-gateway`、`fp_decor.py`、任务栏探针）统一通过独立 `MANAGER_INTERNAL_TOKEN`（`X-Internal-Token` 请求头）鉴权，与外部 `CDP_TOKEN` 严格分离。
 
 ### 3. Swarm 能力租约锁（Capability Lease）与硬件级只读巡检沙箱
 - **环境级授权开关（`agent_enabled`）**：每个工作区可在控制台独立开启或关闭智能体访问权限。未授权工作区对网关 API 隐藏，任何直接访问均强制返回 `403 Forbidden`，运行中关闭开关将立即以 `4403` 状态码断开存量连接。
@@ -90,6 +91,8 @@ flowchart LR
 ├── skills/
 │   └── remote-shared-browser/
 │       └── SKILL.md                    # 配套智能体操作规范与多工作区协同技能文档
+├── tests/
+│   └── test_security_and_concurrency.py # 鉴权矩阵、代理事务回滚与 11 项并发竞态自动化测试集
 ├── .env.example                        # 服务端与客户端完整环境变量示例模板
 └── README.md                           # 项目说明文档
 ```
@@ -111,10 +114,11 @@ cd agent-fingerprint-browser
 cp .env.example server/.env
 ```
 
-使用 OpenSSL 生成高强度随机 `CDP_TOKEN`，并编辑 `server/.env` 填入实际凭据：
+使用 OpenSSL 生成高强度随机 `CDP_TOKEN` 与 `MANAGER_INTERNAL_TOKEN`，并编辑 `server/.env` 填入实际凭据：
 
 ```bash
-openssl rand -hex 24
+openssl rand -hex 24   # 用于 CDP_TOKEN
+openssl rand -hex 32   # 用于 MANAGER_INTERNAL_TOKEN
 ```
 
 关键环境变量说明：
@@ -122,7 +126,10 @@ openssl rand -hex 24
 | 变量名 | 必填 | 默认值 / 示例 | 说明 |
 | :--- | :---: | :--- | :--- |
 | `CDP_TOKEN` | 是 | 随机 48 位十六进制字符串 | 受控 CDP 网关路径鉴权密钥，切勿使用默认弱口令 |
-| `VNC_PASSWORD` | 是 | 高强度自定义密码 | Web noVNC 远程桌面连接密码 |
+| `ADMIN_PASSWORD` | 是 | 高强度管理员密码 | Web 管理控制台（`:9300`）登录密码（PBKDF2 校验，未配置时拒绝密码登录） |
+| `MANAGER_INTERNAL_TOKEN` | 是 | 随机 64 位十六进制字符串 | `fp-browser`、`fp-gateway` 与桌面辅助进程之间的内部鉴权密钥（`X-Internal-Token`），与 `CDP_TOKEN` 严格分离 |
+| `ENABLE_NOVNC` | 否 | `true` | 是否启动 `TigerVNC + noVNC` Web 桌面通道；设为 `false` 时仅启用 `xrdp` 与管理器 |
+| `VNC_PASSWORD` | 条件必填 | 高强度自定义密码 | `ENABLE_NOVNC=true` 时必填，强制启用 `VncAuth`（缺失时容器立即报错退出） |
 | `RDP_USER` | 否 | `admin` | RDP 远程桌面登录用户名 |
 | `RDP_PASSWORD` | 是 | 高强度自定义密码 | RDP 远程桌面登录密码 |
 | `PUBLIC_GATEWAY_URL` | 否 | `https://cdp.example.com` | 网关公网 HTTPS 地址（用于控制台展示连接信息） |
@@ -192,10 +199,14 @@ cdp.example.com {
 | **SOCKS** | `socks5://` / `socks5h://` / `socks4://` | 支持无认证与用户名密码认证上游桥接 | `socks5://<USERNAME>:<PASSWORD>@198.51.100.10:1080` |
 | **HTTP / HTTPS** | `http://` / `https://` | 支持 Basic Auth 账密认证与 TLS 加密上游代理自动中继 | `http://<USERNAME>:<PASSWORD>@198.51.100.10:8080` |
 
-### 代理安全与热切换机制
-1. **运行期平滑热切换**：工作区运行期间可在 Web 控制台修改节点并执行一键测试或热重载，无需重建容器。
-2. **最小权限运行时文件**：生成的 `sing-box` 运行时配置存放于 `/tmp/fp-sb-<env_id>.json`，强制设置 `0600` 文件权限，工作区停止时立即销毁。
-3. **全链路凭据脱敏**：所有管理接口、网关状态查询与前端界面均只返回 `<scheme>://***@<host>:<port>` 脱敏摘要，原始密码、UUID 与私钥永不通过 API 二次明文回显。
+### 代理模式切换规则与无损回滚机制
+系统严格区分工作区的持久化目标代理（`desired_proxy`）与当前运行中浏览器实际挂载的代理状态（`applied_proxy`），遵循以下切换与回滚准则：
+
+1. **全字段预校验原子事务**：提交工作区配置变更时，服务端先对全部字段、代理 URI 语法及 `sing-box check` 配置合法性进行统一预检；任一参数非法即整体原子拒绝，绝不产生部分字段被修改的脏状态。
+2. **直连 -> 代理（浏览器运行中）**：因直连启动的 Chromium 未挂载 `--proxy-server` 参数，保存代理配置后保持当前窗口不断流，标记 `needs_restart=true`（`proxy_apply_status="pending_restart"`，待重启浏览器生效，绝不虚假报告代理已生效）。
+3. **代理 -> 直连（浏览器运行中）**：清空代理配置后**继续保留当前本地 `sing-box` 中继进程运行**，防止已携带 `--proxy-server` 参数的运行中浏览器断网，同时标记 `needs_restart=true`（`pending_restart`），待重启工作区后正式切换为本机直连。
+4. **代理 A -> 代理 B（运行期热切换与失败自动回滚）**：先在本地临时随机端口试启动代理 B 验证可正常监听，随后在工作区固定中继端口执行平滑热切换；若固定端口切换失败，立即自动回滚拉起原代理 A 中继进程，保持运行态与持久化配置一致，绝不静默断网或跌落为直连。
+5. **中继异常感知与最小权限保护**：后台实时监控 `sing-box` 进程退出状态，意外退出时立即标记 `relay_error`（代理进程异常）；运行时配置文件 `/tmp/fp-sb-<env_id>.json` 强制 `0600` 权限并在停止时清理，所有 API 与前端仅回显 `<scheme>://***@<host>:<port>` 脱敏摘要。
 
 ---
 
@@ -226,7 +237,15 @@ cdp.example.com {
 - **实时断流状态码**：
   - `403` / WebSocket `4403`：工作区未开启 `agent_enabled` 或运行中被管理员撤回授权。
   - `409` / WebSocket `4409`：租约已过期或被冲突锁抢占。
-  - `423` / WebSocket `4423`：工作区处于 `ENV_HANDOFF_PENDING` 人工接管保护期，禁止自动化操作与截屏。
+  - `423` / WebSocket `4423`：工作区处于 `ENV_HANDOFF_PENDING` 人工接管保护期、租约过期（`LEASE_EXPIRED`）或存在并发隐式写连接占用（`ENV_BUSY_IMPLICIT`）。
+
+### 3. 并发安全与幂等保障
+
+- **排他抢占与池化只读上限**：多协程并发抢占同一工作区 `exclusive` 租约严格保证单赢家获锁（其余返回 `409`）；定向与池化申领共用统一校验逻辑，每工作区并发 `readonly` 租约上限为 `5`，满额后池化分配自动跳过该工作区。
+- **隐式 CDP 写连接原子互斥**：兼容无 `lease_id` 的单客户端直连模式，网关在建立上游 WebSocket 前通过 `ws-acquire` 原子占用每环境唯一的隐式写槽位，并发第二个隐式连接立即返回 `423 ENV_BUSY_IMPLICIT`，连接关闭或异常超时自动释放。
+- **异步冷启动二次重验（防 TOCTOU）**：工作区维护单调递增状态纪元（`state_epochs`）。当 `claim` 或 CDP 接入触发异步冷启动浏览器时，启动完成后强制二次校验 `agent_enabled` 与 `handoff` 状态；若冷启动窗口期内发生撤权或人工接管，立即回滚清理预约并返回 `403` / `423`。
+- **申领幂等去重（`Idempotency-Key`）**：`claim` 接口支持 `Idempotency-Key` 请求头与 `request_id` 字段（服务端维护 `120s` 幂等窗口）。客户端在重试循环外生成固定幂等键，网络抖动导致首次响应丢失时重试可直接取回原 `lease_id`，杜绝误报 `409` 与幽灵租约。
+- **客户端同进程并发隔离**：`fp_harness_core.py` 按 `env_id` 维护独立异步操作锁，确保同一工作区的批量动作（`fp_act`）与快照刷新（`RefTable`）严格串行不串号，不同工作区之间完全并行无阻塞；同进程并发调用 `fp_verify_readonly` 采用独立局部租约与局部 CDP 会话，互不覆盖主独占会话的 `RefTable` 或误释放兄弟巡检租约。
 
 ---
 
@@ -377,6 +396,16 @@ FP_AGENT_OWNER = "codex-cli"
     }
   }
   ```
+
+---
+
+## 自动化回归测试
+
+仓库内置基于真实 `asyncio` 同步原语（`Barrier` / `Event`）的端到端回归测试集，覆盖管理端登录与 CSRF 鉴权、内部服务令牌隔离、一次性桌面票据、代理状态机切换与故障自动回滚、以及全部 11 类多智能体并发竞态场景：
+
+```bash
+pytest tests/test_security_and_concurrency.py -v
+```
 
 ---
 
