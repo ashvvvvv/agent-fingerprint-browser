@@ -3107,6 +3107,11 @@ async def test_workspace_tags_end_to_end_and_filter_bar_ui() -> None:
                 flt_data = await r_flt.json()
                 assert [p["id"] for p in flt_data["profiles"]] == ["env-02"]
 
+            async with agent_sess.get(f"{env.gw_cdp_base}/profiles", params={"tag": "跨境电商,社媒"}) as r_multi:
+                assert r_multi.status == 200
+                multi_data = await r_multi.json()
+                assert [p["id"] for p in multi_data["profiles"]] == ["env-01"]
+
             # 3) Pooled claim with tags filter selects only matching workspace and returns tags
             async with agent_sess.post(
                 f"{env.gw_cdp_base}/profiles/claim",
@@ -3146,6 +3151,9 @@ async def test_workspace_tags_end_to_end_and_filter_bar_ui() -> None:
                 assert 'id="fTagInput"' in ui_html
                 assert 'id="filterBar"' in ui_html
                 assert 'id="tagFilterStrip"' in ui_html
+                assert 'let tagFilters = []' in ui_html
+                assert 'function toggleTagMatchMode()' in ui_html
+                assert 'function clearAllFilters()' in ui_html
                 assert 'data-status="running"' in ui_html
                 assert 'data-status="agent"' in ui_html
                 assert 'data-view="running"' not in ui_html

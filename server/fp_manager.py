@@ -4760,6 +4760,47 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
     font-size: 10.5px;
     opacity: 0.68;
   }
+  .tag-mode-btn {
+    height: 24px;
+    padding: 0 7px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--fg-2);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.1s, border-color 0.1s, color 0.1s;
+  }
+  .tag-mode-btn:hover {
+    background: var(--bg-hover);
+    border-color: var(--fg-muted);
+    color: var(--fg);
+  }
+  .tag-clear-btn {
+    height: 24px;
+    padding: 0 7px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--fg-muted);
+    font-family: inherit;
+    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.1s, border-color 0.1s, color 0.1s;
+  }
+  .tag-clear-btn:hover {
+    background: var(--bg-hover);
+    border-color: var(--border);
+    color: var(--fg);
+  }
 
   /* Row Tags & Drawer Interactive Tag Chip Editor */
   .env-sub-row {
@@ -6330,7 +6371,8 @@ let state = {
 };
 let curView = 'envs';
 let statusFilter = 'all';
-let tagFilter = '';
+let tagFilters = [];
+let tagMatchMode = 'and';
 let editingId = null;
 let editingTags = [];
 let proxyDirty = false;
@@ -6585,10 +6627,32 @@ function setStatusFilter(f) {
 function toggleTagFilter(tag) {
   const clean = String(tag || '').trim();
   if (!clean) {
-    tagFilter = '';
+    tagFilters = [];
   } else {
-    tagFilter = (tagFilter.toLowerCase() === clean.toLowerCase()) ? '' : clean;
+    const low = clean.toLowerCase();
+    const idx = tagFilters.findIndex(t => t.toLowerCase() === low);
+    if (idx >= 0) {
+      tagFilters.splice(idx, 1);
+    } else {
+      tagFilters.push(clean);
+    }
   }
+  render();
+}
+
+function toggleTagMatchMode() {
+  tagMatchMode = (tagMatchMode === 'or') ? 'and' : 'or';
+  render();
+}
+
+function clearAllFilters() {
+  statusFilter = 'all';
+  tagFilters = [];
+  const qi = document.getElementById('qInput');
+  if (qi) qi.value = '';
+  document.querySelectorAll('.seg-tab[data-status]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.status === 'all');
+  });
   render();
 }
 
@@ -6639,54 +6703,78 @@ function render() {
 
   document.getElementById('viewTitle').textContent = '浏览环境';
 
-  // Render dynamic tag filter pills in right-pane filter bar
+  // Render dynamic multi-select tag filter pills in right-pane filter bar
   const allTagItems = collectAllTags(all);
-  if (tagFilter && !allTagItems.some(it => it.key === tagFilter.toLowerCase())) {
-    tagFilter = '';
-  }
+  const validTagKeys = new Set(allTagItems.map(it => it.key));
+  tagFilters = tagFilters.filter(t => validTagKeys.has(t.toLowerCase()));
+  const activeTagSet = new Set(tagFilters.map(t => t.toLowerCase()));
   const tagStrip = document.getElementById('tagFilterStrip');
   if (tagStrip) {
     if (!allTagItems.length) {
       tagStrip.innerHTML = '';
     } else {
+      const modeBtn = (tagFilters.length >= 2)
+        ? '<button type="button" class="tag-mode-btn" onclick="toggleTagMatchMode()" ' +
+          'title="点击切换多选匹配方式：全部满足（交集） / 任一满足（并集）">' +
+          (tagMatchMode === 'or' ? '任一满足' : '全部满足') + '</button>'
+        : '';
       const pills = allTagItems.map(it => {
-        const isAct = (tagFilter && tagFilter.toLowerCase() === it.key);
+        const isAct = activeTagSet.has(it.key);
         return (
           '<button type="button" class="tag-filter-btn' + (isAct ? ' active' : '') + '" ' +
-          'onclick="toggleTagFilter(\'' + esc(it.label).replace(/'/g, "\\'") + '\')">' +
+          'aria-pressed="' + (isAct ? 'true' : 'false') + '" ' +
+          'data-tag="' + esc(it.label) + '" ' +
+          'onclick="toggleTagFilter(this.dataset.tag)">' +
             '<span>#' + esc(it.label) + '</span>' +
             '<span class="tag-filter-cnt">' + it.count + '</span>' +
           '</button>'
         );
       }).join('');
-      const clrBtn = tagFilter
-        ? '<button type="button" class="tag-filter-btn" onclick="toggleTagFilter(\'\')">清除</button>'
+      const clrBtn = tagFilters.length
+        ? '<button type="button" class="tag-clear-btn" onclick="toggleTagFilter(\'\')">' +
+          (tagFilters.length > 1 ? ('清除 (' + tagFilters.length + ')') : '清除') + '</button>'
         : '';
-      tagStrip.innerHTML = '<span class="tag-filter-lbl">标签</span>' + pills + clrBtn;
+      tagStrip.innerHTML = '<span class="tag-filter-lbl">标签</span>' + modeBtn + pills + clrBtn;
     }
   }
 
   const q = (document.getElementById('qInput').value || '').trim().toLowerCase();
-  const tfLow = tagFilter.toLowerCase();
   const rows = all.filter(p => {
     if (statusFilter === 'running' && !p.running) return false;
     if (statusFilter === 'agent' && !p.agent_enabled) return false;
     const pTags = Array.isArray(p.tags) ? p.tags : [];
-    if (tfLow && !pTags.some(t => String(t).toLowerCase() === tfLow)) return false;
+    if (activeTagSet.size) {
+      const pTagSet = new Set(pTags.map(t => String(t).toLowerCase()));
+      if (tagMatchMode === 'or') {
+        let hit = false;
+        for (const k of activeTagSet) {
+          if (pTagSet.has(k)) { hit = true; break; }
+        }
+        if (!hit) return false;
+      } else {
+        for (const k of activeTagSet) {
+          if (!pTagSet.has(k)) return false;
+        }
+      }
+    }
     if (!q) return true;
     const hay = [p.id, p.name, pTags.join(' '), p.platform, p.lang, p.timezone, p.proxy_masked].join(' ').toLowerCase();
     return hay.includes(q);
   });
 
+  const hasFilter = Boolean(statusFilter !== 'all' || tagFilters.length || q);
   const metaParts = [all.length + ' 个环境', runCnt + ' 个运行中'];
-  if (statusFilter !== 'all' || tagFilter || q) {
+  if (hasFilter) {
     metaParts.push('当前显示 ' + rows.length + ' 个');
   }
   document.getElementById('viewMeta').textContent = metaParts.join(' · ');
 
   const tbody = document.getElementById('tbody');
   if (!rows.length) {
-    tbody.innerHTML = '<tr class="empty-row"><td colspan="6">没有符合当前筛选条件的浏览器环境</td></tr>';
+    const resetHtml = hasFilter
+      ? ' <button type="button" class="btn btn-sm" style="margin-left:8px" onclick="clearAllFilters()">清空筛选</button>'
+      : '';
+    tbody.innerHTML = '<tr class="empty-row"><td colspan="6">没有符合当前筛选条件的浏览器环境' + resetHtml + '</td></tr>';
     return;
   }
 
@@ -6694,8 +6782,8 @@ function render() {
     const pTags = Array.isArray(p.tags) ? p.tags : [];
     const rowTagHtml = pTags.length
       ? '<span class="row-tags">' + pTags.map(t => {
-          const isAct = (tfLow && String(t).toLowerCase() === tfLow);
-          return '<button type="button" class="row-tag' + (isAct ? ' active' : '') + '" onclick="event.stopPropagation();toggleTagFilter(\'' + esc(t).replace(/'/g, "\\'") + '\')" title="按标签 #' + esc(t) + ' 筛选">#' + esc(t) + '</button>';
+          const isAct = activeTagSet.has(String(t).toLowerCase());
+          return '<button type="button" class="row-tag' + (isAct ? ' active' : '') + '" data-tag="' + esc(t) + '" onclick="event.stopPropagation();toggleTagFilter(this.dataset.tag)" title="点击添加/取消标签 #' + esc(t) + ' 筛选（支持多选）">#' + esc(t) + '</button>';
         }).join('') + '</span>'
       : '';
 
