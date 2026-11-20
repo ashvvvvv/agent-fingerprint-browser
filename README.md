@@ -176,12 +176,26 @@ browser.example.com {
             uri /api/auth/verify?next={uri}
         }
         @novnc_static path /app/* /core/* /vendor/* /fp-ui.css /fp-sso.js /fp-favicon.svg
-        header @novnc_static Cache-Control "private, max-age=3600"
-        reverse_proxy 127.0.0.1:6081 {
-            flush_interval -1
-            transport http {
-                keepalive 15s
-                keepalive_idle_conns 4
+        handle @novnc_static {
+            reverse_proxy 127.0.0.1:6081 {
+                @ok status 200
+                handle_response @ok {
+                    header Cache-Control "private, max-age=3600"
+                    copy_response
+                }
+                transport http {
+                    keepalive 15s
+                    keepalive_idle_conns 4
+                }
+            }
+        }
+        handle {
+            reverse_proxy 127.0.0.1:6081 {
+                flush_interval -1
+                transport http {
+                    keepalive 15s
+                    keepalive_idle_conns 4
+                }
             }
         }
     }

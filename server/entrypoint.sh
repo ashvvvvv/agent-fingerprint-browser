@@ -347,7 +347,7 @@ FAVEOF
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#18181b">
 <title>指纹桌面</title>
-<link rel="icon" type="image/svg+xml" href="fp-favicon.svg?v=207">
+<link rel="icon" type="image/svg+xml" href="fp-favicon.svg?v=208">
 <style>html,body{margin:0;height:100%;background:#0c0d10;}</style>
 <script>
 try {
@@ -884,8 +884,8 @@ const origShowStatus = UI.showStatus;
 
 const FP_BRAND_TITLE = "指纹桌面";
 const MAX_AUTO_CONNECT_ATTEMPTS = 5;
-const HANDSHAKE_STALL_MS = 5000;
-const OVERALL_CONNECT_TIMEOUT_MS = 14000;
+const HANDSHAKE_STALL_MS = 6000;
+const OVERALL_CONNECT_TIMEOUT_MS = 15000;
 
 const FP_DESKTOP_MARK_SVG =
     '<svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">' +
@@ -1465,13 +1465,13 @@ txt = re.sub(
     txt,
     flags=re.I,
 )
-favicon_tag = "    <link id=\"fpFavicon\" rel=\"icon\" type=\"image/svg+xml\" href=\"fp-favicon.svg?v=207\">\n"
+favicon_tag = "    <link id=\"fpFavicon\" rel=\"icon\" type=\"image/svg+xml\" href=\"fp-favicon.svg?v=208\">\n"
 txt = txt.replace("<title>指纹桌面</title>", "<title>指纹桌面</title>\n" + favicon_tag.rstrip("\n"), 1)
 
 # 3. Inject modern UI stylesheet right after input.css
 txt = re.sub(r"[ \t]*<link\s+[^>]*href=\"fp-ui\.css[^\"]*\"[^>]*>\r?\n?", "", txt, flags=re.I)
 css_needle = "<link rel=\"stylesheet\" href=\"app/styles/input.css\">"
-css_tag = "    <link rel=\"stylesheet\" href=\"fp-ui.css?v=207\">"
+css_tag = "    <link rel=\"stylesheet\" href=\"fp-ui.css?v=208\">"
 if css_needle in txt:
     txt = txt.replace(css_needle, css_needle + "\n" + css_tag, 1)
 elif "</head>" in txt:
@@ -1480,7 +1480,7 @@ elif "</head>" in txt:
 # 4. Inject fp-sso.js module with version cache-buster
 txt = re.sub(r"[ \t]*<script\s+[^>]*src=\"fp-sso\.js[^\"]*\"[^>]*></script>\r?\n?", "", txt, flags=re.I)
 js_needle = "src=\"app/error-handler.js\"></script>"
-js_tag = "    <script type=\"module\" src=\"fp-sso.js?v=207\"></script>"
+js_tag = "    <script type=\"module\" src=\"fp-sso.js?v=208\"></script>"
 if js_needle in txt:
     txt = txt.replace(js_needle, js_needle + "\n" + js_tag, 1)
 elif "</head>" in txt:
@@ -1708,7 +1708,7 @@ if [ "$NOVNC_ENABLED" = "1" ]; then
   chmod 600 /run/fp-vnc.secret
   unset VNC_PASSWORD VNC_PW
   env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN vncconfig -display :99 -nowin >/tmp/vncconfig.log 2>&1 &
-  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN x0tigervncserver -display :99 -desktop "Fingerprint Browser" -localhost yes -rfbport 5900 -SecurityTypes VncAuth -PasswordFile /tmp/.vncpasswd -AlwaysShared=1 -AcceptSetDesktopSize=1 -FrameRate=15 -BlacklistThreshold=50 -BlacklistTimeout=5 >/tmp/x0vnc.log 2>&1 &
+  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN x0tigervncserver -display :99 -desktop "Fingerprint Browser" -localhost yes -rfbport 5900 -SecurityTypes VncAuth -PasswordFile /tmp/.vncpasswd -AlwaysShared=1 -AcceptSetDesktopSize=1 -FrameRate=15 -BlacklistThreshold=20 -BlacklistTimeout=5 >/tmp/x0vnc.log 2>&1 &
   env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN websockify --heartbeat=20 --web /usr/share/novnc 6080 127.0.0.1:5900 >/tmp/novnc.log 2>&1 &
 else
   unset VNC_PASSWORD VNC_PW
