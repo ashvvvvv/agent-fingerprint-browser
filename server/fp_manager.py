@@ -4422,11 +4422,37 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
   }
   .btn:focus-visible,
   .nav-item:focus-visible,
-  .sb-logout-btn:focus-visible,
-  .field-input:focus-visible,
-  .field-select:focus-visible {
-    outline: 2px solid rgba(24, 24, 27, 0.2);
+  .sb-logout-btn:focus-visible {
+    outline: 2px solid rgba(24, 24, 27, 0.18);
     outline-offset: 1px;
+  }
+  .pane-body,
+  .drawer-body,
+  .fp-pop-list {
+    scrollbar-width: thin;
+    scrollbar-color: #d4d4d8 transparent;
+  }
+  .pane-body::-webkit-scrollbar,
+  .drawer-body::-webkit-scrollbar,
+  .fp-pop-list::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .pane-body::-webkit-scrollbar-track,
+  .drawer-body::-webkit-scrollbar-track,
+  .fp-pop-list::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .pane-body::-webkit-scrollbar-thumb,
+  .drawer-body::-webkit-scrollbar-thumb,
+  .fp-pop-list::-webkit-scrollbar-thumb {
+    background: #d4d4d8;
+    border-radius: 999px;
+  }
+  .pane-body::-webkit-scrollbar-thumb:hover,
+  .drawer-body::-webkit-scrollbar-thumb:hover,
+  .fp-pop-list::-webkit-scrollbar-thumb:hover {
+    background: #a1a1aa;
   }
   .sb-nav {
     flex: 1;
@@ -5049,7 +5075,7 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
     top: 0;
     right: 0;
     bottom: 0;
-    width: 440px;
+    width: 460px;
     max-width: 100vw;
     z-index: 101;
     background: var(--bg-surface);
@@ -5063,7 +5089,7 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
   .drawer.open { transform: translateX(0); }
   .drawer-head {
     height: 52px;
-    padding: 0 20px;
+    padding: 0 22px;
     border-bottom: 1px solid var(--border);
     display: flex;
     align-items: center;
@@ -5078,11 +5104,11 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
   .drawer-body {
     flex: 1;
     overflow-y: auto;
-    padding: 18px 20px;
+    padding: 18px 22px 22px;
   }
   .drawer-foot {
     height: 56px;
-    padding: 0 20px;
+    padding: 0 22px;
     border-top: 1px solid var(--border);
     background: var(--bg-subtle);
     display: flex;
@@ -5106,6 +5132,7 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
     font-size: 11.5px;
     font-weight: 600;
     color: var(--fg-muted);
+    letter-spacing: 0.02em;
     margin-bottom: 12px;
   }
   .f-grid {
@@ -5119,10 +5146,29 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 5px;
+    gap: 10px;
+    margin-bottom: 6px;
     font-size: 12px;
     font-weight: 500;
     color: var(--fg-2);
+  }
+  .f-label > span:first-child {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .f-label-hint {
+    font-weight: 400;
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .f-hint {
+    margin-top: 5px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--fg-muted);
   }
   .f-link {
     border: 0;
@@ -5134,33 +5180,212 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
     cursor: pointer;
     text-decoration: underline;
     text-underline-offset: 2px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .f-link:hover { color: var(--fg); }
 
   .field-input, .field-select {
     width: 100%;
-    height: 33px;
+    height: 34px;
     padding: 0 10px;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 7px;
     background: var(--bg-surface);
     color: var(--fg);
     font-family: inherit;
     font-size: 12.5px;
     outline: none;
-    transition: border-color 0.12s;
+    transition: border-color 0.14s, box-shadow 0.14s, background 0.14s;
   }
   .field-input.mono { font-family: var(--mono); font-size: 12px; }
+  .field-input:hover:not(:disabled):not(:focus) {
+    border-color: var(--border-strong);
+  }
   .field-input:focus, .field-select:focus {
-    border-color: var(--fg-2);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.08);
+    outline: none;
   }
   .field-input:disabled {
     background: var(--bg-subtle);
     color: var(--fg-muted);
+    cursor: not-allowed;
   }
+
+  /* Custom Select & Searchable Combobox */
+  .fp-combo {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+  }
+  .fp-combo .field-input {
+    padding-right: 32px;
+  }
+  .fp-combo.open .field-input {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.08);
+  }
+  .fp-combo-btn {
+    position: absolute;
+    right: 3px;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--fg-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+  }
+  .fp-combo-btn:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .fp-chevron {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    color: var(--fg-muted);
+    transition: transform 0.16s ease, color 0.12s ease;
+  }
+  .fp-combo.open .fp-chevron,
+  .fp-select-btn.open .fp-chevron {
+    transform: rotate(180deg);
+    color: var(--fg);
+  }
+  .fp-select-btn {
+    width: 100%;
+    height: 34px;
+    padding: 0 9px 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--bg-surface);
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 12.5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    text-align: left;
+    outline: none;
+    transition: border-color 0.14s, box-shadow 0.14s, background 0.14s;
+  }
+  .fp-select-btn:hover:not(:disabled) {
+    border-color: var(--border-strong);
+  }
+  .fp-select-btn:focus,
+  .fp-select-btn.open {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.08);
+  }
+  .fp-select-btn:disabled {
+    background: var(--bg-subtle);
+    color: var(--fg-muted);
+    cursor: not-allowed;
+  }
+  .fp-select-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fp-pop {
+    position: fixed;
+    z-index: 260;
+    display: none;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    box-shadow: 0 12px 32px rgba(9, 9, 11, 0.12), 0 2px 6px rgba(9, 9, 11, 0.05);
+    padding: 4px;
+  }
+  .fp-pop.open { display: block; }
+  .fp-pop-list {
+    max-height: 232px;
+    overflow-y: auto;
+  }
+  .fp-pop-item {
+    width: 100%;
+    min-height: 32px;
+    padding: 6px 9px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.08s;
+  }
+  .fp-pop-item:hover,
+  .fp-pop-item.hl {
+    background: var(--bg-hover);
+  }
+  .fp-pop-item.selected {
+    background: #f4f4f5;
+    font-weight: 500;
+  }
+  .fp-pop-main {
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex: 1;
+    overflow: hidden;
+  }
+  .fp-pop-val {
+    color: var(--fg);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .fp-pop-val.mono {
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .fp-pop-sub {
+    color: var(--fg-muted);
+    font-size: 11.5px;
+    font-weight: 400;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fp-pop-chk {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    color: var(--fg);
+    opacity: 0;
+  }
+  .fp-pop-item.selected .fp-pop-chk {
+    opacity: 1;
+  }
+  .fp-pop-empty {
+    padding: 12px 10px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
   .input-inline {
     display: flex;
+    align-items: center;
     gap: 6px;
+  }
+  .input-inline .btn {
+    height: 34px;
   }
   .proxy-feedback {
     margin-top: 6px;
@@ -5532,7 +5757,11 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
           </div>
           <p class="sec-desc">当外部工具固定连接根路径 <span class="mono">/&lt;CDP_TOKEN&gt;</span> 时，网关自动转发至以下已授权环境：</p>
           <div class="route-bar">
-            <select id="defRouteSelect" class="field-select" style="width:260px"></select>
+            <input type="hidden" id="defRouteSelect" value="">
+            <button type="button" id="defRouteBtn" class="fp-select-btn" style="width:268px" onclick="toggleSelectMenu(event, 'route')">
+              <span class="fp-select-label" id="defRouteLabel">当前无已授权环境</span>
+              <svg class="fp-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="4,6 8,10 12,6"/></svg>
+            </button>
             <button class="btn" onclick="saveDefaultRoute()">设为默认路由</button>
           </div>
         </div>
@@ -5562,6 +5791,9 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
 <!-- Row Context Menu -->
 <div id="ctxMenu" class="ctx-menu"></div>
 
+<!-- Custom Dropdown / Combobox Popover -->
+<div id="fpPopMenu" class="fp-pop" role="listbox" onclick="event.stopPropagation()"></div>
+
 <!-- Slide-Over Inspector / Editor Drawer -->
 <div id="drawerBackdrop" class="drawer-backdrop" onclick="closeEditor()"></div>
 <aside id="drawer" class="drawer" aria-hidden="true">
@@ -5574,20 +5806,20 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
       <div class="f-sec-title">基本信息</div>
       <div class="f-grid">
         <div class="f-row">
-          <label class="f-label" for="fName">环境名称</label>
+          <label class="f-label" for="fName"><span>环境名称</span></label>
           <input id="fName" class="field-input" type="text" required placeholder="例如：工作区 04">
         </div>
         <div class="f-row">
-          <label class="f-label" for="fId">环境 ID</label>
+          <label class="f-label" for="fId"><span>环境 ID</span></label>
           <input id="fId" class="field-input mono" type="text" placeholder="留空自动分配">
         </div>
       </div>
       <div class="f-row">
-        <label class="f-label">窗口边框标识色</label>
+        <label class="f-label"><span>窗口边框标识色</span></label>
         <div id="swatchWrap" class="swatches"></div>
       </div>
       <div class="f-row">
-        <label class="f-label" for="fNotes">用途备注 <span style="font-weight:400;color:var(--fg-muted)">供人工区分及 Agent 识别用途</span></label>
+        <label class="f-label" for="fNotes"><span>用途备注</span><span class="f-label-hint">供人工与 Agent 识别用途</span></label>
         <input id="fNotes" class="field-input" type="text" placeholder="选填，例如：店铺后台巡检 / 数据看板">
       </div>
     </div>
@@ -5596,12 +5828,12 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
       <div class="f-sec-title">浏览器指纹</div>
       <div class="f-grid">
         <div class="f-row">
-          <label class="f-label" for="fPlatform">操作系统</label>
-          <select id="fPlatform" class="field-select">
-            <option value="windows">Windows</option>
-            <option value="macos">macOS</option>
-            <option value="linux">Linux</option>
-          </select>
+          <label class="f-label" for="fPlatformBtn"><span>操作系统</span></label>
+          <input type="hidden" id="fPlatform" value="windows">
+          <button type="button" id="fPlatformBtn" class="fp-select-btn" onclick="toggleSelectMenu(event, 'platform')">
+            <span class="fp-select-label" id="fPlatformLabel">Windows</span>
+            <svg class="fp-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="4,6 8,10 12,6"/></svg>
+          </button>
         </div>
         <div class="f-row">
           <label class="f-label" for="fSeed">
@@ -5613,30 +5845,28 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
       </div>
       <div class="f-grid">
         <div class="f-row">
-          <label class="f-label" for="fLang">界面语言</label>
-          <input id="fLang" class="field-input mono" type="text" list="langOpts" required placeholder="en-US">
-          <datalist id="langOpts">
-            <option value="en-US"></option>
-            <option value="en-GB"></option>
-            <option value="zh-CN"></option>
-            <option value="ja-JP"></option>
-            <option value="de-DE"></option>
-            <option value="es-ES"></option>
-          </datalist>
+          <label class="f-label" for="fLang"><span>界面语言</span></label>
+          <div class="fp-combo" id="comboLang">
+            <input id="fLang" class="field-input mono" type="text" autocomplete="off" required placeholder="en-US"
+              onfocus="openComboMenu('lang', false)"
+              onclick="openComboMenu('lang', false)"
+              oninput="openComboMenu('lang', true)">
+            <button type="button" class="fp-combo-btn" tabindex="-1" title="选择界面语言" aria-label="选择界面语言" onmousedown="event.preventDefault()" onclick="toggleComboMenu(event, 'lang')">
+              <svg class="fp-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="4,6 8,10 12,6"/></svg>
+            </button>
+          </div>
         </div>
         <div class="f-row">
-          <label class="f-label" for="fTz">时区 (IANA)</label>
-          <input id="fTz" class="field-input mono" type="text" list="tzOpts" required placeholder="UTC">
-          <datalist id="tzOpts">
-            <option value="UTC"></option>
-            <option value="America/New_York"></option>
-            <option value="America/Los_Angeles"></option>
-            <option value="Europe/London"></option>
-            <option value="Europe/Madrid"></option>
-            <option value="Asia/Shanghai"></option>
-            <option value="Asia/Tokyo"></option>
-            <option value="Asia/Singapore"></option>
-          </datalist>
+          <label class="f-label" for="fTz"><span>时区 (IANA)</span></label>
+          <div class="fp-combo" id="comboTz">
+            <input id="fTz" class="field-input mono" type="text" autocomplete="off" required placeholder="UTC"
+              onfocus="openComboMenu('tz', false)"
+              onclick="openComboMenu('tz', false)"
+              oninput="openComboMenu('tz', true)">
+            <button type="button" class="fp-combo-btn" tabindex="-1" title="选择时区" aria-label="选择时区" onmousedown="event.preventDefault()" onclick="toggleComboMenu(event, 'tz')">
+              <svg class="fp-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="4,6 8,10 12,6"/></svg>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -5644,11 +5874,12 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
     <div class="f-sec">
       <div class="f-sec-title">网络代理</div>
       <div class="f-row">
-        <label class="f-label" for="fProxy">上游代理地址 <span style="font-weight:400;color:var(--fg-muted)">支持 http / socks5 / ss / vless / vmess / trojan / hy2 / tuic，留空直连</span></label>
+        <label class="f-label" for="fProxy"><span>上游代理地址</span><span class="f-label-hint">留空直连</span></label>
         <div class="input-inline">
           <input id="fProxy" class="field-input mono" type="text" oninput="proxyDirty=true" placeholder="ss://... 或 vless:// / vmess:// / trojan:// / hy2:// / socks5://">
           <button type="button" class="btn" id="btnProxyTest" onclick="checkProxy()">检测</button>
         </div>
+        <div class="f-hint">支持 http / https / socks4 / socks5 / ss / vless / vmess / trojan / hy2 / tuic</div>
         <div id="proxyFeedback" class="proxy-feedback"></div>
       </div>
     </div>
@@ -5686,6 +5917,50 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
 <div id="toast" class="toast"></div>
 
 <script>
+const PLATFORM_OPTIONS = [
+  { value: 'windows', label: 'Windows', sub: '桌面端' },
+  { value: 'macos', label: 'macOS', sub: 'Apple' },
+  { value: 'linux', label: 'Linux', sub: '桌面端' }
+];
+
+const LANG_OPTIONS = [
+  { value: 'en-US', sub: '英语 · 美国' },
+  { value: 'en-GB', sub: '英语 · 英国' },
+  { value: 'zh-CN', sub: '简体中文' },
+  { value: 'zh-TW', sub: '繁体中文 · 台湾' },
+  { value: 'zh-HK', sub: '繁体中文 · 香港' },
+  { value: 'ja-JP', sub: '日语 · 日本' },
+  { value: 'ko-KR', sub: '韩语 · 韩国' },
+  { value: 'de-DE', sub: '德语 · 德国' },
+  { value: 'fr-FR', sub: '法语 · 法国' },
+  { value: 'es-ES', sub: '西班牙语 · 西班牙' },
+  { value: 'pt-BR', sub: '葡萄牙语 · 巴西' },
+  { value: 'ru-RU', sub: '俄语 · 俄罗斯' }
+];
+
+const TZ_OPTIONS = [
+  { value: 'UTC', sub: '协调世界时 · UTC+0' },
+  { value: 'America/New_York', sub: '纽约 · UTC-5' },
+  { value: 'America/Chicago', sub: '芝加哥 · UTC-6' },
+  { value: 'America/Los_Angeles', sub: '洛杉矶 · UTC-8' },
+  { value: 'America/Sao_Paulo', sub: '圣保罗 · UTC-3' },
+  { value: 'Europe/London', sub: '伦敦 · UTC+0' },
+  { value: 'Europe/Madrid', sub: '马德里 · UTC+1' },
+  { value: 'Europe/Paris', sub: '巴黎 · UTC+1' },
+  { value: 'Europe/Berlin', sub: '柏林 · UTC+1' },
+  { value: 'Europe/Amsterdam', sub: '阿姆斯特丹 · UTC+1' },
+  { value: 'Asia/Shanghai', sub: '上海 / 北京 · UTC+8' },
+  { value: 'Asia/Hong_Kong', sub: '香港 · UTC+8' },
+  { value: 'Asia/Taipei', sub: '台北 · UTC+8' },
+  { value: 'Asia/Singapore', sub: '新加坡 · UTC+8' },
+  { value: 'Asia/Tokyo', sub: '东京 · UTC+9' },
+  { value: 'Asia/Seoul', sub: '首尔 · UTC+9' },
+  { value: 'Australia/Sydney', sub: '悉尼 · UTC+10' }
+];
+
+let popState = { kind: null, items: [], hlIdx: -1 };
+let routeOptions = [];
+
 const SWATCH_FALLBACK = [
   { key: 'blue', hex: '#2563EB', label: '蓝' },
   { key: 'emerald', hex: '#059669', label: '绿' },
@@ -6102,16 +6377,22 @@ function renderApiView(authList) {
   if (state.public_gateway_url) document.getElementById('apiPubUrl').textContent = state.public_gateway_url;
 
   const sel = document.getElementById('defRouteSelect');
+  const btn = document.getElementById('defRouteBtn');
+  const lbl = document.getElementById('defRouteLabel');
   if (!authList.length) {
-    sel.innerHTML = '<option value="">当前无已授权环境</option>';
-    sel.disabled = true;
+    routeOptions = [];
+    sel.value = '';
+    btn.disabled = true;
+    lbl.textContent = '当前无已授权环境';
   } else {
-    sel.disabled = false;
-    sel.innerHTML = authList.map(p =>
-      '<option value="' + esc(p.id) + '"' + (p.id === state.agent_active_id ? ' selected' : '') + '>' +
-      esc(p.name) + ' (' + esc(p.id) + ')' +
-      '</option>'
-    ).join('');
+    routeOptions = authList.map(p => ({
+      value: p.id,
+      label: p.name + ' (' + p.id + ')',
+      sub: p.running ? '运行中' : '已停止'
+    }));
+    btn.disabled = false;
+    const picked = authList.find(p => p.id === state.agent_active_id) || authList[0];
+    setDefRouteValue(picked.id);
   }
 
   document.getElementById('epTbody').innerHTML = ENDPOINTS.map(ep =>
@@ -6234,6 +6515,210 @@ function closeRowMenu() {
   menuTargetId = null;
 }
 
+/* Custom Select & Searchable Combobox Popover */
+const CHK_SVG = '<svg class="fp-pop-chk" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5,8.5 6.5,11.5 12.5,4.8"/></svg>';
+
+function setPlatformValue(val) {
+  const clean = PLATFORM_OPTIONS.some(o => o.value === val) ? val : 'windows';
+  document.getElementById('fPlatform').value = clean;
+  const opt = PLATFORM_OPTIONS.find(o => o.value === clean);
+  document.getElementById('fPlatformLabel').textContent = opt ? opt.label : clean;
+}
+
+function setDefRouteValue(val) {
+  const opt = routeOptions.find(o => o.value === val) || routeOptions[0];
+  document.getElementById('defRouteSelect').value = opt ? opt.value : '';
+  document.getElementById('defRouteLabel').textContent = opt ? opt.label : '当前无已授权环境';
+}
+
+function getPopAnchor(kind) {
+  if (kind === 'lang') return document.getElementById('comboLang');
+  if (kind === 'tz') return document.getElementById('comboTz');
+  if (kind === 'platform') return document.getElementById('fPlatformBtn');
+  if (kind === 'route') return document.getElementById('defRouteBtn');
+  return null;
+}
+
+function closePopMenu() {
+  const menu = document.getElementById('fpPopMenu');
+  if (menu) menu.classList.remove('open');
+  ['comboLang', 'comboTz', 'fPlatformBtn', 'defRouteBtn'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.remove('open');
+  });
+  popState = { kind: null, items: [], hlIdx: -1 };
+}
+
+function positionPopMenu(anchor, minW, alignRight) {
+  const menu = document.getElementById('fpPopMenu');
+  const rect = anchor.getBoundingClientRect();
+  const w = Math.min(Math.max(rect.width, minW || 0), window.innerWidth - 16);
+  menu.style.width = w + 'px';
+  menu.classList.add('open');
+
+  const mh = Math.min(menu.offsetHeight || 240, 244);
+  const spaceBelow = window.innerHeight - rect.bottom - 10;
+  const spaceAbove = rect.top - 10;
+  let top = (spaceBelow >= mh || spaceBelow >= spaceAbove)
+    ? (rect.bottom + 5)
+    : Math.max(8, rect.top - mh - 5);
+  let left = alignRight ? (rect.right - w) : rect.left;
+  if (left + w > window.innerWidth - 8) left = window.innerWidth - w - 8;
+  if (left < 8) left = 8;
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+}
+
+function renderPopMenu(kind, items, currentVal, monoVal, minW, alignRight) {
+  const anchor = getPopAnchor(kind);
+  if (!anchor) return;
+  closeRowMenu();
+  ['comboLang', 'comboTz', 'fPlatformBtn', 'defRouteBtn'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('open', el === anchor);
+  });
+
+  const curLower = String(currentVal || '').trim().toLowerCase();
+  let selIdx = items.findIndex(it => String(it.value).toLowerCase() === curLower);
+  popState = { kind, items, hlIdx: selIdx >= 0 ? selIdx : (items.length ? 0 : -1) };
+
+  const menu = document.getElementById('fpPopMenu');
+  if (!items.length) {
+    menu.innerHTML = '<div class="fp-pop-empty">无匹配预设，可直接输入自定义值</div>';
+  } else {
+    menu.innerHTML = '<div class="fp-pop-list">' + items.map((it, idx) => {
+      const isSel = String(it.value).toLowerCase() === curLower;
+      const cls = 'fp-pop-item' + (isSel ? ' selected' : '') + (idx === popState.hlIdx ? ' hl' : '');
+      const valText = it.label || it.value;
+      return (
+        '<button type="button" class="' + cls + '" data-idx="' + idx + '" ' +
+        'onmousedown="event.preventDefault()" ' +
+        'onmouseenter="setPopHighlight(' + idx + ')" ' +
+        'onclick="selectPopItem(' + idx + ')">' +
+          '<span class="fp-pop-main">' +
+            '<span class="fp-pop-val' + (monoVal ? ' mono' : '') + '">' + esc(valText) + '</span>' +
+            (it.sub ? '<span class="fp-pop-sub">' + esc(it.sub) + '</span>' : '') +
+          '</span>' +
+          CHK_SVG +
+        '</button>'
+      );
+    }).join('') + '</div>';
+  }
+
+  positionPopMenu(anchor, minW, alignRight);
+  if (selIdx >= 0) {
+    const selBtn = menu.querySelector('.fp-pop-item[data-idx="' + selIdx + '"]');
+    if (selBtn) selBtn.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function setPopHighlight(idx) {
+  popState.hlIdx = idx;
+  const menu = document.getElementById('fpPopMenu');
+  if (!menu) return;
+  menu.querySelectorAll('.fp-pop-item').forEach((el, i) => {
+    el.classList.toggle('hl', i === idx);
+  });
+}
+
+function selectPopItem(idx) {
+  const it = popState.items[idx];
+  const kind = popState.kind;
+  if (!it || !kind) return;
+  if (kind === 'lang') {
+    document.getElementById('fLang').value = it.value;
+  } else if (kind === 'tz') {
+    document.getElementById('fTz').value = it.value;
+  } else if (kind === 'platform') {
+    setPlatformValue(it.value);
+  } else if (kind === 'route') {
+    setDefRouteValue(it.value);
+  }
+  closePopMenu();
+}
+
+function openComboMenu(kind, filterMode) {
+  const input = document.getElementById(kind === 'lang' ? 'fLang' : 'fTz');
+  const src = (kind === 'lang') ? LANG_OPTIONS : TZ_OPTIONS;
+  const cur = (input.value || '').trim();
+  const q = filterMode ? cur.toLowerCase() : '';
+  let list = src;
+  if (q) {
+    list = src.filter(o =>
+      o.value.toLowerCase().includes(q) || (o.sub && o.sub.toLowerCase().includes(q))
+    );
+    if (cur && !src.some(o => o.value.toLowerCase() === q)) {
+      list = list.concat([{ value: cur, label: cur, sub: '使用自定义值' }]);
+    }
+  }
+  const minW = (kind === 'tz') ? 276 : 228;
+  renderPopMenu(kind, list, cur, true, minW, kind === 'tz');
+}
+
+function toggleComboMenu(ev, kind) {
+  ev.stopPropagation();
+  if (popState.kind === kind) {
+    closePopMenu();
+    return;
+  }
+  const input = document.getElementById(kind === 'lang' ? 'fLang' : 'fTz');
+  input.focus();
+  openComboMenu(kind, false);
+}
+
+function toggleSelectMenu(ev, kind) {
+  ev.stopPropagation();
+  if (popState.kind === kind) {
+    closePopMenu();
+    return;
+  }
+  if (kind === 'platform') {
+    const cur = document.getElementById('fPlatform').value || 'windows';
+    renderPopMenu('platform', PLATFORM_OPTIONS, cur, false, 190, false);
+  } else if (kind === 'route') {
+    if (!routeOptions.length) return;
+    const cur = document.getElementById('defRouteSelect').value || '';
+    renderPopMenu('route', routeOptions, cur, false, 268, false);
+  }
+}
+
+function handlePopKeydown(ev) {
+  if (!popState.kind) {
+    if (ev.key === 'ArrowDown') {
+      const id = ev.target && ev.target.id;
+      if (id === 'fLang') { ev.preventDefault(); openComboMenu('lang', false); }
+      else if (id === 'fTz') { ev.preventDefault(); openComboMenu('tz', false); }
+    }
+    return;
+  }
+  if (ev.key === 'ArrowDown') {
+    ev.preventDefault();
+    if (!popState.items.length) return;
+    const next = (popState.hlIdx + 1) % popState.items.length;
+    setPopHighlight(next);
+    const el = document.querySelector('#fpPopMenu .fp-pop-item[data-idx="' + next + '"]');
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  } else if (ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    if (!popState.items.length) return;
+    const prev = (popState.hlIdx <= 0 ? popState.items.length - 1 : popState.hlIdx - 1);
+    setPopHighlight(prev);
+    const el = document.querySelector('#fpPopMenu .fp-pop-item[data-idx="' + prev + '"]');
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  } else if (ev.key === 'Enter') {
+    if (popState.hlIdx >= 0 && popState.items[popState.hlIdx]) {
+      ev.preventDefault();
+      selectPopItem(popState.hlIdx);
+    }
+  } else if (ev.key === 'Escape') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    closePopMenu();
+  } else if (ev.key === 'Tab') {
+    closePopMenu();
+  }
+}
+
 /* Drawer Editor */
 function renderSwatches() {
   const wrap = document.getElementById('swatchWrap');
@@ -6254,6 +6739,7 @@ function rollSeed() {
 }
 
 function openEditor(id) {
+  closePopMenu();
   editingId = id;
   proxyDirty = false;
   const fb = document.getElementById('proxyFeedback');
@@ -6268,7 +6754,7 @@ function openEditor(id) {
     fId.value = '';
     fId.disabled = false;
     pickedColor = state.palette[(idx - 1) % state.palette.length].key;
-    document.getElementById('fPlatform').value = 'windows';
+    setPlatformValue('windows');
     rollSeed();
     document.getElementById('fLang').value = 'en-US';
     document.getElementById('fTz').value = 'UTC';
@@ -6284,7 +6770,7 @@ function openEditor(id) {
     fId.value = p.id;
     fId.disabled = true;
     pickedColor = p.color || 'blue';
-    document.getElementById('fPlatform').value = p.platform || 'windows';
+    setPlatformValue(p.platform || 'windows');
     document.getElementById('fSeed').value = p.seed;
     document.getElementById('fLang').value = p.lang || 'en-US';
     document.getElementById('fTz').value = p.timezone || 'UTC';
@@ -6300,6 +6786,7 @@ function openEditor(id) {
 }
 
 function closeEditor() {
+  closePopMenu();
   document.getElementById('drawerBackdrop').classList.remove('open');
   document.getElementById('drawer').classList.remove('open');
   editingId = null;
@@ -6374,9 +6861,27 @@ async function submitEditor(ev) {
 }
 
 /* Global Listeners & Keyboard Shortcuts */
-document.addEventListener('click', () => closeRowMenu());
+document.addEventListener('click', ev => {
+  closeRowMenu();
+  if (!ev.target || !ev.target.closest('.fp-combo, .fp-select-btn, .fp-pop')) {
+    closePopMenu();
+  }
+});
+window.addEventListener('resize', () => closePopMenu());
+const drawerBodyEl = document.querySelector('.drawer-body');
+if (drawerBodyEl) {
+  drawerBodyEl.addEventListener('scroll', () => closePopMenu(), { passive: true });
+}
 document.addEventListener('keydown', ev => {
   if (!isAuthed) return;
+  if (popState.kind && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Enter' || ev.key === 'Escape' || ev.key === 'Tab')) {
+    handlePopKeydown(ev);
+    return;
+  }
+  if (!popState.kind && ev.key === 'ArrowDown' && ev.target && (ev.target.id === 'fLang' || ev.target.id === 'fTz')) {
+    handlePopKeydown(ev);
+    return;
+  }
   const tag = (ev.target && ev.target.tagName) || '';
   const inField = (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT');
   if (ev.key === 'Escape') {
