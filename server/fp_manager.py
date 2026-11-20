@@ -52,6 +52,11 @@ INTERNAL_TOKEN_FILE = Path(os.environ.get("FP_INTERNAL_TOKEN_FILE", "/run/fp-int
 VNC_SECRET_FILE = Path(os.environ.get("FP_VNC_SECRET_FILE", "/run/fp-vnc.secret"))
 ADMIN_SESSION_COOKIE = "fp_admin_session"
 ADMIN_SESSION_TTL_SEC = max(60, int(os.environ.get("ADMIN_SESSION_TTL", "86400")))
+ADMIN_COOKIE_REFRESH_INTERVAL_SEC = min(3600, max(1, ADMIN_SESSION_TTL_SEC // 2))
+LOGIN_RL_WINDOW_SEC = max(10, int(os.environ.get("LOGIN_RL_WINDOW_SEC", "60")))
+LOGIN_RL_MAX_FAILS = max(1, int(os.environ.get("LOGIN_RL_MAX_FAILS", "5")))
+LOGIN_RL_GLOBAL_MAX_FAILS = max(LOGIN_RL_MAX_FAILS, int(os.environ.get("LOGIN_RL_GLOBAL_MAX_FAILS", "30")))
+LOGIN_RL_MAX_KEYS = 1024
 DESKTOP_TICKET_TTL_SEC = 15.0
 IMPLICIT_WS_ACQUIRE_TIMEOUT_SEC = 30.0
 IMPLICIT_WS_HANDSHAKE_TIMEOUT_SEC = 15.0
@@ -238,6 +243,13 @@ class LockedError(Exception):
         super().__init__(message)
         self.error_code = error_code
         self.extra = extra or {}
+
+
+class RateLimitError(Exception):
+    def __init__(self, message: str, retry_after: int = 60, error_code: str = "RATE_LIMITED"):
+        super().__init__(message)
+        self.retry_after = max(1, int(retry_after))
+        self.error_code = error_code
 
 
 def load_or_init_internal_token(explicit_token: str | None = None) -> str:
@@ -1789,9 +1801,15 @@ class FingerprintManager:
         self.internal_token = load_or_init_internal_token(internal_token)
         self._vnc_secret = load_and_unlink_vnc_secret(vnc_secret)
 
-        # In-memory Web admin sessions & one-time desktop bootstrap tickets
+        # In-memory Web admin sessions, login rate limiting & one-time desktop bootstrap tickets
         self.admin_sessions: dict[str, dict] = {}
         self.desktop_tickets: dict[str, dict] = {}
+        self.cookie_refresh_interval_sec: float = float(ADMIN_COOKIE_REFRESH_INTERVAL_SEC)
+        self.login_rl_window_sec: float = float(LOGIN_RL_WINDOW_SEC)
+        self.login_rl_max_fails: int = int(LOGIN_RL_MAX_FAILS)
+        self.login_rl_global_max_fails: int = int(LOGIN_RL_GLOBAL_MAX_FAILS)
+        self._login_failures_by_key: dict[str, list[float]] = {}
+        self._login_failures_global: list[float] = []
 
         # In-memory Swarm lease, atomic implicit WS slots, idempotency & Handoff state
         self.exclusive_leases: dict[str, dict] = {}
@@ -1869,10 +1887,92 @@ class FingerprintManager:
             "csrf_token": csrf_token,
             "created_mono": now_mono,
             "expires_mono": now_mono + ADMIN_SESSION_TTL_SEC,
+            "cookie_refreshed_mono": now_mono,
             "created_at": utc_now_iso(),
         }
         self.admin_sessions[sid] = sess
         return sess
+
+    def _prune_login_failures(self, now_mono: float) -> None:
+        cutoff = now_mono - self.login_rl_window_sec
+        self._login_failures_global = [t for t in self._login_failures_global if t > cutoff]
+        for k in list(self._login_failures_by_key.keys()):
+            kept = [t for t in self._login_failures_by_key[k] if t > cutoff]
+            if kept:
+                self._login_failures_by_key[k] = kept
+            else:
+                self._login_failures_by_key.pop(k, None)
+
+    def check_login_rate_limit(self, client_key: str) -> int:
+        now_mono = time.monotonic()
+        self._prune_login_failures(now_mono)
+        key = (client_key or "unknown").strip() or "unknown"
+        per_key = self._login_failures_by_key.get(key, [])
+        if len(per_key) >= self.login_rl_max_fails:
+            oldest = per_key[0]
+            return max(1, int(self.login_rl_window_sec - (now_mono - oldest)) + 1)
+        if len(self._login_failures_global) >= self.login_rl_global_max_fails:
+            oldest = self._login_failures_global[0]
+            return max(1, int(self.login_rl_window_sec - (now_mono - oldest)) + 1)
+        return 0
+
+    def record_login_failure(self, client_key: str) -> None:
+        now_mono = time.monotonic()
+        self._prune_login_failures(now_mono)
+        key = (client_key or "unknown").strip() or "unknown"
+        if key not in self._login_failures_by_key and len(self._login_failures_by_key) >= LOGIN_RL_MAX_KEYS:
+            oldest_k = min(self._login_failures_by_key, key=lambda k: self._login_failures_by_key[k][-1])
+            self._login_failures_by_key.pop(oldest_k, None)
+        self._login_failures_by_key.setdefault(key, []).append(now_mono)
+        self._login_failures_global.append(now_mono)
+
+    def clear_login_failures(self, client_key: str) -> None:
+        key = (client_key or "unknown").strip() or "unknown"
+        self._login_failures_by_key.pop(key, None)
+
+    def disconnect_active_vnc_sessions(self) -> int:
+        """Terminate forked websockify worker child processes on logout while keeping the master listener alive."""
+        proc_root = Path("/proc")
+        if not proc_root.is_dir():
+            return 0
+        ws_procs: dict[int, int] = {}
+        try:
+            for ent in proc_root.iterdir():
+                if not ent.name.isdigit():
+                    continue
+                pid = int(ent.name)
+                try:
+                    cmd = (ent / "cmdline").read_bytes()
+                    if b"websockify" not in cmd:
+                        continue
+                    stat_txt = (ent / "stat").read_text(encoding="utf-8", errors="replace")
+                    rparen = stat_txt.rfind(")")
+                    if rparen == -1:
+                        continue
+                    fields = stat_txt[rparen + 2 :].split()
+                    if len(fields) < 2:
+                        continue
+                    ppid = int(fields[1])
+                    ws_procs[pid] = ppid
+                except Exception:
+                    continue
+        except Exception:
+            return 0
+
+        master_pids = {pid for pid, ppid in ws_procs.items() if ppid not in ws_procs}
+        child_pids = [pid for pid, ppid in ws_procs.items() if ppid in master_pids and pid != os.getpid()]
+        terminated = 0
+        for cpid in child_pids:
+            try:
+                os.kill(cpid, signal.SIGTERM)
+                terminated += 1
+            except ProcessLookupError:
+                pass
+            except Exception:
+                pass
+        if terminated:
+            log(f"退出登录已主动断开 {terminated} 个活跃 VNC/WebSocket 会话进程")
+        return terminated
 
     def get_valid_admin_session(self, sid: str | None, *, slide: bool = True) -> dict | None:
         now_mono = time.monotonic()
@@ -6387,7 +6487,8 @@ function esc(v) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 let toastTimer = null;
@@ -6628,6 +6729,7 @@ function toggleTagFilter(tag) {
   const clean = String(tag || '').trim();
   if (!clean) {
     tagFilters = [];
+    tagMatchMode = 'and';
   } else {
     const low = clean.toLowerCase();
     const idx = tagFilters.findIndex(t => t.toLowerCase() === low);
@@ -6648,6 +6750,7 @@ function toggleTagMatchMode() {
 function clearAllFilters() {
   statusFilter = 'all';
   tagFilters = [];
+  tagMatchMode = 'and';
   const qi = document.getElementById('qInput');
   if (qi) qi.value = '';
   document.querySelectorAll('.seg-tab[data-status]').forEach(btn => {
@@ -7264,7 +7367,7 @@ function renderEditorTags() {
       suggestEl.innerHTML = '';
     } else {
       suggestEl.innerHTML = '<span class="tag-suggest-lbl">常用标签:</span>' + avail.map(it =>
-        '<button type="button" class="tag-suggest-btn" onclick="addEditorTag(\'' + esc(it.label).replace(/'/g, "\\'") + '\')">+ #' + esc(it.label) + '</button>'
+        '<button type="button" class="tag-suggest-btn" data-tag="' + esc(it.label) + '" onclick="addEditorTag(this.dataset.tag)">+ #' + esc(it.label) + '</button>'
       ).join('');
     }
   }
@@ -7632,7 +7735,20 @@ FP_CHECK_HTML = r"""<!DOCTYPE html>
     ['Canvas 摘要', canvasHash],
     ['WebRTC 候选数', rtcCands.length + (rtcCands.length ? ' (请核查)' : ' (未泄露局域网候选)')]
   ];
-  document.getElementById('tbl').innerHTML = rows.map(([k, v]) => '<tr><th>' + k + '</th><td>' + v + '</td></tr>').join('');
+  const tbl = document.getElementById('tbl');
+  const frag = document.createDocumentFragment();
+  for (const [k, v] of rows) {
+    const tr = document.createElement('tr');
+    const th = document.createElement('th');
+    th.textContent = String(k);
+    const td = document.createElement('td');
+    td.textContent = String(v == null ? '' : v);
+    tr.appendChild(th);
+    tr.appendChild(td);
+    frag.appendChild(tr);
+  }
+  tbl.textContent = '';
+  tbl.appendChild(frag);
 })();
 </script>
 </body>
@@ -7657,8 +7773,42 @@ class AsyncHTTPServer:
             405: "Method Not Allowed",
             409: "Conflict",
             423: "Locked",
+            429: "Too Many Requests",
             500: "Internal Server Error",
         }.get(status, "OK")
+
+    @staticmethod
+    def _extract_client_ip(headers: dict[str, str], writer: asyncio.StreamWriter) -> str:
+        peer = writer.get_extra_info("peername")
+        peer_ip = str(peer[0]) if isinstance(peer, (tuple, list)) and peer else ""
+        trusted_proxy = False
+        if peer_ip:
+            try:
+                ip_obj = ipaddress.ip_address(peer_ip)
+                trusted_proxy = bool(ip_obj.is_loopback or ip_obj.is_private)
+            except ValueError:
+                trusted_proxy = False
+        if trusted_proxy:
+            xff = (headers.get("x-forwarded-for") or "").strip()
+            if xff:
+                # Reverse proxy appends real peer IP on the right; taking rightmost prevents client XFF spoofing
+                parts = [p.strip() for p in xff.split(",") if p.strip()]
+                if parts:
+                    return parts[-1]
+            xri = (headers.get("x-real-ip") or "").strip()
+            if xri:
+                return xri
+        return peer_ip or "unknown"
+
+    def _maybe_slide_cookie_headers(self, sess: dict | None, headers: dict[str, str]) -> list[tuple[str, str]]:
+        if sess is None:
+            return []
+        now_mono = time.monotonic()
+        last_ref = float(sess.get("cookie_refreshed_mono", 0.0))
+        if now_mono - last_ref >= self.mgr.cookie_refresh_interval_sec:
+            sess["cookie_refreshed_mono"] = now_mono
+            return [("Set-Cookie", self._build_session_cookie(sess["sid"], headers, clear=False))]
+        return []
 
     @staticmethod
     def _build_session_cookie(sid: str, headers: dict[str, str], *, clear: bool = False) -> str:
@@ -7891,8 +8041,9 @@ class AsyncHTTPServer:
                     and safe_next != "/panel"
                     and not safe_next.startswith("/panel/")
                 )
+                slide_hdrs = self._maybe_slide_cookie_headers(sess, headers)
                 if sess is not None and is_external_next:
-                    await self._send_redirect(writer, safe_next, extra_headers=[("Vary", "Cookie")])
+                    await self._send_redirect(writer, safe_next, extra_headers=[("Vary", "Cookie")] + slide_hdrs)
                     return
                 initial_data = None
                 if sess is not None:
@@ -7906,12 +8057,18 @@ class AsyncHTTPServer:
                     200,
                     "text/html; charset=utf-8",
                     page_html,
-                    extra_headers=[("Pragma", "no-cache"), ("Vary", "Cookie")],
+                    extra_headers=[("Pragma", "no-cache"), ("Vary", "Cookie")] + slide_hdrs,
                 )
                 return
 
             if method == "GET" and path == "/fp-check":
-                await self._send_text(writer, 200, "text/html; charset=utf-8", FP_CHECK_HTML)
+                await self._send_text(
+                    writer,
+                    200,
+                    "text/html; charset=utf-8",
+                    FP_CHECK_HTML,
+                    extra_headers=[("X-Frame-Options", "SAMEORIGIN"), ("Referrer-Policy", "no-referrer")],
+                )
                 return
 
             if method == "GET" and path in ("/favicon.svg", "/favicon.ico"):
@@ -7923,10 +8080,16 @@ class AsyncHTTPServer:
                 return
 
             if method == "POST" and path == "/api/auth/login":
+                client_key = self._extract_client_ip(headers, writer)
+                retry_after = self.mgr.check_login_rate_limit(client_key)
+                if retry_after > 0:
+                    raise RateLimitError(f"登录尝试过于频繁，请 {retry_after} 秒后重试", retry_after=retry_after)
                 payload = self._parse_json_body(raw_body)
                 pw_in = payload.get("password")
                 if not isinstance(pw_in, str) or not self.mgr.verify_admin_password(pw_in):
+                    self.mgr.record_login_failure(client_key)
                     raise UnauthorizedError("管理员登录失败，凭据无效", "AUTH_FAILED")
+                self.mgr.clear_login_failures(client_key)
                 sess = self.mgr.create_admin_session()
                 cookie_hdr = self._build_session_cookie(sess["sid"], headers, clear=False)
                 await self._send_json(
@@ -8106,18 +8269,25 @@ class AsyncHTTPServer:
                 sess = self._require_admin(headers, method)
 
                 if method == "GET" and path == "/api/auth/session":
-                    await self._send_json(writer, 200, {
-                        "ok": True,
-                        "authenticated": True,
-                        "csrf_token": sess["csrf_token"],
-                    })
+                    slide_hdrs = self._maybe_slide_cookie_headers(sess, headers)
+                    await self._send_json(
+                        writer,
+                        200,
+                        {
+                            "ok": True,
+                            "authenticated": True,
+                            "csrf_token": sess["csrf_token"],
+                        },
+                        extra_headers=slide_hdrs or None,
+                    )
                 elif method == "POST" and path == "/api/auth/logout":
                     self.mgr.destroy_admin_session(sess["sid"])
+                    disconnected_vnc = await asyncio.to_thread(self.mgr.disconnect_active_vnc_sessions)
                     clear_hdr = self._build_session_cookie("", headers, clear=True)
                     await self._send_json(
                         writer,
                         200,
-                        {"ok": True},
+                        {"ok": True, "disconnected_vnc": disconnected_vnc},
                         extra_headers=[("Set-Cookie", clear_hdr)],
                     )
                 elif method == "POST" and path == "/api/auth/vnc-credential":
@@ -8136,7 +8306,13 @@ class AsyncHTTPServer:
                             extra_headers=[("Pragma", "no-cache")],
                         )
                 elif method == "GET" and path == "/api/profiles":
-                    await self._send_json(writer, 200, await self.mgr.serialize_profiles())
+                    slide_hdrs = self._maybe_slide_cookie_headers(sess, headers)
+                    await self._send_json(
+                        writer,
+                        200,
+                        await self.mgr.serialize_profiles(),
+                        extra_headers=slide_hdrs or None,
+                    )
                 elif method == "POST" and path == "/api/profiles":
                     payload = self._parse_json_body(raw_body)
                     prof = await self.mgr.create_profile(payload)
@@ -8228,6 +8404,13 @@ class AsyncHTTPServer:
             await self._send_json(writer, 409, {"ok": False, "error": str(exc), "error_code": exc.error_code, **exc.extra})
         except LockedError as exc:
             await self._send_json(writer, 423, {"ok": False, "error": str(exc), "error_code": exc.error_code, **exc.extra})
+        except RateLimitError as exc:
+            await self._send_json(
+                writer,
+                429,
+                {"ok": False, "error": str(exc), "error_code": exc.error_code, "retry_after": exc.retry_after},
+                extra_headers=[("Retry-After", str(exc.retry_after))],
+            )
         except Exception as exc:
             log(f"HTTP 处理异常: {exc}")
             await self._send_json(writer, 500, {"ok": False, "error": str(exc)})

@@ -347,7 +347,7 @@ FAVEOF
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#18181b">
 <title>指纹桌面</title>
-<link rel="icon" type="image/svg+xml" href="fp-favicon.svg?v=208">
+<link rel="icon" type="image/svg+xml" href="fp-favicon.svg?v=210">
 <style>html,body{margin:0;height:100%;background:#0c0d10;}</style>
 <script>
 try {
@@ -1429,6 +1429,23 @@ UI.disconnectFinished = function fpSsoDisconnectFinished(e) {
     customTransitionMsg = "";
     const res = origDisconnectFinished.call(UI, e);
     syncTabIdentity(UI.connected ? "connected" : (UI.reconnectCallback ? "reconnecting" : "disconnected"));
+
+    if (wasConnected && !userDisconnected) {
+        isAdminSessionExpired().then((expired) => {
+            if (!expired || userDisconnected || UI.connected) {
+                return;
+            }
+            if (UI.reconnectCallback !== null) {
+                clearTimeout(UI.reconnectCallback);
+                UI.reconnectCallback = null;
+            }
+            customTransitionMsg = "登录会话已注销，正在跳转登录…";
+            origUpdateVisualState.call(UI, "reconnecting");
+            localizeTransitionText("reconnecting");
+            const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
+            window.location.replace("/panel/?next=" + nextUrl);
+        });
+    }
     return res;
 };
 FPSSOEOF
@@ -1465,13 +1482,13 @@ txt = re.sub(
     txt,
     flags=re.I,
 )
-favicon_tag = "    <link id=\"fpFavicon\" rel=\"icon\" type=\"image/svg+xml\" href=\"fp-favicon.svg?v=208\">\n"
+favicon_tag = "    <link id=\"fpFavicon\" rel=\"icon\" type=\"image/svg+xml\" href=\"fp-favicon.svg?v=210\">\n"
 txt = txt.replace("<title>指纹桌面</title>", "<title>指纹桌面</title>\n" + favicon_tag.rstrip("\n"), 1)
 
 # 3. Inject modern UI stylesheet right after input.css
 txt = re.sub(r"[ \t]*<link\s+[^>]*href=\"fp-ui\.css[^\"]*\"[^>]*>\r?\n?", "", txt, flags=re.I)
 css_needle = "<link rel=\"stylesheet\" href=\"app/styles/input.css\">"
-css_tag = "    <link rel=\"stylesheet\" href=\"fp-ui.css?v=208\">"
+css_tag = "    <link rel=\"stylesheet\" href=\"fp-ui.css?v=210\">"
 if css_needle in txt:
     txt = txt.replace(css_needle, css_needle + "\n" + css_tag, 1)
 elif "</head>" in txt:
@@ -1480,7 +1497,7 @@ elif "</head>" in txt:
 # 4. Inject fp-sso.js module with version cache-buster
 txt = re.sub(r"[ \t]*<script\s+[^>]*src=\"fp-sso\.js[^\"]*\"[^>]*></script>\r?\n?", "", txt, flags=re.I)
 js_needle = "src=\"app/error-handler.js\"></script>"
-js_tag = "    <script type=\"module\" src=\"fp-sso.js?v=208\"></script>"
+js_tag = "    <script type=\"module\" src=\"fp-sso.js?v=210\"></script>"
 if js_needle in txt:
     txt = txt.replace(js_needle, js_needle + "\n" + js_tag, 1)
 elif "</head>" in txt:
@@ -1699,6 +1716,9 @@ if [ "$NOVNC_ENABLED" = "1" ]; then
     rm -f /tmp/.vncpasswd /run/fp-vnc.secret
     echo "ERROR: Failed to generate non-empty VNC password file /tmp/.vncpasswd" >&2
     exit 1
+  fi
+  if [ "${#VNC_PASSWORD}" -gt 8 ]; then
+    echo "INFO: RFB VncAuth protocol uses the first 8 characters of VNC_PASSWORD; perimeter auth is enforced by full-length ADMIN_PASSWORD + Caddy forward_auth." >&2
   fi
   chmod 600 /tmp/.vncpasswd
   (

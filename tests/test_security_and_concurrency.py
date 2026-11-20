@@ -3160,5 +3160,139 @@ async def test_workspace_tags_end_to_end_and_filter_bar_ui() -> None:
                 assert 'data-view="agent"' not in ui_html
 
 
+@_async_test
+async def test_v210_security_hardening_xss_ratelimit_cookie_slide_and_logout_vnc() -> None:
+    """Verify v2.0.10 security fixes: /fp-check XSS, editor tag-suggest XSS, login rate limit, sliding cookie Set-Cookie, and logout VNC disconnect."""
+    async with ClusterTestEnv() as env:
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin_sess, aiohttp.ClientSession() as anon:
+            # 1) /fp-check MUST NOT use innerHTML (prevents reflected XSS on env= parameter) & sets hardening headers
+            async with anon.get(f"{env.mgr_base}/fp-check", params={"env": "<img src=x onerror=alert(1)>"}) as r_chk:
+                assert r_chk.status == 200
+                chk_html = await r_chk.text()
+                assert ".innerHTML" not in chk_html
+                assert "createElement('tr')" in chk_html
+                assert "textContent" in chk_html
+                assert r_chk.headers.get("X-Frame-Options") == "SAMEORIGIN"
+                assert r_chk.headers.get("Referrer-Policy") == "no-referrer"
+
+            # 2) Login rate limiting: 5 failures from same client IP -> 6th returns 429 + Retry-After (leftmost XFF spoof cannot bypass)
+            for idx in range(5):
+                async with anon.post(
+                    f"{env.mgr_base}/api/auth/login",
+                    json={"password": f"wrong-{idx}"},
+                    headers={"X-Forwarded-For": f"10.0.0.{idx}, 203.0.113.10"},
+                ) as r_bad:
+                    assert r_bad.status == 401
+
+            async with anon.post(
+                f"{env.mgr_base}/api/auth/login",
+                json={"password": env.admin_password},
+                headers={"X-Forwarded-For": "198.51.100.99, 203.0.113.10"},
+            ) as r_429:
+                assert r_429.status == 429
+                assert int(r_429.headers.get("Retry-After", "0")) >= 1
+                d429 = await r_429.json()
+                assert d429.get("error_code") == "RATE_LIMITED"
+
+            # Another client IP is not blocked and clears failure counter on success
+            async with anon.post(
+                f"{env.mgr_base}/api/auth/login",
+                json={"password": "wrong-once"},
+                headers={"X-Forwarded-For": "203.0.113.20"},
+            ) as r_other_bad:
+                assert r_other_bad.status == 401
+            async with anon.post(
+                f"{env.mgr_base}/api/auth/login",
+                json={"password": env.admin_password},
+                headers={"X-Forwarded-For": "203.0.113.20"},
+            ) as r_other_ok:
+                assert r_other_ok.status == 200
+                assert "203.0.113.20" not in env.mgr._login_failures_by_key
+
+            # 3) Editor tag suggestion & UI XSS hardening + tagMatchMode reset
+            csrf = await env.admin_login(admin_sess)
+            hdr = {"X-CSRF-Token": csrf}
+            tricky_tag = r"a\'\"<img src=x>"
+            async with admin_sess.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={"tags": [tricky_tag]},
+                headers=hdr,
+            ) as r_tag:
+                assert r_tag.status == 200
+                assert (await r_tag.json())["profile"]["tags"] == [tricky_tag]
+
+            async with admin_sess.get(f"{env.mgr_base}/") as r_ui:
+                assert r_ui.status == 200
+                ui_html = await r_ui.text()
+                assert 'onclick="addEditorTag(this.dataset.tag)"' in ui_html
+                assert 'onclick="toggleTagFilter(this.dataset.tag)"' in ui_html
+                assert "addEditorTag('" not in ui_html
+                assert "replace(/'/g, '&#39;')" in ui_html
+                assert "tagMatchMode = 'and';" in ui_html
+
+            # 4) Sliding cookie renewal re-emits Set-Cookie after refresh interval
+            env.mgr.cookie_refresh_interval_sec = 0.05
+            async with admin_sess.get(f"{env.mgr_base}/api/auth/session") as r_s0:
+                assert r_s0.status == 200
+                assert "Set-Cookie" not in r_s0.headers
+            await asyncio.sleep(0.08)
+            async with admin_sess.get(f"{env.mgr_base}/api/auth/session") as r_s1:
+                assert r_s1.status == 200
+                sc_slide = r_s1.headers.get("Set-Cookie", "")
+                assert "fp_admin_session=" in sc_slide
+                assert "HttpOnly" in sc_slide
+                assert "SameSite=Strict" in sc_slide
+
+            # 5) Logout destroys session AND actively invokes disconnect_active_vnc_sessions
+            called_order: list[str] = []
+            orig_destroy = env.mgr.destroy_admin_session
+
+            def _tracked_destroy(sid: str | None) -> bool:
+                called_order.append("destroy")
+                return orig_destroy(sid)
+
+            def _fake_disconnect_vnc() -> int:
+                called_order.append("disconnect_vnc")
+                return 2
+
+            with mock.patch.object(env.mgr, "destroy_admin_session", side_effect=_tracked_destroy), mock.patch.object(
+                env.mgr, "disconnect_active_vnc_sessions", side_effect=_fake_disconnect_vnc
+            ):
+                async with admin_sess.post(f"{env.mgr_base}/api/auth/logout", json={}, headers=hdr) as r_out:
+                    assert r_out.status == 200
+                    d_out = await r_out.json()
+                    assert d_out.get("ok") is True
+                    assert d_out.get("disconnected_vnc") == 2
+                    assert called_order == ["destroy", "disconnect_vnc"]
+
+        # 6) Verify /proc scanning in disconnect_active_vnc_sessions ONLY kills forked websockify children (never master or unrelated PIDs)
+        fake_proc = env.tmp_dir / "fake_proc"
+        (fake_proc / "109").mkdir(parents=True)
+        (fake_proc / "109" / "cmdline").write_bytes(b"/usr/bin/python3\x00/usr/bin/websockify\x006080\x00")
+        (fake_proc / "109" / "stat").write_text("109 (websockify) S 1 109 109 0 -1\n", encoding="utf-8")
+        (fake_proc / "220").mkdir(parents=True)
+        (fake_proc / "220" / "cmdline").write_bytes(b"/usr/bin/python3\x00/usr/bin/websockify\x006080\x00")
+        (fake_proc / "220" / "stat").write_text("220 (websockify) S 109 109 109 0 -1\n", encoding="utf-8")
+        (fake_proc / "330").mkdir(parents=True)
+        (fake_proc / "330" / "cmdline").write_bytes(b"/usr/bin/X0tigervnc\x00:99\x00")
+        (fake_proc / "330" / "stat").write_text("330 (X0tigervnc) S 113 113 113 0 -1\n", encoding="utf-8")
+
+        killed: list[tuple[int, int]] = []
+        orig_path_cls = env.fp_manager.Path
+
+        def _fake_path(arg: Any) -> Any:
+            if str(arg) == "/proc":
+                return fake_proc
+            return orig_path_cls(arg)
+
+        with mock.patch.object(env.fp_manager, "Path", side_effect=_fake_path), mock.patch.object(
+            os, "kill", side_effect=lambda p, sig: killed.append((p, sig))
+        ):
+            cnt = env.mgr.disconnect_active_vnc_sessions()
+            assert cnt == 1
+            assert killed == [(220, env.fp_manager.signal.SIGTERM)]
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
