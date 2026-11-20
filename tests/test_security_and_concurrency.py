@@ -3050,5 +3050,107 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
     assert "?password=" not in entry_txt and "#password=" not in entry_txt
 
 
+@_async_test
+async def test_workspace_tags_end_to_end_and_filter_bar_ui() -> None:
+    """Verify workspace tags CRUD, normalization, Gateway/MCP tag exposure & filtering, and UI filter-bar layout."""
+    async with ClusterTestEnv() as env:
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin_sess, aiohttp.ClientSession() as agent_sess:
+            csrf = await env.admin_login(admin_sess)
+            hdr = {"X-CSRF-Token": csrf}
+
+            # 1) Create & update with tags (dedup, strip leading '#', preserve order)
+            async with admin_sess.patch(
+                f"{env.mgr_base}/api/profiles/env-01",
+                json={"agent_enabled": True, "tags": ["#跨境电商", " 社媒 ", "社媒", ""]},
+                headers=hdr,
+            ) as r1:
+                assert r1.status == 200
+                p1 = (await r1.json())["profile"]
+                assert p1["tags"] == ["跨境电商", "社媒"]
+
+            async with admin_sess.patch(
+                f"{env.mgr_base}/api/profiles/env-02",
+                json={"agent_enabled": True, "tags": ["巡检", "测试"]},
+                headers=hdr,
+            ) as r2:
+                assert r2.status == 200
+                p2 = (await r2.json())["profile"]
+                assert p2["tags"] == ["巡检", "测试"]
+
+            # Invalid tags payload rejected cleanly with 400
+            async with admin_sess.patch(
+                f"{env.mgr_base}/api/profiles/env-02",
+                json={"tags": 12345},
+                headers=hdr,
+            ) as r_bad:
+                assert r_bad.status == 400
+
+            async with admin_sess.patch(
+                f"{env.mgr_base}/api/profiles/env-02",
+                json={"tags": [f"tag-{i}" for i in range(13)]},
+                headers=hdr,
+            ) as r_too_many:
+                assert r_too_many.status == 400
+
+            # 2) Agent Gateway /profiles returns tags (not legacy notes) and supports ?tag= filtering
+            async with agent_sess.get(f"{env.gw_cdp_base}/profiles") as r_all:
+                assert r_all.status == 200
+                all_data = await r_all.json()
+                by_id = {p["id"]: p for p in all_data["profiles"]}
+                assert by_id["env-01"]["tags"] == ["跨境电商", "社媒"]
+                assert by_id["env-02"]["tags"] == ["巡检", "测试"]
+                assert "notes" not in by_id["env-01"]
+
+            async with agent_sess.get(f"{env.gw_cdp_base}/profiles", params={"tag": "巡检"}) as r_flt:
+                assert r_flt.status == 200
+                flt_data = await r_flt.json()
+                assert [p["id"] for p in flt_data["profiles"]] == ["env-02"]
+
+            # 3) Pooled claim with tags filter selects only matching workspace and returns tags
+            async with agent_sess.post(
+                f"{env.gw_cdp_base}/profiles/claim",
+                json={"owner": "tag-worker", "tags": ["巡检"]},
+            ) as r_claim:
+                assert r_claim.status == 200
+                cdata = await r_claim.json()
+                assert cdata["env_id"] == "env-02"
+                assert cdata["profile"]["tags"] == ["巡检", "测试"]
+
+            # Pooled claim for nonexistent tag fails with 403
+            async with agent_sess.post(
+                f"{env.gw_cdp_base}/profiles/claim",
+                json={"owner": "tag-worker-2", "tags": ["不存在的标签"]},
+            ) as r_miss:
+                assert r_miss.status == 403
+
+            # 4) MCP BrowserHarnessCore forwards tag filter and receives tags
+            core = env.harness_mod.BrowserHarnessCore(default_owner="mcp-tag-agent")
+            try:
+                listed = await core.list_envs(tag="跨境电商")
+                assert [p["id"] for p in listed["profiles"]] == ["env-01"]
+                assert listed["profiles"][0]["tags"] == ["跨境电商", "社媒"]
+
+                claimed = await core.claim_env("auto", tags=["跨境电商"])
+                assert claimed["env_id"] == "env-01"
+                assert claimed["profile"]["tags"] == ["跨境电商", "社媒"]
+            finally:
+                await core.shutdown()
+
+            # 5) Web UI has no legacy notes input, places status tabs in right-pane filterBar, and renders tag editor
+            async with admin_sess.get(f"{env.mgr_base}/") as r_ui:
+                assert r_ui.status == 200
+                ui_html = await r_ui.text()
+                assert "用途备注" not in ui_html
+                assert 'id="fNotes"' not in ui_html
+                assert 'id="fTagInput"' in ui_html
+                assert 'id="filterBar"' in ui_html
+                assert 'id="tagFilterStrip"' in ui_html
+                assert 'data-status="running"' in ui_html
+                assert 'data-status="agent"' in ui_html
+                assert 'data-view="running"' not in ui_html
+                assert 'data-view="agent"' not in ui_html
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

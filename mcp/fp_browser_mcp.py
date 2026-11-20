@@ -47,22 +47,29 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "name": "fp_list_envs",
         "description": (
             "List authorized remote browser workspaces, including workspace ID, display name, "
+            "tags (user-defined labels for identifying workspace purpose or account group), "
             "window border color, running status, availability (free, leased, verifying, "
             "busy_implicit, handoff_pending), active tab summary, viewport dimensions, and "
-            "human handoff state."
+            "human handoff state. Optionally filter by tag."
         ),
         "annotations": {"readOnlyHint": True, "destructiveHint": False},
         "inputSchema": {
             "type": "object",
-            "properties": {},
+            "properties": {
+                "tag": {
+                    "type": "string",
+                    "description": "Optional tag filter (comma-separated for multiple tags) to list only matching authorized workspaces.",
+                },
+            },
         },
     },
     {
         "name": "fp_claim_env",
         "description": (
             "Claim an exclusive operational lease on a specific authorized browser workspace "
-            "(or omit env_id to claim any free authorized workspace from the pool). Automatically "
-            "starts the browser process in the background if stopped without stealing desktop window focus."
+            "(or omit env_id to claim any free authorized workspace from the pool, optionally "
+            "filtered by tags). Automatically starts the browser process in the background if "
+            "stopped without stealing desktop window focus."
         ),
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
         "inputSchema": {
@@ -71,6 +78,11 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "env_id": {
                     "type": "string",
                     "description": "Target workspace ID (e.g. 'env-01', 'env-02'), or 'auto' to pick a free workspace.",
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of required workspace tags when claiming from the pool (env_id omitted or 'auto').",
                 },
                 "owner": {
                     "type": "string",
@@ -377,7 +389,8 @@ class DualFramingStdioServer:
     async def _dispatch_tool_call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         try:
             if name == "fp_list_envs":
-                res = await self.core.list_envs()
+                tag_arg = str(args.get("tag") or "").strip() or None
+                res = await self.core.list_envs(tag=tag_arg)
                 return {
                     "content": self._build_content_blocks(json.dumps(res, ensure_ascii=False, indent=2)),
                     "isError": False,
@@ -385,6 +398,8 @@ class DualFramingStdioServer:
 
             if name == "fp_claim_env":
                 req_id = str(args["request_id"]).strip() if args.get("request_id") else None
+                raw_tags = args.get("tags")
+                tags_arg = [str(t).strip() for t in raw_tags if str(t).strip()] if isinstance(raw_tags, list) else None
                 res = await self.core.claim_env(
                     args.get("env_id"),
                     owner=args.get("owner"),
@@ -392,6 +407,7 @@ class DualFramingStdioServer:
                     ttl_sec=int(args.get("ttl_sec") or 120),
                     mode="exclusive",
                     request_id=req_id,
+                    tags=tags_arg,
                 )
                 return {
                     "content": self._build_content_blocks(json.dumps(res, ensure_ascii=False, indent=2)),

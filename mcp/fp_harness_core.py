@@ -2003,9 +2003,13 @@ class BrowserHarnessCore:
 
     # ------------------------- Public Tool Operations -------------------------
 
-    async def list_envs(self) -> dict[str, Any]:
+    async def list_envs(self, *, tag: str | None = None) -> dict[str, Any]:
         gw = self._get_gw()
-        status, data = await self._http.request_json("GET", f"{gw.http_base}/profiles", gw=gw, retries=2)
+        url = f"{gw.http_base}/profiles"
+        clean_tag = str(tag or "").strip()
+        if clean_tag:
+            url += "?" + urllib.parse.urlencode({"tag": clean_tag})
+        status, data = await self._http.request_json("GET", url, gw=gw, retries=2)
         if status >= 400:
             self._raise_gateway_http_error(status, data)
         clean = sanitize_public_dict(data, gw)
@@ -2029,6 +2033,7 @@ class BrowserHarnessCore:
         mode: str = "exclusive",
         ephemeral: bool = False,
         request_id: str | None = None,
+        tags: list[str] | None = None,
     ) -> tuple[LeaseRecord, dict[str, Any]]:
         gw = self._get_gw()
         eff_mode = "readonly" if mode == "readonly" else "exclusive"
@@ -2050,6 +2055,10 @@ class BrowserHarnessCore:
             "ttl_sec": eff_ttl,
             "request_id": req_id,
         }
+        if tags:
+            clean_tags = [str(t).strip() for t in tags if str(t).strip()]
+            if clean_tags:
+                payload["tags"] = clean_tags
         headers: dict[str, str] = {
             "Idempotency-Key": req_id,
         }
@@ -2142,6 +2151,7 @@ class BrowserHarnessCore:
         mode: str = "exclusive",
         ephemeral: bool = False,
         request_id: str | None = None,
+        tags: list[str] | None = None,
     ) -> dict[str, Any]:
         gw = self._get_gw()
         _, raw_data = await self._claim_lease_record(
@@ -2152,6 +2162,7 @@ class BrowserHarnessCore:
             mode=mode,
             ephemeral=ephemeral,
             request_id=request_id,
+            tags=tags,
         )
         return sanitize_public_dict(raw_data, gw)
 

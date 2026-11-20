@@ -127,6 +127,52 @@ PALETTE_LIST = [
 COLOR_MAP = {k: h for k, _label, h in PALETTE_LIST}
 
 
+MAX_TAGS_PER_ENV = 12
+MAX_TAG_LEN = 24
+
+
+def normalize_tags(raw: object, *, strict: bool = False) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        parts: list[object] = re.split(r"[,，\n]+", raw)
+    elif isinstance(raw, (list, tuple)):
+        parts = list(raw)
+    else:
+        if strict:
+            raise ValueError("tags 必须为字符串数组")
+        return []
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in parts:
+        if not isinstance(item, str):
+            if strict:
+                raise ValueError("每个标签必须为字符串")
+            continue
+        cleaned = item.strip().lstrip("#").strip()
+        if not cleaned:
+            continue
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
+            if strict:
+                raise ValueError("标签包含非法控制字符")
+            continue
+        if len(cleaned) > MAX_TAG_LEN:
+            if strict:
+                raise ValueError(f"单个标签长度不能超过 {MAX_TAG_LEN} 个字符")
+            cleaned = cleaned[:MAX_TAG_LEN]
+        key = cleaned.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(cleaned)
+        if len(out) > MAX_TAGS_PER_ENV:
+            if strict:
+                raise ValueError(f"单个环境最多设置 {MAX_TAGS_PER_ENV} 个标签")
+            return out[:MAX_TAGS_PER_ENV]
+    return out
+
+
 def normalize_color(val: str | None, fallback_idx: int = 0) -> str:
     v = (val or "").strip()
     if v.lower() in COLOR_MAP:
@@ -2172,7 +2218,7 @@ class FingerprintManager:
                         "lang": DEFAULT_LANG,
                         "timezone": DEFAULT_TIMEZONE,
                         "proxy": "",
-                        "notes": "默认持久化工作区",
+                        "tags": [],
                         "user_data_dir": str(PROFILE_ROOT),
                         "cdp_port": 19201,
                         "auto_start": True,
@@ -2188,7 +2234,7 @@ class FingerprintManager:
                         "lang": DEFAULT_LANG,
                         "timezone": DEFAULT_TIMEZONE,
                         "proxy": "",
-                        "notes": "独立工作区 02",
+                        "tags": [],
                         "user_data_dir": str(ENVS_DIR / "env-02"),
                         "cdp_port": 19202,
                         "auto_start": False,
@@ -2204,7 +2250,7 @@ class FingerprintManager:
                         "lang": DEFAULT_LANG,
                         "timezone": DEFAULT_TIMEZONE,
                         "proxy": "",
-                        "notes": "独立工作区 03",
+                        "tags": [],
                         "user_data_dir": str(ENVS_DIR / "env-03"),
                         "cdp_port": 19203,
                         "auto_start": False,
@@ -2223,6 +2269,10 @@ class FingerprintManager:
                 changed = True
             if "agent_enabled" not in prof:
                 prof["agent_enabled"] = bool(prof["id"] == "env-01" or prof["id"] == legacy_active)
+                changed = True
+            norm_tags = normalize_tags(prof.get("tags"))
+            if prof.get("tags") != norm_tags:
+                prof["tags"] = norm_tags
                 changed = True
 
         if self._reconcile_agent_active():
@@ -2675,6 +2725,7 @@ class FingerprintManager:
             "proxy_apply_status": proxy_apply_status,
             "proxy_error": proxy_error,
             "protected": (eid == "env-01"),
+            "tags": normalize_tags(prof.get("tags")),
             "notes": prof.get("notes", ""),
             "user_data_dir": prof["user_data_dir"],
             "cdp_port": prof["cdp_port"],
@@ -2746,10 +2797,20 @@ class FingerprintManager:
             "profiles": out,
         }
 
-    async def agent_list_profiles(self) -> dict:
+    async def agent_list_profiles(self, tag_filter: str | None = None) -> dict:
+        req_tags = normalize_tags(tag_filter) if tag_filter else []
+        req_tags_low = {t.lower() for t in req_tags}
         async with self.state_lock:
             active_id = self.state.get("agent_active_id") or ""
-            auth_profs = [dict(p) for p in self.state.get("profiles", []) if p.get("agent_enabled", False)]
+            auth_profs = []
+            for p in self.state.get("profiles", []):
+                if not p.get("agent_enabled", False):
+                    continue
+                if req_tags_low:
+                    p_tags_low = {t.lower() for t in normalize_tags(p.get("tags"))}
+                    if not req_tags_low.issubset(p_tags_low):
+                        continue
+                auth_profs.append(dict(p))
         out = []
         for prof in auth_profs:
             out.append(await self.serialize_profile(prof, active_id))
@@ -2835,6 +2896,7 @@ class FingerprintManager:
         if proxy:
             await SingBoxRelay.probe_ephemeral_startup(proxy)
 
+        tags = normalize_tags(payload.get("tags"), strict=True) if "tags" in payload else []
         notes = str(payload.get("notes") or "").strip()
         auto_start = bool(payload.get("auto_start", False))
         agent_enabled = bool(payload.get("agent_enabled", False))
@@ -2863,6 +2925,7 @@ class FingerprintManager:
                 "lang": lang,
                 "timezone": tz,
                 "proxy": proxy,
+                "tags": tags,
                 "notes": notes,
                 "user_data_dir": user_data_dir,
                 "cdp_port": cdp_port,
@@ -2935,6 +2998,9 @@ class FingerprintManager:
                     raise ValueError("时区参数必须为字符串")
                 _, tz_val = self._validate_lang_and_tz(old_prof.get("lang") or DEFAULT_LANG, payload["timezone"])
                 staged["timezone"] = tz_val
+
+            if "tags" in payload:
+                staged["tags"] = normalize_tags(payload["tags"], strict=True)
 
             if "notes" in payload:
                 if payload["notes"] is None or not isinstance(payload["notes"], str):
@@ -3645,12 +3711,15 @@ class FingerprintManager:
                     raw_excl = payload.get("exclude_ids") or []
                     excl_set = {str(x).strip() for x in raw_excl} if isinstance(raw_excl, list) else set()
                     req_plat = str(payload.get("platform") or "").strip().lower()
+                    raw_req_tags = payload.get("tags") if "tags" in payload else payload.get("tag")
+                    req_tags_low = {t.lower() for t in normalize_tags(raw_req_tags)} if raw_req_tags else set()
 
                     auth_profs = [
                         p for p in self.state.get("profiles", [])
                         if p.get("agent_enabled", False)
                         and p["id"] not in excl_set
                         and (not req_plat or p.get("platform") == req_plat)
+                        and (not req_tags_low or req_tags_low.issubset({t.lower() for t in normalize_tags(p.get("tags"))}))
                     ]
                     if not auth_profs:
                         raise PermissionError("当前没有符合条件且已授予 Agent 权限的工作区")
@@ -4582,6 +4651,263 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+
+  /* Right-Pane Status & Tag Filter Bar */
+  .filter-bar {
+    min-height: 44px;
+    flex: 0 0 auto;
+    padding: 6px 22px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-surface);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .seg-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 8px;
+    background: #f4f4f5;
+    flex-shrink: 0;
+  }
+  .seg-tab {
+    height: 26px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-2);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.12s, color 0.12s, box-shadow 0.12s;
+  }
+  .seg-tab:hover:not(.active) {
+    color: var(--fg);
+  }
+  .seg-tab.active {
+    background: #ffffff;
+    color: var(--fg);
+    box-shadow: 0 1px 2px rgba(9, 9, 11, 0.08);
+  }
+  .seg-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+    flex-shrink: 0;
+  }
+  .seg-cnt {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .seg-tab.active .seg-cnt {
+    color: var(--fg-2);
+  }
+  .tag-filter-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .tag-filter-lbl {
+    font-size: 11.5px;
+    color: var(--fg-faint);
+    white-space: nowrap;
+  }
+  .tag-filter-btn {
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    color: var(--fg-2);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 450;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.1s, border-color 0.1s, color 0.1s;
+  }
+  .tag-filter-btn:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+    color: var(--fg);
+  }
+  .tag-filter-btn.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+  .tag-filter-cnt {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    opacity: 0.68;
+  }
+
+  /* Row Tags & Drawer Interactive Tag Chip Editor */
+  .env-sub-row {
+    margin-top: 3px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .env-id-txt {
+    font-size: 11.5px;
+    color: var(--fg-muted);
+    flex-shrink: 0;
+  }
+  .row-tags {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .row-tag {
+    height: 18px;
+    padding: 0 6px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    color: var(--fg-2);
+    font-family: inherit;
+    font-size: 11px;
+    line-height: 16px;
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background 0.1s, border-color 0.1s, color 0.1s;
+  }
+  .row-tag:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-strong);
+    color: var(--fg);
+  }
+  .row-tag.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+  .tag-box {
+    min-height: 38px;
+    padding: 5px 8px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--bg-surface);
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    cursor: text;
+    transition: border-color 0.14s, box-shadow 0.14s;
+  }
+  .tag-box:hover {
+    border-color: var(--border-strong);
+  }
+  .tag-box:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.08);
+  }
+  .tag-chip {
+    height: 22px;
+    padding: 0 4px 0 8px;
+    border-radius: 999px;
+    background: #f4f4f5;
+    border: 1px solid #e4e4e7;
+    color: var(--fg);
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    max-width: 100%;
+  }
+  .tag-chip-txt {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tag-chip-x {
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 13px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .tag-chip-x:hover {
+    background: #e4e4e7;
+    color: var(--fg);
+  }
+  .tag-inline-input {
+    flex: 1 1 110px;
+    min-width: 96px;
+    height: 24px;
+    border: 0;
+    outline: 0;
+    padding: 0 2px;
+    background: transparent;
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 12.5px;
+  }
+  .tag-inline-input::placeholder {
+    color: var(--fg-faint);
+  }
+  .tag-suggest {
+    margin-top: 6px;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .tag-suggest-lbl {
+    font-size: 11px;
+    color: var(--fg-faint);
+  }
+  .tag-suggest-btn {
+    height: 21px;
+    padding: 0 7px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--fg-muted);
+    font-family: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    transition: background 0.1s, border-color 0.1s, color 0.1s;
+  }
+  .tag-suggest-btn:hover {
+    background: var(--bg-hover);
+    border-style: solid;
+    color: var(--fg);
   }
 
   /* Flexbox Search Field: zero absolute positioning, impossible to overlap */
@@ -5628,27 +5954,13 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
 
     <nav class="sb-nav">
       <div class="sb-group">
-        <div class="sb-group-label">环境列表</div>
-        <button class="nav-item active" data-view="all" onclick="switchView('all')">
+        <div class="sb-group-label">工作区</div>
+        <button class="nav-item active" data-view="envs" onclick="switchView('envs')">
           <span class="nav-left">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="3" rx="0.8"/><rect x="2" y="7" width="12" height="3" rx="0.8"/><rect x="2" y="11.5" width="7.5" height="2" rx="0.6"/></svg>
-            <span>全部环境</span>
+            <span>浏览环境</span>
           </span>
-          <span class="nav-count" id="cntAll">0</span>
-        </button>
-        <button class="nav-item" data-view="running" onclick="switchView('running')">
-          <span class="nav-left">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.5"/><polygon points="6.8,5.6 11,8 6.8,10.4" fill="currentColor" stroke="none"/></svg>
-            <span>运行中</span>
-          </span>
-          <span class="nav-count" id="cntRun">0</span>
-        </button>
-        <button class="nav-item" data-view="agent" onclick="switchView('agent')">
-          <span class="nav-left">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M5 5.5h6M5 8.5h6M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z"/></svg>
-            <span>Agent 授权</span>
-          </span>
-          <span class="nav-count" id="cntAgent">0</span>
+          <span class="nav-count" id="sbCntAll">0</span>
         </button>
       </div>
 
@@ -5695,7 +6007,7 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
   <main class="main">
     <header class="toolbar">
       <div class="toolbar-left">
-        <h1 class="view-title" id="viewTitle">全部环境</h1>
+        <h1 class="view-title" id="viewTitle">浏览环境</h1>
         <span class="view-meta" id="viewMeta"></span>
       </div>
       <div class="toolbar-right">
@@ -5704,13 +6016,32 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
             <circle cx="7" cy="7" r="4.6"/>
             <line x1="10.4" y1="10.4" x2="13.8" y2="13.8"/>
           </svg>
-          <input id="qInput" class="search-input" type="text" placeholder="搜索名称、ID、备注..." oninput="render()">
+          <input id="qInput" class="search-input" type="text" placeholder="搜索名称、ID、标签..." oninput="render()">
           <kbd class="kbd-hint">/</kbd>
         </label>
         <button class="btn" onclick="loadProfiles(true)">刷新</button>
         <button class="btn btn-primary" onclick="openEditor(null)">新建环境</button>
       </div>
     </header>
+
+    <div id="filterBar" class="filter-bar">
+      <div class="seg-tabs" role="tablist" aria-label="环境状态筛选">
+        <button type="button" class="seg-tab active" data-status="all" onclick="setStatusFilter('all')">
+          <span>全部</span>
+          <span class="seg-cnt" id="cntAll">0</span>
+        </button>
+        <button type="button" class="seg-tab" data-status="running" onclick="setStatusFilter('running')">
+          <span class="seg-dot" aria-hidden="true"></span>
+          <span>运行中</span>
+          <span class="seg-cnt" id="cntRun">0</span>
+        </button>
+        <button type="button" class="seg-tab" data-status="agent" onclick="setStatusFilter('agent')">
+          <span>Agent 授权</span>
+          <span class="seg-cnt" id="cntAgent">0</span>
+        </button>
+      </div>
+      <div id="tagFilterStrip" class="tag-filter-strip"></div>
+    </div>
 
     <div class="pane-body">
       <!-- Table View -->
@@ -5819,8 +6150,15 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
         <div id="swatchWrap" class="swatches"></div>
       </div>
       <div class="f-row">
-        <label class="f-label" for="fNotes"><span>用途备注</span><span class="f-label-hint">供人工与 Agent 识别用途</span></label>
-        <input id="fNotes" class="field-input" type="text" placeholder="选填，例如：店铺后台巡检 / 数据看板">
+        <label class="f-label" for="fTagInput"><span>环境标签</span><span class="f-label-hint">同步传给 Agent 识别与筛选</span></label>
+        <div id="tagBox" class="tag-box" onclick="document.getElementById('fTagInput').focus()">
+          <div id="tagChips" style="display:contents"></div>
+          <input id="fTagInput" class="tag-inline-input" type="text" maxlength="24" placeholder="输入标签后按回车添加，如 跨境 / 社媒"
+            onkeydown="handleTagInputKeydown(event)"
+            onblur="commitPendingTagInput()">
+        </div>
+        <div id="tagSuggest" class="tag-suggest"></div>
+        <div class="f-hint">按 Enter 或逗号添加，最多 12 个标签；Agent 发现和申领环境时会携带标签</div>
       </div>
     </div>
 
@@ -5973,9 +6311,9 @@ const SWATCH_FALLBACK = [
 ];
 
 const ENDPOINTS = [
-  { m: 'GET', p: '/profiles', d: '列出所有已授权环境（含可用态、活动标签页摘要、租约与挂起状态）' },
-  { m: 'POST', p: '/profiles/claim', d: '池化原子申领空闲已授权环境并返回租约 Capability URL' },
-  { m: 'GET', p: '/profiles/<env_id>', d: '查询单个已授权环境详情、视口尺寸及打开的标签页列表 tabs[]' },
+  { m: 'GET', p: '/profiles', d: '列出所有已授权环境（含 tags 标签、可用态、活动标签页摘要、租约与挂起状态，支持 ?tag= 筛选）' },
+  { m: 'POST', p: '/profiles/claim', d: '池化原子申领空闲已授权环境（支持按 tags 标签筛选）并返回租约 Capability URL' },
+  { m: 'GET', p: '/profiles/<env_id>', d: '查询单个已授权环境详情、标签、视口尺寸及打开的标签页列表 tabs[]' },
   { m: 'POST', p: '/profiles/<env_id>/claim', d: '指定环境申领独占或只读巡检租约（另有 /renew、/release）' },
   { m: 'CDP', p: '/l/<lease_id>/p/<env_id>/json/version', d: '绑定租约直连指定环境 CDP（防并发互踩，支持只读巡检沙箱）' },
   { m: 'CDP', p: '/p/<env_id>/json/version', d: '按环境 ID 独立直连 CDP（单客户端兼容，空闲态自动放行）' },
@@ -5990,8 +6328,11 @@ let state = {
   agent_active_id: null,
   public_gateway_url: ''
 };
-let curView = 'all';
+let curView = 'envs';
+let statusFilter = 'all';
+let tagFilter = '';
 let editingId = null;
+let editingTags = [];
 let proxyDirty = false;
 let pickedColor = 'blue';
 let menuTargetId = null;
@@ -6220,16 +6561,54 @@ async function loadProfiles(manual = false) {
 }
 
 function switchView(v) {
-  curView = v;
+  curView = (v === 'api') ? 'api' : 'envs';
   document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.view === v);
+    btn.classList.toggle('active', btn.dataset.view === curView);
   });
-  const isApi = (v === 'api');
+  const isApi = (curView === 'api');
   document.getElementById('tableView').style.display = isApi ? 'none' : 'block';
+  document.getElementById('filterBar').style.display = isApi ? 'none' : 'flex';
   document.getElementById('apiView').classList.toggle('active', isApi);
   document.getElementById('searchBoxWrap').style.display = isApi ? 'none' : 'inline-flex';
   syncPageTitle();
   render();
+}
+
+function setStatusFilter(f) {
+  statusFilter = (f === 'running' || f === 'agent') ? f : 'all';
+  document.querySelectorAll('.seg-tab[data-status]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.status === statusFilter);
+  });
+  render();
+}
+
+function toggleTagFilter(tag) {
+  const clean = String(tag || '').trim();
+  if (!clean) {
+    tagFilter = '';
+  } else {
+    tagFilter = (tagFilter.toLowerCase() === clean.toLowerCase()) ? '' : clean;
+  }
+  render();
+}
+
+function collectAllTags(profiles) {
+  const counts = new Map();
+  const labels = new Map();
+  (profiles || []).forEach(p => {
+    (Array.isArray(p.tags) ? p.tags : []).forEach(t => {
+      const clean = String(t || '').trim();
+      if (!clean) return;
+      const k = clean.toLowerCase();
+      if (!labels.has(k)) labels.set(k, clean);
+      counts.set(k, (counts.get(k) || 0) + 1);
+    });
+  });
+  return Array.from(labels.entries()).map(([k, label]) => ({
+    key: k,
+    label,
+    count: counts.get(k) || 0
+  }));
 }
 
 function platLabel(p) {
@@ -6244,35 +6623,66 @@ function render() {
   const runCnt = all.filter(p => p.running).length;
   const authList = all.filter(p => p.agent_enabled);
 
+  const sbAll = document.getElementById('sbCntAll');
+  if (sbAll) sbAll.textContent = all.length;
   document.getElementById('cntAll').textContent = all.length;
   document.getElementById('cntRun').textContent = runCnt;
   document.getElementById('cntAgent').textContent = authList.length;
   document.getElementById('sbDefaultRoute').textContent = state.agent_active_id || '未设置';
 
-  const titles = {
-    all: '全部环境',
-    running: '运行中',
-    agent: 'Agent 授权',
-    api: '网关接口'
-  };
-  document.getElementById('viewTitle').textContent = titles[curView] || '全部环境';
-
   if (curView === 'api') {
+    document.getElementById('viewTitle').textContent = '网关接口';
     document.getElementById('viewMeta').textContent = '受控 CDP 协议兼容层';
     renderApiView(authList);
     return;
   }
 
+  document.getElementById('viewTitle').textContent = '浏览环境';
+
+  // Render dynamic tag filter pills in right-pane filter bar
+  const allTagItems = collectAllTags(all);
+  if (tagFilter && !allTagItems.some(it => it.key === tagFilter.toLowerCase())) {
+    tagFilter = '';
+  }
+  const tagStrip = document.getElementById('tagFilterStrip');
+  if (tagStrip) {
+    if (!allTagItems.length) {
+      tagStrip.innerHTML = '';
+    } else {
+      const pills = allTagItems.map(it => {
+        const isAct = (tagFilter && tagFilter.toLowerCase() === it.key);
+        return (
+          '<button type="button" class="tag-filter-btn' + (isAct ? ' active' : '') + '" ' +
+          'onclick="toggleTagFilter(\'' + esc(it.label).replace(/'/g, "\\'") + '\')">' +
+            '<span>#' + esc(it.label) + '</span>' +
+            '<span class="tag-filter-cnt">' + it.count + '</span>' +
+          '</button>'
+        );
+      }).join('');
+      const clrBtn = tagFilter
+        ? '<button type="button" class="tag-filter-btn" onclick="toggleTagFilter(\'\')">清除</button>'
+        : '';
+      tagStrip.innerHTML = '<span class="tag-filter-lbl">标签</span>' + pills + clrBtn;
+    }
+  }
+
   const q = (document.getElementById('qInput').value || '').trim().toLowerCase();
+  const tfLow = tagFilter.toLowerCase();
   const rows = all.filter(p => {
-    if (curView === 'running' && !p.running) return false;
-    if (curView === 'agent' && !p.agent_enabled) return false;
+    if (statusFilter === 'running' && !p.running) return false;
+    if (statusFilter === 'agent' && !p.agent_enabled) return false;
+    const pTags = Array.isArray(p.tags) ? p.tags : [];
+    if (tfLow && !pTags.some(t => String(t).toLowerCase() === tfLow)) return false;
     if (!q) return true;
-    const hay = [p.id, p.name, p.notes, p.platform, p.lang, p.timezone, p.proxy_masked].join(' ').toLowerCase();
+    const hay = [p.id, p.name, pTags.join(' '), p.platform, p.lang, p.timezone, p.proxy_masked].join(' ').toLowerCase();
     return hay.includes(q);
   });
 
-  document.getElementById('viewMeta').textContent = rows.length + ' 个环境 · ' + runCnt + ' 个运行中';
+  const metaParts = [all.length + ' 个环境', runCnt + ' 个运行中'];
+  if (statusFilter !== 'all' || tagFilter || q) {
+    metaParts.push('当前显示 ' + rows.length + ' 个');
+  }
+  document.getElementById('viewMeta').textContent = metaParts.join(' · ');
 
   const tbody = document.getElementById('tbody');
   if (!rows.length) {
@@ -6281,8 +6691,13 @@ function render() {
   }
 
   tbody.innerHTML = rows.map(p => {
-    const subParts = ['<span class="mono">' + esc(p.id) + '</span>'];
-    if (p.notes) subParts.push(esc(p.notes));
+    const pTags = Array.isArray(p.tags) ? p.tags : [];
+    const rowTagHtml = pTags.length
+      ? '<span class="row-tags">' + pTags.map(t => {
+          const isAct = (tfLow && String(t).toLowerCase() === tfLow);
+          return '<button type="button" class="row-tag' + (isAct ? ' active' : '') + '" onclick="event.stopPropagation();toggleTagFilter(\'' + esc(t).replace(/'/g, "\\'") + '\')" title="按标签 #' + esc(t) + ' 筛选">#' + esc(t) + '</button>';
+        }).join('') + '</span>'
+      : '';
 
     const tags = [];
     if (p.protected) tags.push('<span class="tag-plain">主目录</span>');
@@ -6349,7 +6764,7 @@ function render() {
                 '<button type="button" class="env-name-btn" onclick="openEditor(\'' + esc(p.id) + '\')">' + esc(p.name) + '</button>' +
                 tags.join('') +
               '</div>' +
-              '<div class="env-sub">' + subParts.join(' · ') + '</div>' +
+              '<div class="env-sub-row"><span class="env-id-txt mono">' + esc(p.id) + '</span>' + rowTagHtml + '</div>' +
             '</div>' +
           '</div>' +
         '</td>' +
@@ -6738,6 +7153,82 @@ function rollSeed() {
   document.getElementById('fSeed').value = Math.floor(100000000 + Math.random() * 899999999);
 }
 
+/* Drawer Tag Chip Editor */
+function normalizeTagText(raw) {
+  return String(raw || '').trim().replace(/^#+/, '').trim().slice(0, 24);
+}
+
+function renderEditorTags() {
+  const chipsEl = document.getElementById('tagChips');
+  if (chipsEl) {
+    chipsEl.innerHTML = editingTags.map((t, i) =>
+      '<span class="tag-chip">' +
+        '<span class="tag-chip-txt">#' + esc(t) + '</span>' +
+        '<button type="button" class="tag-chip-x" onclick="event.stopPropagation();removeEditorTag(' + i + ')" title="移除标签" aria-label="移除标签">×</button>' +
+      '</span>'
+    ).join('');
+  }
+  const suggestEl = document.getElementById('tagSuggest');
+  if (suggestEl) {
+    const curSet = new Set(editingTags.map(t => t.toLowerCase()));
+    const avail = collectAllTags(state.profiles).filter(it => !curSet.has(it.key)).slice(0, 8);
+    if (!avail.length) {
+      suggestEl.innerHTML = '';
+    } else {
+      suggestEl.innerHTML = '<span class="tag-suggest-lbl">常用标签:</span>' + avail.map(it =>
+        '<button type="button" class="tag-suggest-btn" onclick="addEditorTag(\'' + esc(it.label).replace(/'/g, "\\'") + '\')">+ #' + esc(it.label) + '</button>'
+      ).join('');
+    }
+  }
+}
+
+function addEditorTag(raw) {
+  const parts = String(raw || '').split(/[,，\n]+/);
+  let added = false;
+  for (const part of parts) {
+    const clean = normalizeTagText(part);
+    if (!clean) continue;
+    if (editingTags.some(t => t.toLowerCase() === clean.toLowerCase())) continue;
+    if (editingTags.length >= 12) {
+      toast('单个环境最多设置 12 个标签');
+      break;
+    }
+    editingTags.push(clean);
+    added = true;
+  }
+  if (added) renderEditorTags();
+  return added;
+}
+
+function removeEditorTag(idx) {
+  editingTags.splice(idx, 1);
+  renderEditorTags();
+}
+
+function commitPendingTagInput() {
+  const inp = document.getElementById('fTagInput');
+  if (!inp) return;
+  const val = inp.value;
+  if (val && val.trim()) {
+    addEditorTag(val);
+    inp.value = '';
+  }
+}
+
+function handleTagInputKeydown(ev) {
+  const inp = ev.target;
+  if (ev.key === 'Enter' || ev.key === ',' || ev.key === '，') {
+    ev.preventDefault();
+    if (inp.value && inp.value.trim()) {
+      addEditorTag(inp.value);
+      inp.value = '';
+    }
+  } else if (ev.key === 'Backspace' && !inp.value && editingTags.length) {
+    editingTags.pop();
+    renderEditorTags();
+  }
+}
+
 function openEditor(id) {
   closePopMenu();
   editingId = id;
@@ -6747,6 +7238,8 @@ function openEditor(id) {
   fb.textContent = '';
 
   const fId = document.getElementById('fId');
+  const tagInp = document.getElementById('fTagInput');
+  if (tagInp) tagInp.value = '';
   if (!id) {
     document.getElementById('drawerTitle').textContent = '新建环境';
     const idx = state.profiles.length + 1;
@@ -6754,12 +7247,12 @@ function openEditor(id) {
     fId.value = '';
     fId.disabled = false;
     pickedColor = state.palette[(idx - 1) % state.palette.length].key;
+    editingTags = [];
     setPlatformValue('windows');
     rollSeed();
     document.getElementById('fLang').value = 'en-US';
     document.getElementById('fTz').value = 'UTC';
     document.getElementById('fProxy').value = '';
-    document.getElementById('fNotes').value = '';
     document.getElementById('fAgent').checked = false;
     document.getElementById('fAutoStart').checked = false;
   } else {
@@ -6770,16 +7263,17 @@ function openEditor(id) {
     fId.value = p.id;
     fId.disabled = true;
     pickedColor = p.color || 'blue';
+    editingTags = Array.isArray(p.tags) ? p.tags.slice() : [];
     setPlatformValue(p.platform || 'windows');
     document.getElementById('fSeed').value = p.seed;
     document.getElementById('fLang').value = p.lang || 'en-US';
     document.getElementById('fTz').value = p.timezone || 'UTC';
     document.getElementById('fProxy').value = p.proxy_masked || '';
-    document.getElementById('fNotes').value = p.notes || '';
     document.getElementById('fAgent').checked = !!p.agent_enabled;
     document.getElementById('fAutoStart').checked = !!p.auto_start;
   }
   renderSwatches();
+  renderEditorTags();
   document.getElementById('drawerBackdrop').classList.add('open');
   document.getElementById('drawer').classList.add('open');
   setTimeout(() => document.getElementById('fName').focus(), 60);
@@ -6790,6 +7284,7 @@ function closeEditor() {
   document.getElementById('drawerBackdrop').classList.remove('open');
   document.getElementById('drawer').classList.remove('open');
   editingId = null;
+  editingTags = [];
   proxyDirty = false;
 }
 
@@ -6825,6 +7320,7 @@ async function checkProxy() {
 
 async function submitEditor(ev) {
   ev.preventDefault();
+  commitPendingTagInput();
   const payload = {
     name: document.getElementById('fName').value.trim(),
     color: pickedColor,
@@ -6832,7 +7328,7 @@ async function submitEditor(ev) {
     seed: Number(document.getElementById('fSeed').value),
     lang: document.getElementById('fLang').value.trim(),
     timezone: document.getElementById('fTz').value.trim(),
-    notes: document.getElementById('fNotes').value.trim(),
+    tags: editingTags.slice(),
     agent_enabled: document.getElementById('fAgent').checked,
     auto_start: document.getElementById('fAutoStart').checked
   };
@@ -7471,7 +7967,9 @@ class AsyncHTTPServer:
                     )
                     await self._send_json(writer, 200, res)
                 elif method == "GET" and path == "/api/agent/profiles":
-                    await self._send_json(writer, 200, await self.mgr.agent_list_profiles())
+                    qmap = urllib.parse.parse_qs(parsed.query)
+                    tag_q = (qmap.get("tag") or qmap.get("tags") or [""])[0].strip() or None
+                    await self._send_json(writer, 200, await self.mgr.agent_list_profiles(tag_filter=tag_q))
                 elif method == "POST" and path == "/api/agent/profiles/claim":
                     payload = self._parse_json_body(raw_body)
                     if headers.get("x-lease-id") and "lease_id" not in payload:

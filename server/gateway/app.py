@@ -536,7 +536,7 @@ def sanitize_profile_for_agent(
         "platform": prof.get("platform"),
         "lang": prof.get("lang"),
         "timezone": prof.get("timezone"),
-        "notes": prof.get("notes", ""),
+        "tags": list(prof.get("tags") or []),
         "proxy_configured": bool(prof.get("proxy_configured")),
         "proxy_masked": prof.get("proxy_masked", ""),
         "applied_proxy_masked": prof.get("applied_proxy_masked", ""),
@@ -722,8 +722,12 @@ async def api_profiles(request: web.Request) -> web.Response:
     check_token(request)
     session: aiohttp.ClientSession = request.app["session"]
     vp_cache: dict = request.app["viewport_cache"]
+    tag_q = (request.query.get("tag") or request.query.get("tags") or "").strip()
+    mgr_url = f"{_mgr_base(request.app)}/api/agent/profiles"
+    if tag_q:
+        mgr_url += "?" + urllib.parse.urlencode({"tag": tag_q})
     async with session.get(
-        f"{_mgr_base(request.app)}/api/agent/profiles",
+        mgr_url,
         headers=_mgr_headers(request.app),
         timeout=aiohttp.ClientTimeout(total=10),
     ) as resp:
