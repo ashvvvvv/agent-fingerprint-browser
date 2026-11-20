@@ -4309,12 +4309,23 @@ class FingerprintManager:
         await asyncio.gather(*(self.stop_profile(eid) for eid in ids), return_exceptions=True)
 
 
+CONSOLE_FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    '<rect x="1" y="1" width="30" height="30" rx="8" fill="#2563eb"/>'
+    '<path d="M8.5 21.5V15a7.5 7.5 0 0 1 15 0v2.5" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>'
+    '<path d="M12.2 22.8V15.2a3.8 3.8 0 0 1 7.6 0v4.8" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>'
+    '<path d="M16 15.6v6.8" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>'
+    "</svg>"
+)
+
 WEB_UI_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>浏览环境管理</title>
+<meta name="theme-color" content="#f7f7f8">
+<title>指纹控制台</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%221%22%20y%3D%221%22%20width%3D%2230%22%20height%3D%2230%22%20rx%3D%228%22%20fill%3D%22%232563eb%22%2F%3E%3Cpath%20d%3D%22M8.5%2021.5V15a7.5%207.5%200%200%201%2015%200v2.5%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%2F%3E%3Cpath%20d%3D%22M12.2%2022.8V15.2a3.8%203.8%200%200%201%207.6%200v4.8%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%2F%3E%3Cpath%20d%3D%22M16%2015.6v6.8%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E">
 <style>
   :root {
     --bg-sidebar: #f7f7f8;
@@ -4375,7 +4386,7 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
   }
   .sb-brand {
     height: 52px;
-    padding: 0 16px;
+    padding: 0 14px;
     display: flex;
     align-items: center;
     gap: 9px;
@@ -4385,11 +4396,37 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
     letter-spacing: -0.01em;
     color: var(--fg);
   }
-  .sb-brand svg {
-    width: 16px;
-    height: 16px;
-    color: var(--fg);
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--accent);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
+  }
+  .brand-mark svg {
+    width: 14px;
+    height: 14px;
+    display: block;
+  }
+  .nav-live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+    flex-shrink: 0;
+    margin-left: 2px;
+  }
+  .btn:focus-visible,
+  .nav-item:focus-visible,
+  .sb-logout-btn:focus-visible,
+  .field-input:focus-visible,
+  .field-select:focus-visible {
+    outline: 2px solid rgba(24, 24, 27, 0.2);
+    outline-offset: 1px;
   }
   .sb-nav {
     flex: 1;
@@ -5204,41 +5241,94 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
     align-items: center;
     justify-content: center;
     padding: 24px;
-    background: var(--bg-sidebar);
+    background: radial-gradient(circle at 50% 0%, #ffffff 0%, #f4f4f6 100%);
   }
   .login-card {
     width: 100%;
-    max-width: 360px;
-    padding: 28px 26px 24px;
+    max-width: 380px;
+    padding: 30px 28px 24px;
     background: var(--bg-surface);
     border: 1px solid var(--border);
-    border-radius: 8px;
-    box-shadow: 0 6px 20px rgba(9, 9, 11, 0.05);
+    border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(9, 9, 11, 0.06), 0 1px 2px rgba(9, 9, 11, 0.04);
   }
   .login-brand {
     display: flex;
     align-items: center;
-    gap: 9px;
-    font-size: 15px;
+    gap: 10px;
+    font-size: 16px;
     font-weight: 600;
+    letter-spacing: -0.015em;
     color: var(--fg);
-    margin-bottom: 6px;
+    margin-bottom: 8px;
   }
-  .login-brand svg {
-    width: 17px;
-    height: 17px;
-    color: var(--fg);
+  .login-brand .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+  }
+  .login-brand .brand-mark svg {
+    width: 18px;
+    height: 18px;
   }
   .login-sub {
     font-size: 12.5px;
+    line-height: 1.55;
     color: var(--fg-muted);
-    margin: 0 0 18px;
+    margin: 0 0 20px;
+  }
+  .pw-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .pw-wrap .field-input {
+    height: 36px;
+    padding-right: 36px;
+  }
+  .pw-toggle {
+    position: absolute;
+    right: 4px;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--fg-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+  }
+  .pw-toggle:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .pw-toggle svg {
+    width: 15px;
+    height: 15px;
   }
   .login-err {
     margin-top: 8px;
     font-size: 12px;
     color: var(--danger);
     min-height: 17px;
+  }
+  .login-submit {
+    width: 100%;
+    height: 36px;
+    margin-top: 8px;
+    border-radius: 7px;
+    font-size: 13px;
+  }
+  .login-foot {
+    margin-top: 16px;
+    padding-top: 13px;
+    border-top: 1px solid var(--border-row);
+    font-size: 11.5px;
+    color: var(--fg-faint);
+    text-align: center;
   }
   .sb-logout-btn {
     margin-top: 6px;
@@ -5269,19 +5359,31 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
 <div id="loginGate" class="login-gate">
   <form class="login-card" onsubmit="submitLogin(event)">
     <div class="login-brand">
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
-        <rect x="1.75" y="2.5" width="12.5" height="11" rx="2"/>
-        <line x1="1.75" y1="5.75" x2="14.25" y2="5.75"/>
-      </svg>
-      <span>浏览环境控制台</span>
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none">
+          <path d="M8.5 21.5V15a7.5 7.5 0 0 1 15 0v2.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M12.2 22.8V15.2a3.8 3.8 0 0 1 7.6 0v4.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M16 15.6v6.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+      </span>
+      <span>指纹浏览器</span>
     </div>
-    <p class="login-sub">请输入管理员访问口令，一次登录即可访问远程桌面与工作区控制台</p>
+    <p id="loginSubText" class="login-sub">请输入管理员密码，一次登录即可访问远程桌面与控制台</p>
     <div class="f-row">
       <label class="f-label" for="loginPwInput">管理员密码</label>
-      <input id="loginPwInput" class="field-input" type="password" autocomplete="current-password" required placeholder="输入 ADMIN_PASSWORD">
+      <div class="pw-wrap">
+        <input id="loginPwInput" class="field-input" type="password" autocomplete="current-password" required placeholder="请输入管理员密码">
+        <button type="button" id="btnTogglePw" class="pw-toggle" onclick="toggleLoginPw()" title="显示或隐藏密码" aria-label="显示或隐藏密码">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4z"/>
+            <circle cx="8" cy="8" r="1.8"/>
+          </svg>
+        </button>
+      </div>
     </div>
     <div id="loginErr" class="login-err"></div>
-    <button id="btnLoginSubmit" type="submit" class="btn btn-primary" style="width:100%;margin-top:8px">登录控制台</button>
+    <button id="btnLoginSubmit" type="submit" class="btn btn-primary login-submit">登录控制台</button>
+    <div class="login-foot">会话有效期 24 小时 · 自动保护远程桌面与工作区控制台</div>
   </form>
 </div>
 
@@ -5289,11 +5391,14 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
   <!-- Sidebar -->
   <aside class="sidebar">
     <div class="sb-brand">
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
-        <rect x="1.75" y="2.5" width="12.5" height="11" rx="2"/>
-        <line x1="1.75" y1="5.75" x2="14.25" y2="5.75"/>
-      </svg>
-      <span>浏览环境</span>
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none">
+          <path d="M8.5 21.5V15a7.5 7.5 0 0 1 15 0v2.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M12.2 22.8V15.2a3.8 3.8 0 0 1 7.6 0v4.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M16 15.6v6.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+      </span>
+      <span>指纹浏览器</span>
     </div>
 
     <nav class="sb-nav">
@@ -5328,6 +5433,7 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
           <span class="nav-left">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="8.5" rx="1.2"/><line x1="5.5" y1="13.5" x2="10.5" y2="13.5"/><line x1="8" y1="11" x2="8" y2="13.5"/></svg>
             <span>远程桌面</span>
+            <span class="nav-live-dot" aria-hidden="true"></span>
           </span>
           <span class="nav-count"><svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3.5 8.5L8.5 3.5M4.5 3.5h4v4"/></svg></span>
         </a>
@@ -5635,6 +5741,27 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
 }
 
+function syncPageTitle() {
+  if (!isAuthed) {
+    document.title = '登录 · 指纹控制台';
+    return;
+  }
+  document.title = (curView === 'api') ? '指纹控制台 · 网关接口' : '指纹控制台';
+}
+
+function toggleLoginPw() {
+  const inp = document.getElementById('loginPwInput');
+  const btn = document.getElementById('btnTogglePw');
+  if (!inp || !btn) return;
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  btn.title = show ? '隐藏密码' : '显示密码';
+  btn.setAttribute('aria-label', btn.title);
+  btn.innerHTML = show
+    ? '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l12 12"/><path d="M6.4 6.5a2 2 0 0 0 2.8 2.8"/><path d="M4.2 4.6C2.6 5.6 1.5 8 1.5 8s2.4 4 6.5 4c1.3 0 2.4-.4 3.4-1"/><path d="M9.9 4.3A7 7 0 0 1 14.5 8s-.9 1.6-2.4 2.7"/></svg>'
+    : '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4z"/><circle cx="8" cy="8" r="1.8"/></svg>';
+}
+
 function enterLoginView(errMsg = '') {
   isAuthed = false;
   csrfToken = '';
@@ -5649,6 +5776,10 @@ function enterLoginView(errMsg = '') {
   document.getElementById('appShell').style.display = 'none';
   document.getElementById('loginGate').style.display = 'flex';
   document.getElementById('loginErr').textContent = errMsg || '';
+  const hasNext = Boolean(getSafeNextUrl());
+  const btn = document.getElementById('btnLoginSubmit');
+  if (btn) btn.textContent = hasNext ? '登录并进入远程桌面' : '登录控制台';
+  syncPageTitle();
   setTimeout(() => {
     const inp = document.getElementById('loginPwInput');
     if (inp) inp.focus();
@@ -5661,6 +5792,7 @@ function enterAppShell(newCsrf) {
   document.getElementById('loginErr').textContent = '';
   document.getElementById('loginGate').style.display = 'none';
   document.getElementById('appShell').style.display = 'flex';
+  syncPageTitle();
   if (!pollTimer) {
     pollTimer = setInterval(() => {
       if (isAuthed && !editingId && !menuTargetId) loadProfiles();
@@ -5789,6 +5921,7 @@ function switchView(v) {
   document.getElementById('tableView').style.display = isApi ? 'none' : 'block';
   document.getElementById('apiView').classList.toggle('active', isApi);
   document.getElementById('searchBoxWrap').style.display = isApi ? 'none' : 'inline-flex';
+  syncPageTitle();
   render();
 }
 
@@ -6224,6 +6357,10 @@ document.addEventListener('keydown', ev => {
   }
 });
 
+if (getSafeNextUrl()) {
+  const initBtn = document.getElementById('btnLoginSubmit');
+  if (initBtn) initBtn.textContent = '登录并进入远程桌面';
+}
 bootstrapAuth();
 </script>
 </body>
@@ -6235,7 +6372,10 @@ FP_CHECK_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>浏览器指纹参数核验</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#ffffff">
+<title>指纹核验</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%221%22%20y%3D%221%22%20width%3D%2230%22%20height%3D%2230%22%20rx%3D%228%22%20fill%3D%22%23059669%22%2F%3E%3Cpath%20d%3D%22M16%206.5l8%203.2v5.8c0%205-3.4%209.1-8%2010.5-4.6-1.4-8-5.5-8-10.5V9.7l8-3.2z%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.2%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M12.5%2016.2l2.4%202.4%204.8-5%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.3%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E">
 <style>
   :root {
     --border: #e4e4e7;
@@ -6580,6 +6720,10 @@ class AsyncHTTPServer:
 
             if method == "GET" and path == "/fp-check":
                 await self._send_text(writer, 200, "text/html; charset=utf-8", FP_CHECK_HTML)
+                return
+
+            if method == "GET" and path in ("/favicon.svg", "/favicon.ico"):
+                await self._send_text(writer, 200, "image/svg+xml; charset=utf-8", CONSOLE_FAVICON_SVG)
                 return
 
             if method == "GET" and path == "/api/health":

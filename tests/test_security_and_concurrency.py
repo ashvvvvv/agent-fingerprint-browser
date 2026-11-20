@@ -2887,14 +2887,35 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
                 async with anon.post(f"{env.mgr_base}/api/auth/vnc-credential", json={}) as r_unauth_vnc:
                     assert r_unauth_vnc.status == 401
 
-                # Web UI HTML contains safe next-redirect logic and remote desktop link
+                # Web UI HTML contains safe next-redirect logic, remote desktop link & unified tab identity
                 async with anon.get(f"{env.mgr_base}/") as r_ui:
                     assert r_ui.status == 200
                     ui_html = await r_ui.text()
+                    assert "<title>指纹控制台</title>" in ui_html
+                    assert 'rel="icon" type="image/svg+xml"' in ui_html
                     assert "getSafeNextUrl" in ui_html
                     assert "window.location.replace(nextUrl)" in ui_html
                     assert 'href="/"' in ui_html
                     assert "远程桌面" in ui_html
+
+                async with anon.get(f"{env.mgr_base}/fp-check") as r_fp:
+                    assert r_fp.status == 200
+                    fp_html = await r_fp.text()
+                    assert "<title>指纹核验</title>" in fp_html
+                    assert 'rel="icon" type="image/svg+xml"' in fp_html
+
+                for fav_path in ("/favicon.svg", "/favicon.ico"):
+                    async with anon.get(f"{env.mgr_base}{fav_path}") as r_fav:
+                        assert r_fav.status == 200
+                        assert "image/svg+xml" in r_fav.headers.get("Content-Type", "").lower()
+                        assert "<svg" in (await r_fav.text())
+
+                entrypoint_src = (REPO_ROOT / "server" / "entrypoint.sh").read_text(encoding="utf-8")
+                assert '-desktop "Fingerprint Browser"' in entrypoint_src
+                assert "fp-favicon.svg" in entrypoint_src
+                assert "fp-ui.css" in entrypoint_src
+                assert "<title>指纹桌面</title>" in entrypoint_src
+                assert "-SecurityTypes VncAuth" in entrypoint_src
 
             # 6) Authenticated session -> /api/auth/verify 200 (HTML & WS) + /api/auth/vnc-credential CSRF checks
             jar = aiohttp.CookieJar(unsafe=True)

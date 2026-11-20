@@ -325,13 +325,30 @@ rfx_frame_interval=60
 normal_frame_interval=80
 XRDPEOF
 
-# Configure noVNC index.html with lower transport quality/higher compression for low WAN bandwidth
-cat << 'NVEOF' > /usr/share/novnc/index.html
+# Configure noVNC brand favicon, modern UI stylesheet, index redirect & in-memory VncAuth SSO handoff
+if [ -d /usr/share/novnc ]; then
+  cat << 'FAVEOF' > /usr/share/novnc/fp-favicon.svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect x="1" y="1" width="30" height="30" rx="8" fill="#18181b"/>
+  <rect x="1.5" y="1.5" width="29" height="29" rx="7.5" fill="none" stroke="#3f3f46" stroke-width="1"/>
+  <path d="M8.5 21.5V15a7.5 7.5 0 0 1 15 0v1.2" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M12.2 22.8V15.2a3.8 3.8 0 0 1 7.6 0v3.2" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M16 15.6v6.8" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="24.5" cy="24.5" r="4.8" fill="#10b981" stroke="#18181b" stroke-width="2"/>
+</svg>
+FAVEOF
+  chmod 644 /usr/share/novnc/fp-favicon.svg
+
+  cat << 'NVEOF' > /usr/share/novnc/index.html
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>Shared Browser</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#18181b">
+<title>指纹桌面</title>
+<link rel="icon" type="image/svg+xml" href="fp-favicon.svg?v=203">
+<style>html,body{margin:0;height:100%;background:#0c0d10;}</style>
 <script>
 try {
   localStorage.removeItem("resize");
@@ -345,9 +362,512 @@ window.location.replace("vnc.html?autoconnect=true&resize=remote&reconnect=true&
 <body></body>
 </html>
 NVEOF
+  chmod 644 /usr/share/novnc/index.html
 
-# Configure seamless in-memory VncAuth SSO handoff (never writes password to URL or Web Storage)
-if [ -d /usr/share/novnc ]; then
+  cat << 'FPUICSSEOF' > /usr/share/novnc/fp-ui.css
+/* Fingerprint Browser — Minimalist UI theme for noVNC 1.6 */
+:root {
+    --fp-sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    --fp-bg: #0c0d10;
+    --fp-dock: rgba(24, 24, 27, 0.92);
+    --fp-dock-border: rgba(255, 255, 255, 0.11);
+    --fp-card: #ffffff;
+    --fp-border: #e4e4e7;
+    --fp-fg: #09090b;
+    --fp-fg-2: #3f3f46;
+    --fp-muted: #71717a;
+    --fp-accent: #18181b;
+    --fp-green: #10b981;
+    --fp-amber: #f59e0b;
+    --fp-red: #ef4444;
+    font-family: var(--fp-sans);
+    -webkit-font-smoothing: antialiased;
+}
+
+body {
+    background-color: var(--fp-bg);
+    font-family: var(--fp-sans);
+}
+
+#noVNC_container {
+    background-color: var(--fp-bg);
+    border-radius: 0;
+}
+
+/* Loading / Connecting Overlay */
+#noVNC_transition {
+    background: rgba(12, 13, 16, 0.84);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    gap: 14px;
+    transition: opacity 0.22s ease, visibility 0.22s ease;
+}
+
+.noVNC_spinner,
+.noVNC_spinner::before,
+.noVNC_spinner::after {
+    animation: none;
+    box-shadow: none;
+}
+
+.noVNC_spinner {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 2.5px solid rgba(255, 255, 255, 0.16);
+    border-top-color: #ffffff;
+    animation: fpSpin 0.72s linear infinite;
+}
+
+.noVNC_spinner::before,
+.noVNC_spinner::after {
+    display: none;
+}
+
+@keyframes fpSpin {
+    to { transform: rotate(360deg); }
+}
+
+#noVNC_transition_text {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: #e4e4e7;
+    letter-spacing: 0.01em;
+}
+
+#noVNC_cancel_reconnect_button {
+    margin-top: 4px;
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.08);
+    color: #f4f4f5;
+    font-family: var(--fp-sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+#noVNC_cancel_reconnect_button:hover {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.28);
+}
+
+/* Floating Centered Status Pill */
+#noVNC_status {
+    top: 12px;
+    left: 50%;
+    width: auto;
+    max-width: min(440px, calc(100vw - 32px));
+    padding: 7px 14px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(24, 24, 27, 0.9);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+    color: #f4f4f5;
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.4;
+    align-items: center;
+    gap: 8px;
+    transform: translate(-50%, -22px);
+    transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease, visibility 0.22s ease;
+}
+
+#noVNC_status.noVNC_open {
+    transform: translate(-50%, 0);
+}
+
+#noVNC_status::before,
+#noVNC_status.noVNC_status_normal::before,
+#noVNC_status.noVNC_status_warn::before,
+#noVNC_status.noVNC_status_error::before {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: 0 0 7px;
+    margin: 0;
+    background: var(--fp-green);
+}
+
+#noVNC_status.noVNC_status_normal {
+    background: rgba(24, 24, 27, 0.9);
+}
+
+#noVNC_status.noVNC_status_warn {
+    background: rgba(24, 24, 27, 0.92);
+    border-color: rgba(245, 158, 11, 0.38);
+}
+
+#noVNC_status.noVNC_status_warn::before {
+    background: var(--fp-amber);
+}
+
+#noVNC_status.noVNC_status_error {
+    background: rgba(24, 24, 27, 0.95);
+    border-color: rgba(239, 68, 68, 0.45);
+}
+
+#noVNC_status.noVNC_status_error::before {
+    background: var(--fp-red);
+}
+
+/* Left / Right Edge Control Dock */
+:root.noVNC_connected #noVNC_control_bar_anchor.noVNC_idle {
+    opacity: 0.36;
+}
+
+:root.noVNC_connected #noVNC_control_bar_anchor:hover {
+    opacity: 1;
+}
+
+#noVNC_control_bar {
+    background-color: #18181b;
+    border: 1px solid var(--fp-dock-border);
+    border-left: 0;
+    border-radius: 0 12px 12px 0;
+    transition: left 0.24s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.24s ease;
+}
+
+#noVNC_control_bar.noVNC_open {
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+}
+
+#noVNC_control_bar::before,
+#noVNC_control_bar.noVNC_open::before {
+    box-shadow: none;
+}
+
+.noVNC_right #noVNC_control_bar {
+    border-left: 1px solid var(--fp-dock-border);
+    border-right: 0;
+    border-radius: 12px 0 0 12px;
+}
+
+#noVNC_control_bar_handle {
+    height: 46px;
+    border-radius: 8px;
+    background-color: rgba(24, 24, 27, 0.86);
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+    transition: background-color 0.18s ease, opacity 0.18s ease;
+}
+
+#noVNC_control_bar_handle:hover {
+    background-color: #27272a;
+}
+
+#noVNC_control_bar_handle:after {
+    top: 20px;
+}
+
+#noVNC_control_bar > .noVNC_scroll {
+    position: relative;
+    z-index: 1;
+    background: #18181b;
+    border-radius: inherit;
+    padding: 8px 8px;
+}
+
+#noVNC_control_bar > .noVNC_scroll > * {
+    margin: 6px auto;
+}
+
+#noVNC_control_bar .noVNC_logo {
+    margin: 4px auto 6px;
+    padding: 0;
+    line-height: 1;
+    color: #ffffff;
+    font-family: var(--fp-sans);
+    text-shadow: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+}
+
+#noVNC_control_bar .noVNC_logo svg {
+    width: 22px;
+    height: 22px;
+    display: block;
+}
+
+.noVNC_logo + hr {
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    margin: 6px 2px !important;
+}
+
+#noVNC_control_bar .noVNC_button {
+    width: 34px;
+    height: 34px;
+    padding: 6px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    box-sizing: border-box;
+    transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+    opacity: 0.88;
+}
+
+#noVNC_control_bar .noVNC_button:hover {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.08);
+    opacity: 1;
+}
+
+#noVNC_control_bar .noVNC_button.noVNC_selected {
+    background: rgba(255, 255, 255, 0.2);
+    border-color: rgba(255, 255, 255, 0.22);
+    opacity: 1;
+}
+
+#noVNC_control_bar .fp-dock-link {
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    color: #f4f4f5;
+}
+
+#noVNC_control_bar .fp-dock-link svg {
+    width: 18px;
+    height: 18px;
+    display: block;
+}
+
+#noVNC_control_bar_hint {
+    box-shadow: 0 0 12px rgba(0, 0, 0, 0.4), inset 0 0 10px 6px rgba(37, 99, 235, 0.55);
+}
+
+/* Panels (Settings, Clipboard, Credentials, Verify) — Baseline v2 Light Card */
+.noVNC_panel {
+    padding: 16px;
+    background: var(--fp-card);
+    color: var(--fp-fg);
+    border: 1px solid var(--fp-border);
+    border-radius: 10px;
+    box-shadow: 0 16px 40px rgba(9, 9, 11, 0.24), 0 1px 3px rgba(9, 9, 11, 0.08);
+    font-family: var(--fp-sans);
+    font-size: 12.5px;
+    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease, visibility 0.2s ease;
+}
+
+.noVNC_panel hr {
+    border-top: 1px solid #f1f1f3;
+}
+
+.noVNC_panel .noVNC_heading {
+    background-color: var(--fp-accent);
+    color: #ffffff;
+    border-radius: 7px;
+    padding: 7px 11px;
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    gap: 8px;
+}
+
+.noVNC_panel .noVNC_heading img {
+    width: 16px;
+    height: 16px;
+}
+
+.noVNC_panel .noVNC_subheading {
+    color: var(--fp-muted);
+    font-size: 12px;
+    margin: 6px 0 8px;
+}
+
+.noVNC_panel textarea,
+.noVNC_panel select,
+.noVNC_panel input[type="text"],
+.noVNC_panel input[type="password"],
+.noVNC_panel input[type="number"] {
+    border: 1px solid var(--fp-border);
+    border-radius: 6px;
+    padding: 5px 9px;
+    background: #ffffff;
+    color: var(--fp-fg);
+    font-family: var(--fp-sans);
+    font-size: 12.5px;
+    outline: none;
+    transition: border-color 0.12s ease;
+}
+
+.noVNC_panel textarea:focus,
+.noVNC_panel select:focus,
+.noVNC_panel input[type="text"]:focus,
+.noVNC_panel input[type="password"]:focus,
+.noVNC_panel input[type="number"]:focus {
+    border-color: var(--fp-fg-2);
+}
+
+.noVNC_panel input[type="submit"],
+.noVNC_panel input[type="button"],
+.noVNC_panel button {
+    border-radius: 6px;
+    border: 1px solid var(--fp-border);
+    background: #ffffff;
+    color: var(--fp-fg);
+    padding: 6px 12px;
+    font-family: var(--fp-sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.noVNC_panel input[type="submit"] {
+    background: var(--fp-accent);
+    border-color: var(--fp-accent);
+    color: #ffffff;
+}
+
+.noVNC_panel input[type="submit"]:hover {
+    background: #27272a;
+}
+
+.noVNC_panel input[type="button"]:hover,
+.noVNC_panel button:hover {
+    background: #f4f4f5;
+    border-color: #d4d4d8;
+}
+
+#noVNC_modifiers {
+    background: var(--fp-dock);
+    border: 1px solid var(--fp-dock-border);
+    padding: 8px;
+    border-radius: 10px;
+}
+
+/* Reconnect / Disconnected Card */
+#noVNC_connect_dlg {
+    transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease, visibility 0.22s ease;
+    transform: scale(0.96);
+}
+
+#noVNC_connect_dlg.noVNC_open {
+    transform: scale(1);
+}
+
+#noVNC_connect_dlg > .noVNC_logo {
+    display: none !important;
+}
+
+#noVNC_connect_dlg > div {
+    width: min(336px, calc(100vw - 32px));
+    padding: 28px 24px 22px;
+    background: #18181b;
+    border: 1px solid #27272a;
+    border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+    text-align: center;
+    font-size: 13px;
+    color: #f4f4f5;
+}
+
+#noVNC_connect_dlg .fp-connect-head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 20px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.fp-connect-badge {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: #27272a;
+    border: 1px solid #3f3f46;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.fp-connect-badge svg {
+    width: 22px;
+    height: 22px;
+}
+
+.fp-connect-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: #fafafa;
+    letter-spacing: -0.01em;
+}
+
+.fp-connect-sub {
+    margin: 0;
+    font-size: 12.5px;
+    color: #a1a1aa;
+    line-height: 1.5;
+}
+
+#noVNC_connect_button {
+    width: 100%;
+    height: 38px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #09090b;
+    font-family: var(--fp-sans);
+    font-size: 13px;
+    font-weight: 600;
+    gap: 7px;
+    transition: background 0.14s ease, transform 0.1s ease;
+}
+
+#noVNC_connect_button:hover {
+    background: #e4e4e7;
+}
+
+#noVNC_connect_button img {
+    display: none;
+}
+
+.fp-connect-panel-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    margin-top: 12px;
+    font-size: 12.5px;
+    color: #a1a1aa;
+    text-decoration: none;
+    transition: color 0.14s ease;
+}
+
+.fp-connect-panel-link:hover {
+    color: #ffffff;
+}
+
+/* Fallback Error Box */
+#noVNC_fallback_error > div {
+    border-radius: 12px;
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.45);
+    background: rgba(24, 24, 27, 0.96);
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    font-family: var(--fp-sans);
+}
+FPUICSSEOF
+  chmod 644 /usr/share/novnc/fp-ui.css
+
   cat << 'FPSSOEOF' > /usr/share/novnc/fp-sso.js
 import UI from "./app/ui.js";
 
@@ -355,9 +875,205 @@ const origCredentials = UI.credentials;
 const origConnectFinished = UI.connectFinished;
 const origDisconnectFinished = UI.disconnectFinished;
 const origSecurityFailed = UI.securityFailed;
+const origUpdateDesktopName = UI.updateDesktopName;
+const origUpdateVisualState = UI.updateVisualState;
+const origShowStatus = UI.showStatus;
+
+const FP_BRAND_TITLE = "指纹桌面";
+const FP_DESKTOP_MARK_SVG =
+    '<svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+    '<path d="M8.5 21.5V15a7.5 7.5 0 0 1 15 0v1.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>' +
+    '<path d="M12.2 22.8V15.2a3.8 3.8 0 0 1 7.6 0v4.2" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>' +
+    '<path d="M16 15.6v6.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>' +
+    '</svg>';
+
+const FP_PANEL_ICON_SVG =
+    '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">' +
+    '<rect x="3" y="3" width="5.5" height="5.5" rx="1.2"/>' +
+    '<rect x="11.5" y="3" width="5.5" height="5.5" rx="1.2"/>' +
+    '<rect x="3" y="11.5" width="5.5" height="5.5" rx="1.2"/>' +
+    '<rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1.2"/>' +
+    '</svg>';
 
 let ssoAttemptedRfb = null;
 let ssoFailedOnce = false;
+let currentVisualState = "connecting";
+let lastFaviconDot = "";
+let settingTitle = false;
+
+function buildFaviconDataUri(dotColor) {
+    const svg =
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' +
+        '<rect x="1" y="1" width="30" height="30" rx="8" fill="#18181b"/>' +
+        '<rect x="1.5" y="1.5" width="29" height="29" rx="7.5" fill="none" stroke="#3f3f46" stroke-width="1"/>' +
+        '<path d="M8.5 21.5V15a7.5 7.5 0 0 1 15 0v1.2" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>' +
+        '<path d="M12.2 22.8V15.2a3.8 3.8 0 0 1 7.6 0v3.2" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>' +
+        '<path d="M16 15.6v6.8" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>' +
+        '<circle cx="24.5" cy="24.5" r="4.8" fill="' + dotColor + '" stroke="#18181b" stroke-width="2"/>' +
+        '</svg>';
+    return "data:image/svg+xml," + encodeURIComponent(svg);
+}
+
+function desiredTitleForState(state) {
+    if (state === "connected") {
+        return FP_BRAND_TITLE;
+    }
+    if (state === "disconnected") {
+        return "已断开 · " + FP_BRAND_TITLE;
+    }
+    return "连接中 · " + FP_BRAND_TITLE;
+}
+
+function desiredDotForState(state) {
+    if (state === "connected") {
+        return "#10b981";
+    }
+    if (state === "disconnected") {
+        return "#71717a";
+    }
+    return "#f59e0b";
+}
+
+function syncTabIdentity(state) {
+    if (state) {
+        currentVisualState = state;
+    }
+    const targetTitle = desiredTitleForState(currentVisualState);
+    if (document.title !== targetTitle) {
+        settingTitle = true;
+        try {
+            document.title = targetTitle;
+        } finally {
+            settingTitle = false;
+        }
+    }
+    const dot = desiredDotForState(currentVisualState);
+    if (dot !== lastFaviconDot) {
+        lastFaviconDot = dot;
+        let link = document.getElementById("fpFavicon") || document.querySelector('link[rel="icon"]');
+        if (!link) {
+            link = document.createElement("link");
+            link.id = "fpFavicon";
+            link.rel = "icon";
+            link.type = "image/svg+xml";
+            document.head.appendChild(link);
+        }
+        link.type = "image/svg+xml";
+        link.href = buildFaviconDataUri(dot);
+    }
+}
+
+function localizeTransitionText(state) {
+    const el = document.getElementById("noVNC_transition_text");
+    if (!el) return;
+    if (state === "connecting" || state === "loading") {
+        el.textContent = "正在连接远程桌面…";
+    } else if (state === "reconnecting") {
+        el.textContent = "正在重新连接远程桌面…";
+    } else if (state === "disconnecting") {
+        el.textContent = "正在断开连接…";
+    }
+    const cancelBtn = document.getElementById("noVNC_cancel_reconnect_button");
+    if (cancelBtn) {
+        cancelBtn.value = "取消重连";
+    }
+}
+
+function formatStatusText(raw) {
+    const txt = String(raw || "").trim();
+    if (!txt) return "";
+    const low = txt.toLowerCase();
+    if (low.includes("connected (encrypted)") || txt.includes("已加密")) {
+        return "已连接 · " + FP_BRAND_TITLE + "（已加密）";
+    }
+    if (low.includes("connected (unencrypted)") || txt.includes("未加密")) {
+        return "已连接 · " + FP_BRAND_TITLE;
+    }
+    if (txt.includes("已连接")) {
+        return "已连接 · " + FP_BRAND_TITLE;
+    }
+    if (low === "disconnected" || txt === "已断开连接" || txt === "已断开") {
+        return "远程桌面已断开";
+    }
+    if (low.includes("failed to connect") || txt.includes("连接服务器失败")) {
+        return "无法连接到远程桌面，正在准备重连";
+    }
+    if (low.includes("credentials are required") || txt.includes("需要凭据") || txt.includes("需要认证")) {
+        return "需要验证远程桌面凭据";
+    }
+    return txt;
+}
+
+function enhanceNoVncDom() {
+    const barLogo = document.querySelector("#noVNC_control_bar .noVNC_logo");
+    if (barLogo && !barLogo.dataset.fpBranded) {
+        barLogo.dataset.fpBranded = "1";
+        barLogo.title = "指纹浏览器远程桌面";
+        barLogo.innerHTML = FP_DESKTOP_MARK_SVG;
+    }
+
+    const scrollBox = document.querySelector("#noVNC_control_bar > .noVNC_scroll");
+    if (scrollBox && !document.getElementById("fp_panel_btn")) {
+        const panelLink = document.createElement("a");
+        panelLink.id = "fp_panel_btn";
+        panelLink.className = "noVNC_button fp-dock-link";
+        panelLink.href = "/panel/";
+        panelLink.target = "_blank";
+        panelLink.rel = "noopener";
+        panelLink.title = "打开工作区控制台 (/panel/)";
+        panelLink.setAttribute("aria-label", "打开工作区控制台");
+        panelLink.innerHTML = FP_PANEL_ICON_SVG;
+        const hr = scrollBox.querySelector("hr");
+        if (hr && hr.nextSibling) {
+            scrollBox.insertBefore(panelLink, hr.nextSibling);
+        } else {
+            scrollBox.appendChild(panelLink);
+        }
+    }
+
+    const connectCard = document.querySelector("#noVNC_connect_dlg > div");
+    if (connectCard && !connectCard.dataset.fpBranded) {
+        connectCard.dataset.fpBranded = "1";
+        const head = document.createElement("header");
+        head.className = "fp-connect-head";
+        head.innerHTML =
+            '<span class="fp-connect-badge">' + FP_DESKTOP_MARK_SVG + '</span>' +
+            '<h2 class="fp-connect-title">指纹浏览器远程桌面</h2>' +
+            '<p class="fp-connect-sub">桌面会话当前未连接，点击下方按钮即可重新接入</p>';
+        connectCard.insertBefore(head, connectCard.firstChild);
+
+        const connectBtn = document.getElementById("noVNC_connect_button");
+        if (connectBtn) {
+            connectBtn.textContent = "重新连接桌面";
+        }
+
+        const panelAnchor = document.createElement("a");
+        panelAnchor.className = "fp-connect-panel-link";
+        panelAnchor.href = "/panel/";
+        panelAnchor.textContent = "前往工作区控制台 →";
+        connectCard.appendChild(panelAnchor);
+    }
+
+    const titleEl = document.querySelector("title");
+    if (titleEl && !titleEl.dataset.fpObserved) {
+        titleEl.dataset.fpObserved = "1";
+        const observer = new MutationObserver(() => {
+            if (!settingTitle) {
+                syncTabIdentity();
+            }
+        });
+        observer.observe(titleEl, { childList: true, characterData: true, subtree: true });
+    }
+
+    syncTabIdentity(currentVisualState);
+    localizeTransitionText(currentVisualState);
+}
+
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", enhanceNoVncDom, { once: true });
+} else {
+    enhanceNoVncDom();
+}
 
 function clearSsoRfbCreds(rfb) {
     try {
@@ -410,6 +1126,28 @@ async function fetchSsoVncPassword() {
     return null;
 }
 
+UI.updateDesktopName = function fpUpdateDesktopName(e) {
+    UI.desktopName = FP_BRAND_TITLE;
+    if (typeof origUpdateDesktopName === "function") {
+        // Skip appending container hostname / "- noVNC" to document.title
+    }
+    syncTabIdentity();
+};
+
+UI.updateVisualState = function fpUpdateVisualState(state) {
+    const res = origUpdateVisualState.call(UI, state);
+    localizeTransitionText(state);
+    syncTabIdentity(state);
+    return res;
+};
+
+UI.showStatus = function fpShowStatus(text, statusType, time) {
+    const cleanText = formatStatusText(text);
+    const effectiveType = (cleanText === "远程桌面已断开" && (!statusType || statusType === "normal")) ? "warn" : statusType;
+    const effectiveTime = (time === undefined && (!effectiveType || effectiveType === "normal" || cleanText === "远程桌面已断开")) ? 2200 : time;
+    return origShowStatus.call(UI, cleanText, effectiveType, effectiveTime);
+};
+
 UI.credentials = async function fpSsoCredentials(e) {
     const activeRfb = UI.rfb;
     const types = (e && e.detail && Array.isArray(e.detail.types)) ? e.detail.types : [];
@@ -440,8 +1178,11 @@ UI.credentials = async function fpSsoCredentials(e) {
 
 UI.connectFinished = function fpSsoConnectFinished(e) {
     ssoFailedOnce = false;
+    UI.desktopName = FP_BRAND_TITLE;
     clearSsoRfbCreds(UI.rfb);
-    return origConnectFinished.call(UI, e);
+    const res = origConnectFinished.call(UI, e);
+    syncTabIdentity("connected");
+    return res;
 };
 
 UI.securityFailed = function fpSsoSecurityFailed(e) {
@@ -454,21 +1195,65 @@ UI.securityFailed = function fpSsoSecurityFailed(e) {
 
 UI.disconnectFinished = function fpSsoDisconnectFinished(e) {
     clearSsoRfbCreds(UI.rfb);
-    return origDisconnectFinished.call(UI, e);
+    const res = origDisconnectFinished.call(UI, e);
+    syncTabIdentity(UI.connected ? "connected" : (UI.reconnectCallback ? "reconnecting" : "disconnected"));
+    return res;
 };
 FPSSOEOF
   chmod 644 /usr/share/novnc/fp-sso.js
-  if [ -f /usr/share/novnc/vnc.html ] && ! grep -q 'src="fp-sso.js"' /usr/share/novnc/vnc.html; then
+
+  if [ -f /usr/share/novnc/vnc.html ]; then
     python3 -c '
+import re
 from pathlib import Path
+
 p = Path("/usr/share/novnc/vnc.html")
 txt = p.read_text(encoding="utf-8")
-needle = "src=\"app/error-handler.js\"></script>"
-inject = needle + "\n    <script type=\"module\" src=\"fp-sso.js\"></script>"
-if needle in txt:
-    txt = txt.replace(needle, inject, 1)
+
+# 1. Replace default title and theme-color
+txt = re.sub(r"<title>.*?</title>", "<title>指纹桌面</title>", txt, count=1, flags=re.S)
+txt = re.sub(
+    r"<meta\s+name=\"theme-color\"[^>]*>",
+    "<meta name=\"theme-color\" content=\"#18181b\">",
+    txt,
+    count=1,
+    flags=re.I,
+)
+
+# 2. Strip legacy noVNC icon links & inject crisp brand SVG favicon
+txt = re.sub(
+    r"[ \t]*<link\s+[^>]*href=\"app/images/icons/novnc[^\"]*\"[^>]*>\r?\n?",
+    "",
+    txt,
+    flags=re.I,
+)
+txt = re.sub(
+    r"[ \t]*<link\s+[^>]*id=\"fpFavicon\"[^>]*>\r?\n?",
+    "",
+    txt,
+    flags=re.I,
+)
+favicon_tag = "    <link id=\"fpFavicon\" rel=\"icon\" type=\"image/svg+xml\" href=\"fp-favicon.svg?v=203\">\n"
+txt = txt.replace("<title>指纹桌面</title>", "<title>指纹桌面</title>\n" + favicon_tag.rstrip("\n"), 1)
+
+# 3. Inject modern UI stylesheet right after input.css
+txt = re.sub(r"[ \t]*<link\s+[^>]*href=\"fp-ui\.css[^\"]*\"[^>]*>\r?\n?", "", txt, flags=re.I)
+css_needle = "<link rel=\"stylesheet\" href=\"app/styles/input.css\">"
+css_tag = "    <link rel=\"stylesheet\" href=\"fp-ui.css?v=203\">"
+if css_needle in txt:
+    txt = txt.replace(css_needle, css_needle + "\n" + css_tag, 1)
 elif "</head>" in txt:
-    txt = txt.replace("</head>", "    <script type=\"module\" src=\"fp-sso.js\"></script>\n</head>", 1)
+    txt = txt.replace("</head>", css_tag + "\n</head>", 1)
+
+# 4. Inject fp-sso.js module with version cache-buster
+txt = re.sub(r"[ \t]*<script\s+[^>]*src=\"fp-sso\.js[^\"]*\"[^>]*></script>\r?\n?", "", txt, flags=re.I)
+js_needle = "src=\"app/error-handler.js\"></script>"
+js_tag = "    <script type=\"module\" src=\"fp-sso.js?v=203\"></script>"
+if js_needle in txt:
+    txt = txt.replace(js_needle, js_needle + "\n" + js_tag, 1)
+elif "</head>" in txt:
+    txt = txt.replace("</head>", js_tag + "\n</head>", 1)
+
 p.write_text(txt, encoding="utf-8")
 '
   fi
@@ -691,7 +1476,7 @@ if [ "$NOVNC_ENABLED" = "1" ]; then
   chmod 600 /run/fp-vnc.secret
   unset VNC_PASSWORD VNC_PW
   env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN vncconfig -display :99 -nowin >/tmp/vncconfig.log 2>&1 &
-  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN x0tigervncserver -display :99 -localhost yes -rfbport 5900 -SecurityTypes VncAuth -PasswordFile /tmp/.vncpasswd -AlwaysShared=1 -AcceptSetDesktopSize=1 -FrameRate=15 >/tmp/x0vnc.log 2>&1 &
+  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN x0tigervncserver -display :99 -desktop "Fingerprint Browser" -localhost yes -rfbport 5900 -SecurityTypes VncAuth -PasswordFile /tmp/.vncpasswd -AlwaysShared=1 -AcceptSetDesktopSize=1 -FrameRate=15 >/tmp/x0vnc.log 2>&1 &
   env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/tmp/novnc.log 2>&1 &
 else
   unset VNC_PASSWORD VNC_PW
