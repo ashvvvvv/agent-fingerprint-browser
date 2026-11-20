@@ -2668,12 +2668,10 @@ async def test_r3_t8_ws_sync_serialization_and_out_of_order_boot_seq_guard() -> 
                 assert max_in_flight == 1
                 assert len(observed_seqs) >= 5
                 assert observed_seqs == sorted(observed_seqs) and len(set(observed_seqs)) == len(observed_seqs)
-                assert env.mgr.last_ws_boot_id == gw_boot
-                cur_seq = env.mgr.last_ws_seq
-                assert cur_seq >= observed_seqs[-1]
 
                 # 2) Out-of-order / duplicate sequence numbers for same boot_id MUST be ignored without mutating state
                 async with env.gw_app["ws_sync_lock"]:
+                    assert env.mgr.last_ws_boot_id == gw_boot
                     cur_seq = env.mgr.last_ws_seq
                     assert cur_seq >= observed_seqs[-1]
                     active_cid = env.mgr.implicit_ws_slots["env-01"]["conn_id"]
@@ -2887,11 +2885,16 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
                 async with anon.post(f"{env.mgr_base}/api/auth/vnc-credential", json={}) as r_unauth_vnc:
                     assert r_unauth_vnc.status == 401
 
-                # Web UI HTML contains safe next-redirect logic, remote desktop link & unified tab identity
+                # Web UI HTML contains safe next-redirect logic, remote desktop link & unified tab identity (unauthenticated SSR -> login gate, zero profile/csrf leak)
                 async with anon.get(f"{env.mgr_base}/") as r_ui:
                     assert r_ui.status == 200
+                    assert "no-store" in r_ui.headers.get("Cache-Control", "").lower()
                     ui_html = await r_ui.text()
-                    assert "<title>指纹控制台</title>" in ui_html
+                    assert "<title>登录 · 指纹控制台</title>" in ui_html
+                    assert 'id="loginGate" class="login-gate" style="display:flex"' in ui_html
+                    assert 'id="appShell" class="shell" style="display:none"' in ui_html
+                    assert '"authenticated":false' in ui_html
+                    assert '"csrf_token"' not in ui_html
                     assert 'rel="icon" type="image/svg+xml"' in ui_html
                     assert "getSafeNextUrl" in ui_html
                     assert "window.location.replace(nextUrl)" in ui_html
@@ -2917,10 +2920,36 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
                 assert "<title>指纹桌面</title>" in entrypoint_src
                 assert "-SecurityTypes VncAuth" in entrypoint_src
 
-            # 6) Authenticated session -> /api/auth/verify 200 (HTML & WS) + /api/auth/vnc-credential CSRF checks
+            # 6) Authenticated session -> SSR zero-flash console + /api/auth/verify 200 + /api/auth/vnc-credential CSRF checks
             jar = aiohttp.CookieJar(unsafe=True)
             async with aiohttp.ClientSession(cookie_jar=jar) as admin_sess:
                 csrf = await env.admin_login(admin_sess)
+
+                # Authenticated GET / directly renders appShell (zero login gate flash) + pre-hydrated profiles
+                async with admin_sess.get(f"{env.mgr_base}/", allow_redirects=False) as r_authed_ui:
+                    assert r_authed_ui.status == 200
+                    assert "no-store" in r_authed_ui.headers.get("Cache-Control", "").lower()
+                    assert "cookie" in r_authed_ui.headers.get("Vary", "").lower()
+                    authed_html = await r_authed_ui.text()
+                    assert "<title>指纹控制台</title>" in authed_html
+                    assert 'id="loginGate" class="login-gate" style="display:none"' in authed_html
+                    assert 'id="appShell" class="shell" style="display:flex"' in authed_html
+                    assert '"authenticated":true' in authed_html
+                    assert '"initial_data":' in authed_html
+
+                # Authenticated GET /?next=/ skips HTML completely via instant 302
+                async with admin_sess.get(f"{env.mgr_base}/?next=/", allow_redirects=False) as r_authed_next:
+                    assert r_authed_next.status == 302
+                    assert r_authed_next.headers.get("Location") == "/"
+
+                # Authenticated open-redirect attempt still sanitized to /
+                async with admin_sess.get(f"{env.mgr_base}/?next=//evil.example/pwn", allow_redirects=False) as r_authed_evil:
+                    assert r_authed_evil.status == 302
+                    assert r_authed_evil.headers.get("Location") == "/"
+
+                # Authenticated ?next=/panel/ does not loop
+                async with admin_sess.get(f"{env.mgr_base}/?next=/panel/", allow_redirects=False) as r_authed_self:
+                    assert r_authed_self.status == 200
 
                 async with admin_sess.get(
                     f"{env.mgr_base}/api/auth/verify?next=/",

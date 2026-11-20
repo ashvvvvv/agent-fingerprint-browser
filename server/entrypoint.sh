@@ -1023,6 +1023,9 @@ function enhanceNoVncDom() {
         panelLink.title = "打开工作区控制台 (/panel/)";
         panelLink.setAttribute("aria-label", "打开工作区控制台");
         panelLink.innerHTML = FP_PANEL_ICON_SVG;
+        panelLink.addEventListener("click", () => {
+            try { UI.closeControlbar(); } catch (_) {}
+        });
         const hr = scrollBox.querySelector("hr");
         if (hr && hr.nextSibling) {
             scrollBox.insertBefore(panelLink, hr.nextSibling);

@@ -4324,7 +4324,7 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f7f7f8">
-<title>指纹控制台</title>
+<title>__FP_TITLE__</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%221%22%20y%3D%221%22%20width%3D%2230%22%20height%3D%2230%22%20rx%3D%228%22%20fill%3D%22%232563eb%22%2F%3E%3Cpath%20d%3D%22M8.5%2021.5V15a7.5%207.5%200%200%201%2015%200v2.5%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%2F%3E%3Cpath%20d%3D%22M12.2%2022.8V15.2a3.8%203.8%200%200%201%207.6%200v4.8%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%2F%3E%3Cpath%20d%3D%22M16%2015.6v6.8%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E">
 <style>
   :root {
@@ -5356,7 +5356,7 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
 </head>
 <body>
 
-<div id="loginGate" class="login-gate">
+<div id="loginGate" class="login-gate" style="__FP_LOGIN_STYLE__">
   <form class="login-card" onsubmit="submitLogin(event)">
     <div class="login-brand">
       <span class="brand-mark" aria-hidden="true">
@@ -5382,12 +5382,12 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
     <div id="loginErr" class="login-err"></div>
-    <button id="btnLoginSubmit" type="submit" class="btn btn-primary login-submit">登录控制台</button>
+    <button id="btnLoginSubmit" type="submit" class="btn btn-primary login-submit">__FP_LOGIN_BTN__</button>
     <div class="login-foot">会话有效期 24 小时 · 自动保护远程桌面与工作区控制台</div>
   </form>
 </div>
 
-<div id="appShell" class="shell" style="display:none">
+<div id="appShell" class="shell" style="__FP_SHELL_STYLE__">
   <!-- Sidebar -->
   <aside class="sidebar">
     <div class="sb-brand">
@@ -5844,16 +5844,20 @@ async function submitLogin(ev) {
   const btn = document.getElementById('btnLoginSubmit');
   const pw = pwInput.value;
   if (!pw) return;
+  const nextUrl = getSafeNextUrl();
+  const prevLabel = btn.textContent;
   btn.disabled = true;
+  btn.textContent = nextUrl ? '正在进入远程桌面…' : '正在验证…';
   errEl.textContent = '';
+  let navigating = false;
   try {
     const r = await api('api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ password: pw })
     });
     pwInput.value = '';
-    const nextUrl = getSafeNextUrl();
     if (nextUrl) {
+      navigating = true;
       window.location.replace(nextUrl);
       return;
     }
@@ -5862,7 +5866,10 @@ async function submitLogin(ev) {
   } catch (e) {
     errEl.textContent = e.message || '管理员登录失败';
   } finally {
-    btn.disabled = false;
+    if (!navigating) {
+      btn.disabled = false;
+      btn.textContent = prevLabel;
+    }
   }
 }
 
@@ -5874,7 +5881,36 @@ async function doLogout() {
   toast('已安全退出');
 }
 
+function applyProfilesPayload(data) {
+  if (!data || typeof data !== 'object') return;
+  state.profiles = data.profiles || [];
+  if (Array.isArray(data.palette) && data.palette.length) state.palette = data.palette;
+  state.agent_active_id = data.agent_active_id || null;
+  if (data.public_gateway_url) state.public_gateway_url = data.public_gateway_url;
+  render();
+}
+
+const FP_BOOT = __FP_BOOT_JSON__;
+
 async function bootstrapAuth() {
+  if (FP_BOOT && FP_BOOT.authenticated === true) {
+    const nextUrl = getSafeNextUrl();
+    if (nextUrl) {
+      window.location.replace(nextUrl);
+      return;
+    }
+    enterAppShell(FP_BOOT.csrf_token || '');
+    if (FP_BOOT.initial_data) {
+      applyProfilesPayload(FP_BOOT.initial_data);
+    } else {
+      await loadProfiles();
+    }
+    return;
+  }
+  if (FP_BOOT && FP_BOOT.authenticated === false) {
+    enterLoginView('');
+    return;
+  }
   try {
     const res = await fetch('./api/auth/session', {
       method: 'GET',
@@ -5901,11 +5937,7 @@ async function bootstrapAuth() {
 async function loadProfiles(manual = false) {
   try {
     const data = await api('api/profiles', { method: 'GET', headers: {} });
-    state.profiles = data.profiles || [];
-    if (Array.isArray(data.palette) && data.palette.length) state.palette = data.palette;
-    state.agent_active_id = data.agent_active_id || null;
-    if (data.public_gateway_url) state.public_gateway_url = data.public_gateway_url;
-    render();
+    applyProfilesPayload(data);
     if (manual) toast('列表已刷新');
   } catch (e) {
     toast(e.message);
@@ -6658,6 +6690,52 @@ class AsyncHTTPServer:
         await writer.drain()
 
     @staticmethod
+    def _safe_inline_json(obj: object) -> str:
+        raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+        return (
+            raw.replace("&", "\\u0026")
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        )
+
+    @classmethod
+    def _render_web_ui(
+        cls,
+        sess: dict | None,
+        initial_data: dict | None = None,
+        *,
+        has_safe_next: bool = False,
+    ) -> str:
+        if sess is not None:
+            title = "指纹控制台"
+            login_style = "display:none"
+            shell_style = "display:flex"
+            login_btn = "登录控制台"
+            boot_obj: dict = {
+                "authenticated": True,
+                "csrf_token": str(sess.get("csrf_token") or ""),
+            }
+            if initial_data is not None:
+                boot_obj["initial_data"] = initial_data
+        else:
+            title = "登录 · 指纹控制台"
+            login_style = "display:flex"
+            shell_style = "display:none"
+            login_btn = "登录并进入远程桌面" if has_safe_next else "登录控制台"
+            boot_obj = {"authenticated": False}
+
+        return (
+            WEB_UI_HTML
+            .replace("__FP_TITLE__", title, 1)
+            .replace("__FP_LOGIN_STYLE__", login_style, 1)
+            .replace("__FP_LOGIN_BTN__", login_btn, 1)
+            .replace("__FP_SHELL_STYLE__", shell_style, 1)
+            .replace("__FP_BOOT_JSON__", cls._safe_inline_json(boot_obj), 1)
+        )
+
+    @staticmethod
     def _parse_json_body(raw_body: bytes) -> dict:
         if not raw_body:
             return {}
@@ -6715,7 +6793,32 @@ class AsyncHTTPServer:
 
             # 1. Public Unauthenticated Endpoints (minimal attack surface, zero sensitive data)
             if method == "GET" and path in ("/", "/index.html"):
-                await self._send_text(writer, 200, "text/html; charset=utf-8", WEB_UI_HTML)
+                sess = self._find_session_from_headers(headers, slide=True)
+                qmap = urllib.parse.parse_qs(parsed.query)
+                raw_next = (qmap.get("next") or [""])[0].strip()
+                safe_next = _sanitize_next_path(raw_next) if raw_next else ""
+                is_external_next = bool(
+                    safe_next
+                    and safe_next != "/panel"
+                    and not safe_next.startswith("/panel/")
+                )
+                if sess is not None and is_external_next:
+                    await self._send_redirect(writer, safe_next, extra_headers=[("Vary", "Cookie")])
+                    return
+                initial_data = None
+                if sess is not None:
+                    try:
+                        initial_data = await asyncio.wait_for(self.mgr.serialize_profiles(), timeout=1.5)
+                    except Exception:
+                        initial_data = None
+                page_html = self._render_web_ui(sess, initial_data, has_safe_next=is_external_next)
+                await self._send_text(
+                    writer,
+                    200,
+                    "text/html; charset=utf-8",
+                    page_html,
+                    extra_headers=[("Pragma", "no-cache"), ("Vary", "Cookie")],
+                )
                 return
 
             if method == "GET" and path == "/fp-check":
