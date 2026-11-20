@@ -46,7 +46,7 @@ SCREEN_W=$(echo "$SCREEN_SIZE" | cut -d',' -f1)
 SCREEN_H=$(echo "$SCREEN_SIZE" | cut -d',' -f2)
 
 # Clean all stale locks, sockets & PID files across container restarts
-rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 /tmp/.vncpasswd /run/dbus/pid /run/dbus/system_bus_socket
+rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 /tmp/.vncpasswd /run/fp-vnc.secret /run/dbus/pid /run/dbus/system_bus_socket
 rm -f /run/xrdp*.pid /var/run/xrdp*.pid /run/xrdp/*.pid /var/run/xrdp/*.pid
 rm -rf /run/xrdp/sockdir
 rm -f /profile/SingletonLock /profile/SingletonCookie /profile/SingletonSocket
@@ -335,6 +335,7 @@ cat << 'NVEOF' > /usr/share/novnc/index.html
 <script>
 try {
   localStorage.removeItem("resize");
+  localStorage.removeItem("noVNC_setting_password");
   localStorage.setItem("noVNC_setting_resize", "remote");
   localStorage.setItem("noVNC_setting_clip", "false");
 } catch (e) {}
@@ -344,6 +345,134 @@ window.location.replace("vnc.html?autoconnect=true&resize=remote&reconnect=true&
 <body></body>
 </html>
 NVEOF
+
+# Configure seamless in-memory VncAuth SSO handoff (never writes password to URL or Web Storage)
+if [ -d /usr/share/novnc ]; then
+  cat << 'FPSSOEOF' > /usr/share/novnc/fp-sso.js
+import UI from "./app/ui.js";
+
+const origCredentials = UI.credentials;
+const origConnectFinished = UI.connectFinished;
+const origDisconnectFinished = UI.disconnectFinished;
+const origSecurityFailed = UI.securityFailed;
+
+let ssoAttemptedRfb = null;
+let ssoFailedOnce = false;
+
+function clearSsoRfbCreds(rfb) {
+    try {
+        if (rfb && typeof rfb === "object" && "_rfbCredentials" in rfb) {
+            rfb._rfbCredentials = {};
+        }
+    } catch (_) {}
+    if (rfb && rfb === ssoAttemptedRfb) {
+        UI.reconnectPassword = null;
+    }
+}
+
+async function fetchSsoVncPassword() {
+    try {
+        const sessRes = await fetch("/panel/api/auth/session", {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { "Accept": "application/json" }
+        });
+        if (!sessRes.ok) {
+            return null;
+        }
+        const sessData = await sessRes.json().catch(() => null);
+        const csrf = sessData && typeof sessData.csrf_token === "string"
+            ? sessData.csrf_token
+            : "";
+        if (!csrf) {
+            return null;
+        }
+        const credRes = await fetch("/panel/api/auth/vnc-credential", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: {
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "X-CSRF-Token": csrf
+            },
+            body: "{}"
+        });
+        if (!credRes.ok) {
+            return null;
+        }
+        const credData = await credRes.json().catch(() => null);
+        if (credData && credData.ok && typeof credData.password === "string" && credData.password.length > 0) {
+            return credData.password;
+        }
+    } catch (_) {}
+    return null;
+}
+
+UI.credentials = async function fpSsoCredentials(e) {
+    const activeRfb = UI.rfb;
+    const types = (e && e.detail && Array.isArray(e.detail.types)) ? e.detail.types : [];
+    const wantsPasswordOnly = types.includes("password") && !types.includes("username");
+
+    if (!activeRfb || !wantsPasswordOnly || ssoFailedOnce || ssoAttemptedRfb === activeRfb) {
+        return origCredentials.call(UI, e);
+    }
+
+    ssoAttemptedRfb = activeRfb;
+    let pw = await fetchSsoVncPassword();
+    if (pw && UI.rfb === activeRfb) {
+        try {
+            activeRfb.sendCredentials({ password: pw });
+            UI.reconnectPassword = null;
+        } catch (_) {
+            pw = null;
+            return origCredentials.call(UI, e);
+        }
+        pw = null;
+        return;
+    }
+    pw = null;
+    if (UI.rfb === activeRfb) {
+        return origCredentials.call(UI, e);
+    }
+};
+
+UI.connectFinished = function fpSsoConnectFinished(e) {
+    ssoFailedOnce = false;
+    clearSsoRfbCreds(UI.rfb);
+    return origConnectFinished.call(UI, e);
+};
+
+UI.securityFailed = function fpSsoSecurityFailed(e) {
+    if (UI.rfb && UI.rfb === ssoAttemptedRfb) {
+        ssoFailedOnce = true;
+    }
+    clearSsoRfbCreds(UI.rfb);
+    return origSecurityFailed.call(UI, e);
+};
+
+UI.disconnectFinished = function fpSsoDisconnectFinished(e) {
+    clearSsoRfbCreds(UI.rfb);
+    return origDisconnectFinished.call(UI, e);
+};
+FPSSOEOF
+  chmod 644 /usr/share/novnc/fp-sso.js
+  if [ -f /usr/share/novnc/vnc.html ] && ! grep -q 'src="fp-sso.js"' /usr/share/novnc/vnc.html; then
+    python3 -c '
+from pathlib import Path
+p = Path("/usr/share/novnc/vnc.html")
+txt = p.read_text(encoding="utf-8")
+needle = "src=\"app/error-handler.js\"></script>"
+inject = needle + "\n    <script type=\"module\" src=\"fp-sso.js\"></script>"
+if needle in txt:
+    txt = txt.replace(needle, inject, 1)
+elif "</head>" in txt:
+    txt = txt.replace("</head>", "    <script type=\"module\" src=\"fp-sso.js\"></script>\n</head>", 1)
+p.write_text(txt, encoding="utf-8")
+'
+  fi
+fi
 
 # Configure Openbox (Alt+Ctrl+M opens Multi-Workspace Console) & tint2 bottom taskbar with clickable launcher pill
 mkdir -p /root/.config/openbox /root/.config/tint2 /usr/share/themes/MinimalLight/openbox-3
@@ -538,7 +667,7 @@ env -u VNC_PASSWORD -u VNC_PW -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP
 env -u VNC_PASSWORD -u VNC_PW -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN /usr/sbin/xrdp >/tmp/xrdp-daemon.log 2>&1
 
 # 3. Start Web channel (X0tigervnc + noVNC on 6080, 15fps cap, VncAuth fail-closed)
-rm -f /tmp/.vncpasswd
+rm -f /tmp/.vncpasswd /run/fp-vnc.secret
 if [ "$NOVNC_ENABLED" = "1" ]; then
   if [ -z "$VNC_PASSWORD" ]; then
     echo "ERROR: VNC_PASSWORD (or VNC_PW) must be set when ENABLE_NOVNC is enabled" >&2
@@ -550,11 +679,16 @@ if [ "$NOVNC_ENABLED" = "1" ]; then
     exit 1
   fi
   if ! (umask 077 && printf '%s\n' "$VNC_PASSWORD" | "$VNCPASS_BIN" -f > /tmp/.vncpasswd) || [ ! -f /tmp/.vncpasswd ] || [ ! -s /tmp/.vncpasswd ]; then
-    rm -f /tmp/.vncpasswd
+    rm -f /tmp/.vncpasswd /run/fp-vnc.secret
     echo "ERROR: Failed to generate non-empty VNC password file /tmp/.vncpasswd" >&2
     exit 1
   fi
   chmod 600 /tmp/.vncpasswd
+  (
+    umask 077
+    printf '%s' "$VNC_PASSWORD" > /run/fp-vnc.secret
+  )
+  chmod 600 /run/fp-vnc.secret
   unset VNC_PASSWORD VNC_PW
   env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN vncconfig -display :99 -nowin >/tmp/vncconfig.log 2>&1 &
   env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN x0tigervncserver -display :99 -localhost yes -rfbport 5900 -SecurityTypes VncAuth -PasswordFile /tmp/.vncpasswd -AlwaysShared=1 -AcceptSetDesktopSize=1 -FrameRate=15 >/tmp/x0vnc.log 2>&1 &

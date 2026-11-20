@@ -49,6 +49,7 @@ SINGBOX_TMP_DIR = Path(
     os.environ.get("FP_TMP_DIR") or ("/tmp" if os.name != "nt" else tempfile.gettempdir())
 )
 INTERNAL_TOKEN_FILE = Path(os.environ.get("FP_INTERNAL_TOKEN_FILE", "/run/fp-internal.token"))
+VNC_SECRET_FILE = Path(os.environ.get("FP_VNC_SECRET_FILE", "/run/fp-vnc.secret"))
 ADMIN_SESSION_COOKIE = "fp_admin_session"
 ADMIN_SESSION_TTL_SEC = max(60, int(os.environ.get("ADMIN_SESSION_TTL", "86400")))
 DESKTOP_TICKET_TTL_SEC = 15.0
@@ -228,6 +229,55 @@ def load_or_init_internal_token(explicit_token: str | None = None) -> str:
     except OSError as exc:
         log(f"内部服务令牌文件写入跳过 ({INTERNAL_TOKEN_FILE}): {exc}")
     return gen_tok
+
+
+def load_and_unlink_vnc_secret(explicit_secret: str | None = None) -> str:
+    if explicit_secret is not None:
+        return explicit_secret.rstrip("\r\n")
+    secret_val = ""
+    secret_path = VNC_SECRET_FILE
+    try:
+        if secret_path.is_file():
+            secret_val = secret_path.read_text(encoding="utf-8").rstrip("\r\n")
+    except OSError as exc:
+        log(f"读取 VNC 凭据文件失败 ({secret_path}): {exc}")
+    finally:
+        try:
+            if secret_path.exists() or secret_path.is_symlink():
+                secret_path.unlink()
+        except OSError as exc:
+            log(f"清理 VNC 凭据文件失败 ({secret_path}): {exc}")
+    if secret_val:
+        return secret_val
+    env_val = os.environ.get("VNC_PASSWORD") or os.environ.get("VNC_PW") or ""
+    return env_val.rstrip("\r\n")
+
+
+def _sanitize_next_path(raw: str | None) -> str:
+    val = (raw or "").strip()
+    if not val or len(val) > 1024:
+        return "/"
+    if not val.startswith("/") or val.startswith("//") or "\\" in val:
+        return "/"
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in val):
+        return "/"
+    lower_val = val.lower()
+    if "%0d" in lower_val or "%0a" in lower_val or "%5c" in lower_val:
+        return "/"
+    try:
+        sp = urllib.parse.urlsplit(val)
+    except ValueError:
+        return "/"
+    if sp.scheme or sp.netloc:
+        return "/"
+    if not sp.path.startswith("/") or sp.path.startswith("//"):
+        return "/"
+    if "://" in sp.path:
+        return "/"
+    unq_path = urllib.parse.unquote(sp.path)
+    if not unq_path.startswith("/") or unq_path.startswith("//") or "\\" in unq_path:
+        return "/"
+    return val
 
 
 def _build_active_tab(tabs_list: list[dict]) -> dict | None:
@@ -1665,6 +1715,7 @@ class FingerprintManager:
         *,
         admin_password: str | None = None,
         internal_token: str | None = None,
+        vnc_secret: str | None = None,
     ) -> None:
         self.state_lock = asyncio.Lock()
         self.profile_locks: dict[str, asyncio.Lock] = {}
@@ -1690,6 +1741,7 @@ class FingerprintManager:
 
         self._explicit_internal_token = internal_token
         self.internal_token = load_or_init_internal_token(internal_token)
+        self._vnc_secret = load_and_unlink_vnc_secret(vnc_secret)
 
         # In-memory Web admin sessions & one-time desktop bootstrap tickets
         self.admin_sessions: dict[str, dict] = {}
@@ -1746,6 +1798,9 @@ class FingerprintManager:
                 expected = env_tok
         cand = (token or "").strip()
         return bool(cand and expected and secrets.compare_digest(cand, expected))
+
+    def get_vnc_secret(self) -> str:
+        return self._vnc_secret
 
     def _sweep_auth_state(self, now_mono: float) -> None:
         for sid, sess in list(self.admin_sessions.items()):
@@ -2402,7 +2457,7 @@ class FingerprintManager:
             child_env = {
                 k: v
                 for k, v in os.environ.items()
-                if k not in ("ADMIN_PASSWORD", "MANAGER_INTERNAL_TOKEN", "CDP_TOKEN", "VNC_PASSWORD", "VNC_PW", "RDP_PASSWORD")
+                if k not in ("ADMIN_PASSWORD", "MANAGER_INTERNAL_TOKEN", "CDP_TOKEN", "VNC_PASSWORD", "VNC_PW", "RDP_PASSWORD", "FP_VNC_SECRET_FILE")
             }
             child_env["DISPLAY"] = ":99"
             child_env["TZ"] = prof_snap["timezone"]
@@ -5220,7 +5275,7 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
       </svg>
       <span>浏览环境控制台</span>
     </div>
-    <p class="login-sub">请输入管理员访问口令以继续管理浏览器工作区</p>
+    <p class="login-sub">请输入管理员访问口令，一次登录即可访问远程桌面与工作区控制台</p>
     <div class="f-row">
       <label class="f-label" for="loginPwInput">管理员密码</label>
       <input id="loginPwInput" class="field-input" type="password" autocomplete="current-password" required placeholder="输入 ADMIN_PASSWORD">
@@ -5269,6 +5324,13 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
 
       <div class="sb-group">
         <div class="sb-group-label">接入与工具</div>
+        <a class="nav-item" href="/" target="_blank" rel="noopener">
+          <span class="nav-left">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="8.5" rx="1.2"/><line x1="5.5" y1="13.5" x2="10.5" y2="13.5"/><line x1="8" y1="11" x2="8" y2="13.5"/></svg>
+            <span>远程桌面</span>
+          </span>
+          <span class="nav-count"><svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3.5 8.5L8.5 3.5M4.5 3.5h4v4"/></svg></span>
+        </a>
         <button class="nav-item" data-view="api" onclick="switchView('api')">
           <span class="nav-left">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><polyline points="5.5,4.5 2,8 5.5,11.5"/><polyline points="10.5,4.5 14,8 10.5,11.5"/><line x1="9" y1="3" x2="7" y2="13"/></svg>
@@ -5623,6 +5685,26 @@ async function api(path, opts = {}) {
   return data;
 }
 
+function getSafeNextUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search || '');
+    const raw = (params.get('next') || '').trim();
+    if (!raw || raw.length > 1024) return null;
+    if (!raw.startsWith('/') || raw.startsWith('//')) return null;
+    if (raw.includes('\\') || /[\x00-\x1f\x7f]/.test(raw)) return null;
+    const lower = raw.toLowerCase();
+    if (lower.includes('%0d') || lower.includes('%0a') || lower.includes('%5c')) return null;
+    const parsed = new URL(raw, window.location.origin);
+    if (parsed.origin !== window.location.origin) return null;
+    const p = parsed.pathname || '/';
+    if (p === '/panel' || p.startsWith('/panel/')) return null;
+    if (p === window.location.pathname && !parsed.search && !parsed.hash) return null;
+    return parsed.pathname + parsed.search + parsed.hash;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function submitLogin(ev) {
   ev.preventDefault();
   const pwInput = document.getElementById('loginPwInput');
@@ -5638,6 +5720,11 @@ async function submitLogin(ev) {
       body: JSON.stringify({ password: pw })
     });
     pwInput.value = '';
+    const nextUrl = getSafeNextUrl();
+    if (nextUrl) {
+      window.location.replace(nextUrl);
+      return;
+    }
     enterAppShell(r.csrf_token || '');
     await loadProfiles();
   } catch (e) {
@@ -5665,6 +5752,11 @@ async function bootstrapAuth() {
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
       if (data && data.authenticated) {
+        const nextUrl = getSafeNextUrl();
+        if (nextUrl) {
+          window.location.replace(nextUrl);
+          return;
+        }
         enterAppShell(data.csrf_token || '');
         await loadProfiles();
         return;
@@ -6524,6 +6616,47 @@ class AsyncHTTPServer:
                 await self._send_redirect(writer, "/", extra_headers=[("Set-Cookie", cookie_hdr)])
                 return
 
+            if method == "GET" and path == "/api/auth/verify":
+                sess = self._find_session_from_headers(headers, slide=True)
+                if sess is not None:
+                    await self._send_json(writer, 200, {"ok": True})
+                    return
+                upgrade_hdr = (headers.get("upgrade") or "").strip().lower()
+                is_ws = (
+                    upgrade_hdr == "websocket"
+                    or bool((headers.get("sec-websocket-key") or "").strip())
+                    or bool((headers.get("sec-websocket-version") or "").strip())
+                )
+                accept_hdr = (headers.get("accept") or "").lower()
+                xf_method = (headers.get("x-forwarded-method") or "").strip().upper()
+                xf_uri = (headers.get("x-forwarded-uri") or "").strip()
+                qmap = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+                if xf_uri and parsed.query == f"next={xf_uri}":
+                    raw_next = xf_uri
+                elif "next" in qmap:
+                    raw_next = qmap["next"][0]
+                else:
+                    raw_next = xf_uri
+                target_path = urllib.parse.urlsplit(raw_next or "/").path
+                is_ws_path = target_path == "/websockify" or target_path.startswith("/websockify/")
+                is_html_nav = (
+                    not is_ws
+                    and not is_ws_path
+                    and ("text/html" in accept_hdr)
+                    and (not xf_method or xf_method in ("GET", "HEAD"))
+                )
+                if not is_html_nav:
+                    await self._send_json(
+                        writer,
+                        401,
+                        {"ok": False, "error": "未登录或管理员会话已过期，请先登录", "error_code": "UNAUTHORIZED"},
+                    )
+                    return
+                safe_next = _sanitize_next_path(raw_next)
+                encoded_next = urllib.parse.quote(safe_next, safe="/")
+                await self._send_redirect(writer, f"/panel/?next={encoded_next}")
+                return
+
             # 2. Internal Service Endpoints (strictly require X-Internal-Token; never trust IP / XFF)
             if (
                 path == "/api/taskbar"
@@ -6649,6 +6782,21 @@ class AsyncHTTPServer:
                         {"ok": True},
                         extra_headers=[("Set-Cookie", clear_hdr)],
                     )
+                elif method == "POST" and path == "/api/auth/vnc-credential":
+                    vnc_pw = self.mgr.get_vnc_secret()
+                    if not vnc_pw:
+                        await self._send_json(
+                            writer,
+                            404,
+                            {"ok": False, "error": "当前未启用 VNC 凭据分发", "error_code": "VNC_DISABLED"},
+                        )
+                    else:
+                        await self._send_json(
+                            writer,
+                            200,
+                            {"ok": True, "password": vnc_pw},
+                            extra_headers=[("Pragma", "no-cache")],
+                        )
                 elif method == "GET" and path == "/api/profiles":
                     await self._send_json(writer, 200, await self.mgr.serialize_profiles())
                 elif method == "POST" and path == "/api/profiles":

@@ -20,6 +20,10 @@ Covers all mandatory verification scenarios using deterministic asyncio primitiv
   5. Round-3 release finalization regression tests (T7..T8):
      - T7: Stopped workspace + apply_immediately=True validates & saves config without unexpectedly launching Chrome.
      - T8: Gateway sync_ws_presence_once lock serialization, monotonic (boot_id, seq) stale-packet rejection & restart reset.
+  6. v2.0.2 Unified SSO forward_auth & in-memory VncAuth credential handoff regression test:
+     - /api/auth/verify (WS/non-HTML 401, HTML 302, open-redirect/CRLF defense, authenticated 200).
+     - /api/auth/vnc-credential (401 unauth, 403 CSRF, 200 no-store with secret, 404 when VNC disabled).
+     - /run/fp-vnc.secret immediate startup unlink & zero child-env leakage.
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ import tempfile
 import time
 from typing import Any
 from unittest import mock
+import urllib.parse
 
 import aiohttp
 from aiohttp import web
@@ -573,9 +578,11 @@ class FakeChromeInstance:
 class ClusterTestEnv:
     """Full end-to-end in-process cluster: fp_manager + fp-gateway + FakeSingBox + FakeChrome + MCP Harness."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, vnc_secret_file_content: str | None = None) -> None:
         self.tmp_obj = tempfile.TemporaryDirectory(prefix="fp_v201_test_")
         self.tmp_dir = Path(self.tmp_obj.name)
+        self.vnc_secret_file_content = vnc_secret_file_content
+        self.vnc_secret_path = self.tmp_dir / "fp-vnc.secret"
         self.mgr_port = _free_tcp_port()
         self.gw_port = _free_tcp_port()
         self.admin_password = "Admin_" + secrets.token_hex(12)
@@ -680,6 +687,10 @@ class ClusterTestEnv:
             self.fp_manager.INTERNAL_TOKEN_PATH = self.tmp_dir / "fp-internal.token"
         if hasattr(self.fp_manager, "INTERNAL_TOKEN_FILE"):
             self.fp_manager.INTERNAL_TOKEN_FILE = self.tmp_dir / "fp-internal.token"
+        if hasattr(self.fp_manager, "VNC_SECRET_FILE"):
+            self.fp_manager.VNC_SECRET_FILE = self.vnc_secret_path
+        if self.vnc_secret_file_content is not None:
+            self.vnc_secret_path.write_text(self.vnc_secret_file_content, encoding="utf-8")
 
         # Patch X11 window operations for headless cross-platform test execution
         p_x11 = mock.patch.object(self.fp_manager, "_x11_sync_handoff_sync", return_value=True)
@@ -2748,6 +2759,245 @@ async def test_r3_t8_ws_sync_serialization_and_out_of_order_boot_seq_guard() -> 
                 assert env.mgr.last_ws_seq == 1
                 assert env.mgr.ws_stats["env-01"]["active_ws"] == 1
                 assert env.mgr.ws_stats["env-01"]["readonly_ws"] == 1
+
+
+# ===========================================================================
+# 6. v2.0.2 Unified SSO (forward_auth + /api/auth/vnc-credential + unlink)
+# ===========================================================================
+
+@_async_test
+async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
+    """Verify Caddy forward_auth /api/auth/verify, CSRF-protected /api/auth/vnc-credential, and secret file unlink."""
+    test_vnc_pw = "VncSso_" + secrets.token_hex(8)
+
+    with mock.patch.dict(os.environ, {"VNC_PASSWORD": "", "VNC_PW": ""}, clear=False):
+        async with ClusterTestEnv(vnc_secret_file_content=test_vnc_pw) as env:
+            # 1) Startup MUST read /run/fp-vnc.secret into memory and unlink the file immediately
+            assert not env.vnc_secret_path.exists(), "VNC secret file was NOT unlinked during startup!"
+            assert env.mgr.get_vnc_secret() == test_vnc_pw
+
+            # Chrome child processes must never inherit VNC/admin/internal credentials
+            await env.mgr.start_profile("env-01", focus_window=False)
+            spawned_env = env.chromes[19201].spawned_env
+            for secret_key in (
+                "ADMIN_PASSWORD",
+                "MANAGER_INTERNAL_TOKEN",
+                "CDP_TOKEN",
+                "VNC_PASSWORD",
+                "VNC_PW",
+                "RDP_PASSWORD",
+                "FP_VNC_SECRET_FILE",
+            ):
+                assert secret_key not in spawned_env, f"Browser child process leaked {secret_key}!"
+
+            async with aiohttp.ClientSession() as anon:
+                # 2) Unauthenticated /api/auth/verify for WebSocket & non-HTML MUST return 401 (hard block)
+                ws_cases = [
+                    (
+                        "/api/auth/verify?next=/websockify",
+                        {"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="},
+                    ),
+                    (
+                        "/api/auth/verify?next=/websockify",
+                        {"Accept": "text/html", "Upgrade": "websocket"},
+                    ),
+                    (
+                        "/api/auth/verify?next=/websockify",
+                        {"Accept": "text/html", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="},
+                    ),
+                    (
+                        "/api/auth/verify?next=/websockify",
+                        {"Accept": "text/html", "X-Forwarded-Uri": "/websockify"},
+                    ),
+                    (
+                        "/api/auth/verify?next=/",
+                        {"Accept": "*/*"},
+                    ),
+                    (
+                        "/api/auth/verify?next=/",
+                        {"Accept": "application/json"},
+                    ),
+                    (
+                        "/api/auth/verify?next=/",
+                        {"Accept": "text/html", "X-Forwarded-Method": "POST"},
+                    ),
+                ]
+                for req_path, req_hdrs in ws_cases:
+                    async with anon.get(f"{env.mgr_base}{req_path}", headers=req_hdrs, allow_redirects=False) as r:
+                        assert r.status == 401, f"Expected 401 for {req_path} hdrs={req_hdrs}, got {r.status}"
+                        assert "WWW-Authenticate" not in r.headers
+                        assert "no-store" in r.headers.get("Cache-Control", "").lower()
+
+                # 3) Unauthenticated HTML browser navigation -> 302 to /panel/?next=<safe>
+                async with anon.get(
+                    f"{env.mgr_base}/api/auth/verify?next=/",
+                    headers={"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"},
+                    allow_redirects=False,
+                ) as r_html:
+                    assert r_html.status == 302
+                    assert r_html.headers.get("Location") == "/panel/?next=/"
+                    assert "WWW-Authenticate" not in r_html.headers
+                    assert "no-store" in r_html.headers.get("Cache-Control", "").lower()
+
+                # Caddy forward_auth style ?next={uri} with query parameters preserved via X-Forwarded-Uri
+                orig_uri = "/vnc.html?autoconnect=true&resize=remote"
+                async with anon.get(
+                    f"{env.mgr_base}/api/auth/verify?next={orig_uri}",
+                    headers={"Accept": "text/html", "X-Forwarded-Uri": orig_uri},
+                    allow_redirects=False,
+                ) as r_qs:
+                    assert r_qs.status == 302
+                    assert r_qs.headers.get("Location") == "/panel/?next=/vnc.html%3Fautoconnect%3Dtrue%26resize%3Dremote"
+
+                # Compatibility fallback to X-Forwarded-Uri when ?next= is omitted
+                async with anon.get(
+                    f"{env.mgr_base}/api/auth/verify",
+                    headers={"Accept": "text/html", "X-Forwarded-Uri": "/vnc.html"},
+                    allow_redirects=False,
+                ) as r_xfu:
+                    assert r_xfu.status == 302
+                    assert r_xfu.headers.get("Location") == "/panel/?next=/vnc.html"
+
+                # 4) Open-redirect & CRLF injection vectors MUST be sanitized back to /panel/?next=/
+                evil_nexts = [
+                    "//evil.com",
+                    "///evil.com/phish",
+                    "https://evil.com/login",
+                    "http://evil.com",
+                    "javascript:alert(1)",
+                    "/\\evil.com",
+                    "/%5cevil.com",
+                    "/%2fevil.com",
+                    "/http://evil.com",
+                    "/foo%0d%0aSet-Cookie:pwn=1",
+                ]
+                for evil in evil_nexts:
+                    q_evil = urllib.parse.quote(evil, safe="")
+                    async with anon.get(
+                        f"{env.mgr_base}/api/auth/verify?next={q_evil}",
+                        headers={"Accept": "text/html"},
+                        allow_redirects=False,
+                    ) as r_evil:
+                        assert r_evil.status == 302, f"Expected 302 for evil next={evil!r}, got {r_evil.status}"
+                        assert r_evil.headers.get("Location") == "/panel/?next=/", (
+                            f"Open redirect not blocked for {evil!r}: got {r_evil.headers.get('Location')!r}"
+                        )
+
+                # 5) Unauthenticated /api/auth/vnc-credential MUST return 401
+                async with anon.post(f"{env.mgr_base}/api/auth/vnc-credential", json={}) as r_unauth_vnc:
+                    assert r_unauth_vnc.status == 401
+
+                # Web UI HTML contains safe next-redirect logic and remote desktop link
+                async with anon.get(f"{env.mgr_base}/") as r_ui:
+                    assert r_ui.status == 200
+                    ui_html = await r_ui.text()
+                    assert "getSafeNextUrl" in ui_html
+                    assert "window.location.replace(nextUrl)" in ui_html
+                    assert 'href="/"' in ui_html
+                    assert "远程桌面" in ui_html
+
+            # 6) Authenticated session -> /api/auth/verify 200 (HTML & WS) + /api/auth/vnc-credential CSRF checks
+            jar = aiohttp.CookieJar(unsafe=True)
+            async with aiohttp.ClientSession(cookie_jar=jar) as admin_sess:
+                csrf = await env.admin_login(admin_sess)
+
+                async with admin_sess.get(
+                    f"{env.mgr_base}/api/auth/verify?next=/",
+                    headers={"Accept": "text/html"},
+                    allow_redirects=False,
+                ) as r_ok_html:
+                    assert r_ok_html.status == 200
+                    assert (await r_ok_html.json()).get("ok") is True
+
+                async with admin_sess.get(
+                    f"{env.mgr_base}/api/auth/verify?next=/websockify",
+                    headers={"Upgrade": "websocket", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="},
+                    allow_redirects=False,
+                ) as r_ok_ws:
+                    assert r_ok_ws.status == 200
+                    assert (await r_ok_ws.json()).get("ok") is True
+
+                # Missing or wrong CSRF token -> 403
+                for bad_hdr in ({}, {"X-CSRF-Token": "wrong-csrf-token"}):
+                    async with admin_sess.post(
+                        f"{env.mgr_base}/api/auth/vnc-credential",
+                        json={},
+                        headers=bad_hdr,
+                    ) as r_csrf:
+                        assert r_csrf.status == 403, f"Expected 403 without valid CSRF, got {r_csrf.status}"
+
+                # GET method disallowed on vnc-credential
+                async with admin_sess.get(f"{env.mgr_base}/api/auth/vnc-credential") as r_get_vnc:
+                    assert r_get_vnc.status == 404
+
+                # Valid Cookie + valid CSRF -> 200 + Cache-Control: no-store + exact VNC secret
+                async with admin_sess.post(
+                    f"{env.mgr_base}/api/auth/vnc-credential",
+                    json={},
+                    headers={"X-CSRF-Token": csrf},
+                ) as r_vnc:
+                    assert r_vnc.status == 200
+                    assert "no-store" in r_vnc.headers.get("Cache-Control", "").lower()
+                    vdata = await r_vnc.json()
+                    assert vdata == {"ok": True, "password": test_vnc_pw}
+
+                # Logout immediately revokes both /api/auth/verify and /api/auth/vnc-credential
+                async with admin_sess.post(
+                    f"{env.mgr_base}/api/auth/logout",
+                    json={},
+                    headers={"X-CSRF-Token": csrf},
+                ) as r_lo:
+                    assert r_lo.status == 200
+
+                async with admin_sess.get(
+                    f"{env.mgr_base}/api/auth/verify?next=/",
+                    headers={"Accept": "text/html"},
+                    allow_redirects=False,
+                ) as r_after_html:
+                    assert r_after_html.status == 302
+                    assert r_after_html.headers.get("Location") == "/panel/?next=/"
+
+                async with admin_sess.get(
+                    f"{env.mgr_base}/api/auth/verify?next=/websockify",
+                    headers={"Upgrade": "websocket"},
+                    allow_redirects=False,
+                ) as r_after_ws:
+                    assert r_after_ws.status == 401
+
+                async with admin_sess.post(
+                    f"{env.mgr_base}/api/auth/vnc-credential",
+                    json={},
+                    headers={"X-CSRF-Token": csrf},
+                ) as r_after_vnc:
+                    assert r_after_vnc.status == 401
+
+        # 7) When VNC is disabled (no secret file & no env password), /api/auth/vnc-credential returns 404
+        async with ClusterTestEnv(vnc_secret_file_content=None) as env_novnc:
+            assert env_novnc.mgr.get_vnc_secret() == ""
+            jar2 = aiohttp.CookieJar(unsafe=True)
+            async with aiohttp.ClientSession(cookie_jar=jar2) as admin_sess:
+                csrf2 = await env_novnc.admin_login(admin_sess)
+                async with admin_sess.post(
+                    f"{env_novnc.mgr_base}/api/auth/vnc-credential",
+                    json={},
+                    headers={"X-CSRF-Token": csrf2},
+                ) as r_404:
+                    assert r_404.status == 404
+                    d404 = await r_404.json()
+                    assert d404.get("error_code") == "VNC_DISABLED"
+
+    # 8) Verify entrypoint.sh security invariants (VncAuth enforced, secret handoff before unset, no URL/storage password)
+    entry_txt = (SERVER_DIR / "entrypoint.sh").read_text(encoding="utf-8")
+    assert "-SecurityTypes VncAuth -PasswordFile /tmp/.vncpasswd" in entry_txt
+    assert "-SecurityTypes None" not in entry_txt
+    assert "/run/fp-vnc.secret" in entry_txt
+    secret_write_pos = entry_txt.index('printf \'%s\' "$VNC_PASSWORD" > /run/fp-vnc.secret')
+    unset_after_write = entry_txt.index("unset VNC_PASSWORD VNC_PW", secret_write_pos)
+    assert secret_write_pos < unset_after_write
+    assert "/panel/api/auth/session" in entry_txt
+    assert "/panel/api/auth/vnc-credential" in entry_txt
+    assert "sendCredentials" in entry_txt
+    assert "?password=" not in entry_txt and "#password=" not in entry_txt
 
 
 if __name__ == "__main__":

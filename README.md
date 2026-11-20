@@ -52,7 +52,7 @@ flowchart LR
 - **零焦点干扰**：常驻 24-bit `Xorg :99` 配合定制 `Openbox` 窗口策略（禁用新窗口自动抢夺活动焦点），后台智能体拉起工作区或打开新标签页均不会打断人类操作员正在输入的窗口。
 - **XFixes 鼠标穿透彩色外框**：`fp_decor.py` 为每个工作区绘制专属 `3px` 彩色边框与顶部状态铭牌（空闲态显示环境名称，智能体运行态显示 `[AI · <owner>]` 或 `[巡检中]`，人工接管挂起态切换为 `#DC2626` 红色边框与 `[待人工 · <原因>]`）。装饰层通过 `XFixesSetWindowShapeRegion` 实现 100% 鼠标事件穿透，零网页 DOM 改动、零视口遮挡。
 - **双通道低带宽远程桌面与 VNC Fail-Closed 门禁**：内置 `xrdp`（启用 `[MS-RDPEGFX]` H.264 低延迟编码与自适应码率控制）与可选 `TigerVNC + noVNC` Web 通道（通过 `ENABLE_NOVNC` 控制开关；启用时强制校验 `VNC_PASSWORD` 与 `VncAuth` 认证，缺失密码或密码文件生成失败立即中止启动，绝不回退无密码模式）。
-- **管理端与内部服务双轨鉴权隔离**：Web 控制台（`:9300`）采用独立 `ADMIN_PASSWORD`（PBKDF2-HMAC-SHA256 恒定时间校验）、`HttpOnly; SameSite=Strict` 会话 Cookie 与写操作强制 `X-CSRF-Token` 防护；容器远程桌面内点击任务栏通过一次性短效票据（`desktop-ticket`）完成免二次输密登录。内部组件（`fp-gateway`、`fp_decor.py`、任务栏探针）统一通过独立 `MANAGER_INTERNAL_TOKEN`（`X-Internal-Token` 请求头）鉴权，与外部 `CDP_TOKEN` 严格分离。
+- **管理端与内部服务双轨鉴权及全站单点登录**：Web 控制台（`:9300`）采用独立 `ADMIN_PASSWORD`（PBKDF2-HMAC-SHA256 恒定时间校验）、`HttpOnly; SameSite=Strict` 会话 Cookie（24 小时滑动有效）与写操作强制 `X-CSRF-Token` 防护；反向代理通过 Caddy `forward_auth` 对接 `/api/auth/verify` 保护远程桌面 `/` 与 `/websockify`，并通过 `/api/auth/vnc-credential` 在浏览器内存中无痕完成 noVNC `VncAuth` 握手（零 URL/Storage 落盘，且 `5900`/`6080` 仍强制 `VncAuth`），实现“一次登录、全站免二次输密”。容器远程桌面内点击任务栏通过一次性短效票据（`desktop-ticket`）完成免二次输密登录；内部组件（`fp-gateway`、`fp_decor.py`、任务栏探针）统一通过独立 `MANAGER_INTERNAL_TOKEN`（`X-Internal-Token` 请求头）鉴权，与外部 `CDP_TOKEN` 严格分离。
 
 ### 3. Swarm 能力租约锁（Capability Lease）与硬件级只读巡检沙箱
 - **环境级授权开关（`agent_enabled`）**：每个工作区可在控制台独立开启或关闭智能体访问权限。未授权工作区对网关 API 隐藏，任何直接访问均强制返回 `403 Forbidden`，运行中关闭开关将立即以 `4403` 状态码断开存量连接。
@@ -158,21 +158,22 @@ docker compose up -d --build
 | 宿主机默认映射端口 | 容器内部端口 | 服务说明 | 公网暴露建议 |
 | :--- | :---: | :--- | :--- |
 | `0.0.0.0:53389` | `3389/tcp` | `xrdp` H.264 低延迟远程桌面直连 | 可按需开放并配合防火墙源 IP 限制与强口令 |
-| `127.0.0.1:6081` | `6080/tcp` | Web `noVNC` 远程桌面通道 | 建议仅绑定本机，通过 Caddy/Nginx 挂载 HTTPS + Basic Auth |
-| `127.0.0.1:9300` | `9300/tcp` | `fp_manager` 多工作区 Web 管理控制台 | 建议仅绑定本机，通过 Caddy/Nginx 挂载 HTTPS + Basic Auth |
+| `127.0.0.1:6081` | `6080/tcp` | Web `noVNC` 远程桌面通道 | 建议仅绑定本机，通过 Caddy `forward_auth` 复用控制台统一一次登录 |
+| `127.0.0.1:9300` | `9300/tcp` | `fp_manager` 多工作区 Web 管理控制台 | 建议仅绑定本机，通过 Caddy 挂载 HTTPS（`/panel/*`）作为全站统一登录入口 |
 | `127.0.0.1:9224` | `9224/tcp` | `fp-gateway` 受控 CDP 网关入口 | 建议通过 Caddy/Nginx 反向代理为独立 HTTPS/WSS 域名 |
 
-生产环境 Caddyfile 反向代理参考示例（请将示例域名与哈希口令替换为实际配置）：
+生产环境 Caddyfile 反向代理参考示例（**全站统一一次登录**：使用 `forward_auth` 替代重复的 `basic_auth`，未登录访问 `/` 自动跳转 `/panel/?next=/`，未登录 `/websockify` 返回 `401` 硬拦截；登录一次后 24 小时内访问 `/` 远程桌面与 `/panel/` 控制台均无需二次输密，同时底层 `5900`/`6080` 依然强制 `VncAuth` 保护）：
 
 ```caddyfile
 browser.example.com {
-    basicauth * {
-        operator $2a$14$ReplaceWithBcryptHashFromCaddyHashPasswordCommand
-    }
+    redir /panel /panel/ 308
     handle_path /panel/* {
         reverse_proxy 127.0.0.1:9300
     }
     handle {
+        forward_auth 127.0.0.1:9300 {
+            uri /api/auth/verify?next={uri}
+        }
         reverse_proxy 127.0.0.1:6081
     }
 }
