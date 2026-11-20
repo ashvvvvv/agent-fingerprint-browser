@@ -166,6 +166,7 @@ docker compose up -d --build
 
 ```caddyfile
 browser.example.com {
+    encode zstd gzip
     redir /panel /panel/ 308
     handle_path /panel/* {
         reverse_proxy 127.0.0.1:9300
@@ -174,7 +175,15 @@ browser.example.com {
         forward_auth 127.0.0.1:9300 {
             uri /api/auth/verify?next={uri}
         }
-        reverse_proxy 127.0.0.1:6081
+        @novnc_static path /app/* /core/* /vendor/* /fp-ui.css /fp-sso.js /fp-favicon.svg
+        header @novnc_static Cache-Control "private, max-age=3600"
+        reverse_proxy 127.0.0.1:6081 {
+            flush_interval -1
+            transport http {
+                keepalive 15s
+                keepalive_idle_conns 4
+            }
+        }
     }
 }
 

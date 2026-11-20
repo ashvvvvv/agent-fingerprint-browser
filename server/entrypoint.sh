@@ -347,7 +347,7 @@ FAVEOF
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#18181b">
 <title>指纹桌面</title>
-<link rel="icon" type="image/svg+xml" href="fp-favicon.svg?v=203">
+<link rel="icon" type="image/svg+xml" href="fp-favicon.svg?v=207">
 <style>html,body{margin:0;height:100%;background:#0c0d10;}</style>
 <script>
 try {
@@ -871,6 +871,9 @@ FPUICSSEOF
   cat << 'FPSSOEOF' > /usr/share/novnc/fp-sso.js
 import UI from "./app/ui.js";
 
+const origConnect = UI.connect;
+const origDisconnect = UI.disconnect;
+const origCancelReconnect = UI.cancelReconnect;
 const origCredentials = UI.credentials;
 const origConnectFinished = UI.connectFinished;
 const origDisconnectFinished = UI.disconnectFinished;
@@ -880,6 +883,10 @@ const origUpdateVisualState = UI.updateVisualState;
 const origShowStatus = UI.showStatus;
 
 const FP_BRAND_TITLE = "指纹桌面";
+const MAX_AUTO_CONNECT_ATTEMPTS = 5;
+const HANDSHAKE_STALL_MS = 5000;
+const OVERALL_CONNECT_TIMEOUT_MS = 14000;
+
 const FP_DESKTOP_MARK_SVG =
     '<svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">' +
     '<path d="M8.5 21.5V15a7.5 7.5 0 0 1 15 0v1.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>' +
@@ -900,6 +907,47 @@ let ssoFailedOnce = false;
 let currentVisualState = "connecting";
 let lastFaviconDot = "";
 let settingTitle = false;
+
+let autoConnectAttempt = 0;
+let userDisconnected = false;
+let watchdogTimer = null;
+let overallTimer = null;
+let retryTimer = null;
+let watchdogAbortingRfb = null;
+let customTransitionMsg = "";
+
+function clearConnectTimers() {
+    if (watchdogTimer !== null) {
+        clearTimeout(watchdogTimer);
+        watchdogTimer = null;
+    }
+    if (overallTimer !== null) {
+        clearTimeout(overallTimer);
+        overallTimer = null;
+    }
+    if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+    }
+}
+
+function getSocketState(rfb) {
+    try {
+        if (rfb && rfb._sock) {
+            if (typeof rfb._sock.readyState === "string") {
+                return rfb._sock.readyState;
+            }
+            if (rfb._sock._websocket && typeof rfb._sock._websocket.readyState === "number") {
+                const rs = rfb._sock._websocket.readyState;
+                if (rs === 0) return "connecting";
+                if (rs === 1) return "open";
+                if (rs === 2) return "closing";
+                return "closed";
+            }
+        }
+    } catch (_) {}
+    return "unknown";
+}
 
 function buildFaviconDataUri(dotColor) {
     const svg =
@@ -966,7 +1014,9 @@ function syncTabIdentity(state) {
 function localizeTransitionText(state) {
     const el = document.getElementById("noVNC_transition_text");
     if (!el) return;
-    if (state === "connecting" || state === "loading") {
+    if (customTransitionMsg && (state === "connecting" || state === "reconnecting")) {
+        el.textContent = customTransitionMsg;
+    } else if (state === "connecting" || state === "loading") {
         el.textContent = "正在连接远程桌面…";
     } else if (state === "reconnecting") {
         el.textContent = "正在重新连接远程桌面…";
@@ -995,8 +1045,8 @@ function formatStatusText(raw) {
     if (low === "disconnected" || txt === "已断开连接" || txt === "已断开") {
         return "远程桌面已断开";
     }
-    if (low.includes("failed to connect") || txt.includes("连接服务器失败")) {
-        return "无法连接到远程桌面，正在准备重连";
+    if (low.includes("failed to connect") || txt.includes("连接服务器失败") || txt.includes("无法连接到服务器")) {
+        return "无法连接到远程桌面，请点击重新连接";
     }
     if (low.includes("credentials are required") || txt.includes("需要凭据") || txt.includes("需要认证")) {
         return "需要验证远程桌面凭据";
@@ -1089,6 +1139,29 @@ function clearSsoRfbCreds(rfb) {
     }
 }
 
+async function isAdminSessionExpired() {
+    let ctrl = null;
+    let t = null;
+    try {
+        if (typeof AbortController !== "undefined") {
+            ctrl = new AbortController();
+            t = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 3500);
+        }
+        const res = await fetch("/panel/api/auth/session", {
+            method: "GET",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { "Accept": "application/json" },
+            signal: ctrl ? ctrl.signal : undefined
+        });
+        return res.status === 401;
+    } catch (_) {
+        return false;
+    } finally {
+        if (t !== null) clearTimeout(t);
+    }
+}
+
 async function fetchSsoVncPassword() {
     try {
         const sessRes = await fetch("/panel/api/auth/session", {
@@ -1128,6 +1201,119 @@ async function fetchSsoVncPassword() {
     } catch (_) {}
     return null;
 }
+
+function scheduleAutoRetry(delayMs, msg) {
+    clearConnectTimers();
+    customTransitionMsg = msg;
+    origUpdateVisualState.call(UI, "reconnecting");
+    localizeTransitionText("reconnecting");
+    syncTabIdentity("reconnecting");
+    retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (userDisconnected || UI.connected) return;
+        const idx = autoConnectAttempt + 1;
+        customTransitionMsg = "正在重试连接远程桌面（" + idx + "/" + MAX_AUTO_CONNECT_ATTEMPTS + "）…";
+        UI.connect(null, UI.reconnectPassword);
+    }, delayMs);
+}
+
+function handleAutoRetryAfterFailure(wasTimeout) {
+    if (userDisconnected) {
+        customTransitionMsg = "";
+        origDisconnectFinished.call(UI, { detail: { clean: true } });
+        syncTabIdentity("disconnected");
+        return;
+    }
+    const allowRetry = UI.getSetting("reconnect", false) === true && !ssoFailedOnce;
+    autoConnectAttempt += 1;
+    if (allowRetry && autoConnectAttempt < MAX_AUTO_CONNECT_ATTEMPTS) {
+        const nextIdx = autoConnectAttempt + 1;
+        const msg = wasTimeout
+            ? "连接握手超时，正在自动重试（" + nextIdx + "/" + MAX_AUTO_CONNECT_ATTEMPTS + "）…"
+            : "连接异常中断，正在自动重试（" + nextIdx + "/" + MAX_AUTO_CONNECT_ATTEMPTS + "）…";
+        scheduleAutoRetry(wasTimeout ? 280 : 600, msg);
+        return;
+    }
+    customTransitionMsg = "";
+    UI.connected = false;
+    UI.rfb = undefined;
+    const prevInhibit = UI.inhibitReconnect;
+    UI.inhibitReconnect = true;
+    origDisconnectFinished.call(UI, { detail: { clean: false } });
+    UI.inhibitReconnect = prevInhibit;
+    UI.showStatus(
+        wasTimeout ? "连接握手多次超时，请检查代理链路或点击重新连接" : "无法连接到远程桌面，请点击重新连接",
+        "error"
+    );
+    syncTabIdentity("disconnected");
+}
+
+function abortStalledConnect(activeRfb) {
+    if (UI.rfb !== activeRfb || UI.connected || userDisconnected) {
+        return;
+    }
+    clearConnectTimers();
+    watchdogAbortingRfb = activeRfb;
+    try {
+        activeRfb.disconnect();
+    } catch (_) {}
+    setTimeout(() => {
+        if (watchdogAbortingRfb === activeRfb) {
+            watchdogAbortingRfb = null;
+            if (UI.rfb === activeRfb) {
+                UI.rfb = undefined;
+            }
+            handleAutoRetryAfterFailure(true);
+        }
+    }, 350);
+}
+
+UI.connect = function fpSsoConnect(event, password) {
+    if (typeof UI.rfb !== "undefined") {
+        return;
+    }
+    clearConnectTimers();
+    if (event) {
+        autoConnectAttempt = 0;
+        ssoFailedOnce = false;
+        customTransitionMsg = "";
+    }
+    userDisconnected = false;
+    const res = origConnect.call(UI, event, password);
+    const activeRfb = UI.rfb;
+    if (activeRfb) {
+        watchdogTimer = setTimeout(() => {
+            watchdogTimer = null;
+            if (UI.rfb !== activeRfb || UI.connected || userDisconnected) {
+                return;
+            }
+            const sockState = getSocketState(activeRfb);
+            if (sockState === "connecting" || sockState === "unknown") {
+                abortStalledConnect(activeRfb);
+            } else if (sockState === "open") {
+                overallTimer = setTimeout(() => {
+                    overallTimer = null;
+                    abortStalledConnect(activeRfb);
+                }, Math.max(2000, OVERALL_CONNECT_TIMEOUT_MS - HANDSHAKE_STALL_MS));
+            }
+        }, HANDSHAKE_STALL_MS);
+    }
+    return res;
+};
+
+UI.disconnect = function fpSsoDisconnect() {
+    userDisconnected = true;
+    clearConnectTimers();
+    customTransitionMsg = "";
+    return origDisconnect.call(UI);
+};
+
+UI.cancelReconnect = function fpSsoCancelReconnect() {
+    userDisconnected = true;
+    clearConnectTimers();
+    customTransitionMsg = "";
+    return origCancelReconnect.call(UI);
+};
 
 UI.updateDesktopName = function fpUpdateDesktopName(e) {
     UI.desktopName = FP_BRAND_TITLE;
@@ -1180,6 +1366,10 @@ UI.credentials = async function fpSsoCredentials(e) {
 };
 
 UI.connectFinished = function fpSsoConnectFinished(e) {
+    clearConnectTimers();
+    autoConnectAttempt = 0;
+    watchdogAbortingRfb = null;
+    customTransitionMsg = "";
     ssoFailedOnce = false;
     UI.desktopName = FP_BRAND_TITLE;
     clearSsoRfbCreds(UI.rfb);
@@ -1189,6 +1379,7 @@ UI.connectFinished = function fpSsoConnectFinished(e) {
 };
 
 UI.securityFailed = function fpSsoSecurityFailed(e) {
+    clearConnectTimers();
     if (UI.rfb && UI.rfb === ssoAttemptedRfb) {
         ssoFailedOnce = true;
     }
@@ -1197,7 +1388,45 @@ UI.securityFailed = function fpSsoSecurityFailed(e) {
 };
 
 UI.disconnectFinished = function fpSsoDisconnectFinished(e) {
-    clearSsoRfbCreds(UI.rfb);
+    const activeRfb = UI.rfb;
+    const evTarget = e && e.target ? e.target : null;
+    if (evTarget && activeRfb && evTarget !== activeRfb && evTarget !== watchdogAbortingRfb) {
+        return;
+    }
+    const wasConnected = UI.connected;
+    const isWatchdogAbort = Boolean(watchdogAbortingRfb && (evTarget === watchdogAbortingRfb || activeRfb === watchdogAbortingRfb));
+    clearConnectTimers();
+    clearSsoRfbCreds(activeRfb);
+
+    if (isWatchdogAbort) {
+        watchdogAbortingRfb = null;
+        UI.connected = false;
+        UI.rfb = undefined;
+        handleAutoRetryAfterFailure(true);
+        return;
+    }
+
+    if (!wasConnected && !userDisconnected && e && e.detail && e.detail.clean === false) {
+        UI.connected = false;
+        UI.rfb = undefined;
+        isAdminSessionExpired().then((expired) => {
+            if (userDisconnected || UI.connected || UI.rfb) {
+                return;
+            }
+            if (expired) {
+                customTransitionMsg = "登录会话已过期，正在跳转登录…";
+                origUpdateVisualState.call(UI, "reconnecting");
+                localizeTransitionText("reconnecting");
+                const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
+                window.location.replace("/panel/?next=" + nextUrl);
+                return;
+            }
+            handleAutoRetryAfterFailure(false);
+        });
+        return;
+    }
+
+    customTransitionMsg = "";
     const res = origDisconnectFinished.call(UI, e);
     syncTabIdentity(UI.connected ? "connected" : (UI.reconnectCallback ? "reconnecting" : "disconnected"));
     return res;
@@ -1236,13 +1465,13 @@ txt = re.sub(
     txt,
     flags=re.I,
 )
-favicon_tag = "    <link id=\"fpFavicon\" rel=\"icon\" type=\"image/svg+xml\" href=\"fp-favicon.svg?v=203\">\n"
+favicon_tag = "    <link id=\"fpFavicon\" rel=\"icon\" type=\"image/svg+xml\" href=\"fp-favicon.svg?v=207\">\n"
 txt = txt.replace("<title>指纹桌面</title>", "<title>指纹桌面</title>\n" + favicon_tag.rstrip("\n"), 1)
 
 # 3. Inject modern UI stylesheet right after input.css
 txt = re.sub(r"[ \t]*<link\s+[^>]*href=\"fp-ui\.css[^\"]*\"[^>]*>\r?\n?", "", txt, flags=re.I)
 css_needle = "<link rel=\"stylesheet\" href=\"app/styles/input.css\">"
-css_tag = "    <link rel=\"stylesheet\" href=\"fp-ui.css?v=203\">"
+css_tag = "    <link rel=\"stylesheet\" href=\"fp-ui.css?v=207\">"
 if css_needle in txt:
     txt = txt.replace(css_needle, css_needle + "\n" + css_tag, 1)
 elif "</head>" in txt:
@@ -1251,7 +1480,7 @@ elif "</head>" in txt:
 # 4. Inject fp-sso.js module with version cache-buster
 txt = re.sub(r"[ \t]*<script\s+[^>]*src=\"fp-sso\.js[^\"]*\"[^>]*></script>\r?\n?", "", txt, flags=re.I)
 js_needle = "src=\"app/error-handler.js\"></script>"
-js_tag = "    <script type=\"module\" src=\"fp-sso.js?v=203\"></script>"
+js_tag = "    <script type=\"module\" src=\"fp-sso.js?v=207\"></script>"
 if js_needle in txt:
     txt = txt.replace(js_needle, js_needle + "\n" + js_tag, 1)
 elif "</head>" in txt:
@@ -1479,8 +1708,8 @@ if [ "$NOVNC_ENABLED" = "1" ]; then
   chmod 600 /run/fp-vnc.secret
   unset VNC_PASSWORD VNC_PW
   env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN vncconfig -display :99 -nowin >/tmp/vncconfig.log 2>&1 &
-  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN x0tigervncserver -display :99 -desktop "Fingerprint Browser" -localhost yes -rfbport 5900 -SecurityTypes VncAuth -PasswordFile /tmp/.vncpasswd -AlwaysShared=1 -AcceptSetDesktopSize=1 -FrameRate=15 >/tmp/x0vnc.log 2>&1 &
-  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN websockify --web /usr/share/novnc 6080 127.0.0.1:5900 >/tmp/novnc.log 2>&1 &
+  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN x0tigervncserver -display :99 -desktop "Fingerprint Browser" -localhost yes -rfbport 5900 -SecurityTypes VncAuth -PasswordFile /tmp/.vncpasswd -AlwaysShared=1 -AcceptSetDesktopSize=1 -FrameRate=15 -BlacklistThreshold=50 -BlacklistTimeout=5 >/tmp/x0vnc.log 2>&1 &
+  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN websockify --heartbeat=20 --web /usr/share/novnc 6080 127.0.0.1:5900 >/tmp/novnc.log 2>&1 &
 else
   unset VNC_PASSWORD VNC_PW
 fi
