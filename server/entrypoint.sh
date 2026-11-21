@@ -1597,7 +1597,6 @@ cat << 'OBEOF' > /root/.config/openbox/rc.xml
   <applications>
     <application class="*">
       <decor>yes</decor>
-      <maximized>yes</maximized>
       <focus>no</focus>
     </application>
     <application class="fp-manager-ui">

@@ -3372,8 +3372,101 @@ async def test_v211_language_and_platform_fontconfig_isolation() -> None:
                 assert ".innerHTML" not in chk_html
                 assert "Audio 摘要" in chk_html
                 assert "命中字体样本" in chk_html
+                assert "媒体外设" in chk_html
                 assert "Intl=" in chk_html
                 assert "innerWidth" in chk_html
+
+
+@_async_test
+async def test_v212_dpr_window_size_media_device_and_macos_font_rejection() -> None:
+    """Verify v2.0.12 native DPR scaling, per-workspace window_size, --use-fake-device-for-media-stream, and macOS Carlito/Caladea rejection."""
+    async with ClusterTestEnv() as env:
+        fm = env.fp_manager
+        # 1) Validators for DPR and window_size
+        assert fm.normalize_dpr(None) == 1.0
+        assert fm.normalize_dpr("1.25", strict=True) == 1.25
+        assert fm.normalize_dpr(1.5, strict=True) == 1.5
+        for bad_dpr in (True, 2.0, 0.5, "abc"):
+            with pytest.raises(ValueError):
+                fm.normalize_dpr(bad_dpr, strict=True)
+
+        assert fm.normalize_window_size(None) == "maximized"
+        assert fm.normalize_window_size("1440X900", strict=True) == "1440x900"
+        assert fm.normalize_window_size("1366,768", strict=True) == "1366x768"
+        for bad_ws in ("500x400", "2560x1440", "1440x2000", "not-a-size"):
+            with pytest.raises(ValueError):
+                fm.normalize_window_size(bad_ws, strict=True)
+
+        # 2) macOS fontconfig rejects Carlito & Caladea (eliminates Calibri/Cambria leak on macOS), Windows keeps them
+        mac_xml = fm.build_platform_fontconfig_xml("macos")
+        win_xml = fm.build_platform_fontconfig_xml("windows")
+        assert "<rejectfont>" in mac_xml and "<string>Carlito</string>" in mac_xml and "<string>Caladea</string>" in mac_xml
+        assert "<rejectfont>" not in win_xml
+
+        # 3) Profile launch with dpr=1.25 & window_size=1366x768 emits native flags & strips stale window_placement
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin_sess:
+            csrf = await env.admin_login(admin_sess)
+            hdr = {"X-CSRF-Token": csrf}
+
+            async with admin_sess.post(
+                f"{env.mgr_base}/api/profiles",
+                json={
+                    "name": "Win Laptop 125",
+                    "platform": "windows",
+                    "lang": "en-US",
+                    "timezone": "America/New_York",
+                    "dpr": 1.25,
+                    "window_size": "1366x768",
+                    "start_now": True,
+                },
+                headers=hdr,
+            ) as r_create:
+                assert r_create.status == 201, await r_create.text()
+                prof = (await r_create.json())["profile"]
+                assert prof["dpr"] == 1.25
+                assert prof["window_size"] == "1366x768"
+                cdp_port = int(prof["cdp_port"])
+                eid = prof["id"]
+                udd = Path(prof["user_data_dir"])
+
+            inst = env.chromes[cdp_port]
+            assert "--force-device-scale-factor=1.25" in inst.cmd_args
+            assert "--window-size=1366,768" in inst.cmd_args
+            assert any(a.startswith("--window-position=") for a in inst.cmd_args)
+            assert "--start-maximized" not in inst.cmd_args
+            assert "--use-fake-device-for-media-stream" in inst.cmd_args
+            assert "--use-fake-ui-for-media-stream" not in inst.cmd_args
+
+            # Stale browser.window_placement is cleared when launching explicit window_size
+            prefs_path = udd / "Default" / "Preferences"
+            prefs_obj = json.loads(prefs_path.read_text(encoding="utf-8"))
+            prefs_obj.setdefault("browser", {})["window_placement"] = {"maximized": True}
+            prefs_path.write_text(json.dumps(prefs_obj), encoding="utf-8")
+            fm._sanitize_profile_before_launch(udd, {"id": eid, "name": "Win Laptop 125", "window_size": "1366x768", "lang": "en-US"})
+            prefs_after = json.loads(prefs_path.read_text(encoding="utf-8"))
+            assert "window_placement" not in prefs_after.get("browser", {})
+
+            # Changing dpr or window_size on a running profile flags needs_restart=True
+            async with admin_sess.patch(
+                f"{env.mgr_base}/api/profiles/{eid}",
+                json={"dpr": 1.5, "window_size": "maximized"},
+                headers=hdr,
+            ) as r_patch:
+                assert r_patch.status == 200
+                p_upd = (await r_patch.json())["profile"]
+                assert p_upd["dpr"] == 1.5
+                assert p_upd["window_size"] == "maximized"
+                assert p_upd["needs_restart"] is True
+
+            # Verify console UI includes new controls without XSS regressions
+            async with admin_sess.get(f"{env.mgr_base}/") as r_ui:
+                assert r_ui.status == 200
+                ui_html = await r_ui.text()
+                assert 'id="fDprBtn"' in ui_html
+                assert 'id="fWinSize"' in ui_html
+                assert "DPR_OPTIONS" in ui_html
+                assert "WINSIZE_OPTIONS" in ui_html
 
 
 if __name__ == "__main__":
