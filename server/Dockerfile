@@ -47,7 +47,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgbm1 libgl1 libgl1-mesa-dri libegl1 libgles2 libvulkan1 \
     libpango-1.0-0 libcairo2 libxcomposite1 libxdamage1 libxrandr2 \
     libxkbcommon0 libgtk-3-0t64 \
-    fonts-liberation fonts-noto-cjk fonts-noto-color-emoji \
+    fonts-liberation fonts-dejavu-core \
+    fonts-crosextra-carlito fonts-crosextra-caladea \
+    fonts-open-sans fonts-inter fonts-inconsolata \
+    fonts-noto-cjk fonts-noto-color-emoji \
+    && fc-cache -f \
     && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /opt/fp-chromium && cd /opt/fp-chromium \

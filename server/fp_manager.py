@@ -1439,6 +1439,177 @@ def _atomic_write_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
+def _clean_bcp47_tag(raw: str) -> str:
+    tag = (raw or "").strip().split(";", 1)[0].strip().replace("_", "-")
+    if not tag:
+        return ""
+    parts = [p for p in tag.split("-") if p]
+    if not parts:
+        return ""
+    norm: list[str] = [parts[0].lower()]
+    for seg in parts[1:]:
+        if len(seg) == 2 and seg.isalpha():
+            norm.append(seg.upper())
+        elif len(seg) == 4 and seg.isalpha():
+            norm.append(seg.title())
+        else:
+            norm.append(seg)
+    return "-".join(norm)
+
+
+def extract_primary_lang(raw_lang: str | None) -> str:
+    for item in str(raw_lang or "").split(","):
+        cleaned = _clean_bcp47_tag(item)
+        if cleaned:
+            return cleaned
+    return _clean_bcp47_tag(DEFAULT_LANG) or "en-US"
+
+
+def build_accept_languages(raw_lang: str | None) -> str:
+    """Return clean comma-separated BCP-47 tags without ;q= weights for Chromium prefs & --accept-lang."""
+    raw_items = [item for item in str(raw_lang or "").split(",") if item.strip()]
+    tags: list[str] = []
+    seen_low: set[str] = set()
+    for item in raw_items:
+        cleaned = _clean_bcp47_tag(item)
+        if cleaned and cleaned.lower() not in seen_low:
+            tags.append(cleaned)
+            seen_low.add(cleaned.lower())
+
+    if not tags:
+        primary = extract_primary_lang(DEFAULT_LANG)
+        tags = [primary]
+        seen_low = {primary.lower()}
+
+    if len(tags) == 1 and "-" in tags[0]:
+        segs = tags[0].split("-")
+        for cut in range(len(segs) - 1, 0, -1):
+            fallback = "-".join(segs[:cut])
+            if fallback.lower() not in seen_low:
+                tags.append(fallback)
+                seen_low.add(fallback.lower())
+    return ",".join(tags)
+
+
+def build_posix_locale(raw_lang: str | None) -> str:
+    """Map primary BCP-47 tag (e.g. zh-CN, zh-Hans-CN, ja-JP, en) to a POSIX UTF-8 locale string for V8/ICU."""
+    primary = extract_primary_lang(raw_lang)
+    segs = primary.split("-")
+    lang = segs[0].lower()
+    region = ""
+    for seg in segs[1:]:
+        if len(seg) == 2 and seg.isalpha():
+            region = seg.upper()
+            break
+    if region:
+        return f"{lang}_{region}.UTF-8"
+    return f"{lang}.UTF-8"
+
+
+_PLATFORM_FONT_ALIASES: dict[str, list[tuple[str, list[str]]]] = {
+    "windows": [
+        ("sans-serif", ["Liberation Sans", "Noto Sans CJK SC", "Noto Color Emoji"]),
+        ("serif", ["Liberation Serif", "Noto Serif CJK SC", "Noto Color Emoji"]),
+        ("monospace", ["Liberation Mono", "Noto Sans Mono CJK SC", "Noto Color Emoji"]),
+        ("Segoe UI", ["Open Sans"]),
+        ("Segoe UI Variable", ["Open Sans"]),
+        ("Calibri", ["Carlito"]),
+        ("Cambria", ["Caladea"]),
+        ("Consolas", ["Inconsolata"]),
+        ("Lucida Console", ["DejaVu Sans Mono"]),
+        ("Georgia", ["C059", "Caladea"]),
+        ("Verdana", ["DejaVu Sans"]),
+        ("Tahoma", ["DejaVu Sans"]),
+        ("Trebuchet MS", ["Open Sans"]),
+        ("Microsoft YaHei", ["Noto Sans CJK SC"]),
+        ("微软雅黑", ["Noto Sans CJK SC"]),
+        ("SimSun", ["Noto Serif CJK SC"]),
+        ("宋体", ["Noto Serif CJK SC"]),
+        ("NSimSun", ["Noto Serif CJK SC"]),
+        ("SimHei", ["Noto Sans CJK SC"]),
+        ("黑体", ["Noto Sans CJK SC"]),
+        ("Meiryo", ["Noto Sans CJK JP"]),
+        ("Yu Gothic", ["Noto Sans CJK JP"]),
+        ("MS PGothic", ["Noto Sans CJK JP"]),
+        ("Malgun Gothic", ["Noto Sans CJK KR"]),
+    ],
+    "macos": [
+        ("sans-serif", ["Liberation Sans", "Noto Sans CJK SC", "Noto Color Emoji"]),
+        ("serif", ["Liberation Serif", "Noto Serif CJK SC", "Noto Color Emoji"]),
+        ("monospace", ["Liberation Mono", "Noto Sans Mono CJK SC", "Noto Color Emoji"]),
+        ("Helvetica Neue", ["Inter"]),
+        ("SF Pro", ["Inter"]),
+        ("SF Pro Text", ["Inter"]),
+        ("SF Pro Display", ["Inter"]),
+        ("-apple-system", ["Inter"]),
+        ("BlinkMacSystemFont", ["Inter"]),
+        ("Menlo", ["DejaVu Sans Mono"]),
+        ("Monaco", ["Inconsolata"]),
+        ("Avenir", ["Open Sans"]),
+        ("Avenir Next", ["Open Sans"]),
+        ("Palatino", ["P052", "Caladea"]),
+        ("Baskerville", ["Caladea"]),
+        ("Georgia", ["C059"]),
+        ("PingFang SC", ["Noto Sans CJK SC"]),
+        ("PingFang TC", ["Noto Sans CJK TC"]),
+        ("Hiragino Sans GB", ["Noto Sans CJK SC"]),
+        ("Hiragino Sans", ["Noto Sans CJK JP"]),
+        ("Hiragino Kaku Gothic ProN", ["Noto Sans CJK JP"]),
+        ("STHeiti", ["Noto Sans CJK SC"]),
+        ("Songti SC", ["Noto Serif CJK SC"]),
+        ("Apple SD Gothic Neo", ["Noto Sans CJK KR"]),
+    ],
+    "linux": [
+        ("sans-serif", ["DejaVu Sans", "Liberation Sans", "Noto Sans CJK SC", "Noto Color Emoji"]),
+        ("serif", ["DejaVu Serif", "Liberation Serif", "Noto Serif CJK SC", "Noto Color Emoji"]),
+        ("monospace", ["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono CJK SC", "Noto Color Emoji"]),
+    ],
+}
+
+
+def build_platform_fontconfig_xml(platform: str) -> str:
+    plat = (platform or "windows").strip().lower()
+    aliases = _PLATFORM_FONT_ALIASES.get(plat, _PLATFORM_FONT_ALIASES["windows"])
+    generic_fams = {"sans-serif", "serif", "monospace"}
+    lines = [
+        '<?xml version="1.0"?>',
+        '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">',
+        "<fontconfig>",
+        '  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>',
+    ]
+    for fam, prefs in aliases:
+        pref_xml = "".join(f"<family>{html.escape(p)}</family>" for p in prefs)
+        if fam in generic_fams:
+            lines.append(f"  <alias><family>{html.escape(fam)}</family><prefer>{pref_xml}</prefer></alias>")
+        else:
+            lines.append(
+                f'  <alias binding="same"><family>{html.escape(fam)}</family><prefer>{pref_xml}</prefer></alias>'
+            )
+    lines.append("</fontconfig>")
+    return "\n".join(lines) + "\n"
+
+
+def ensure_platform_fontconfig(platform: str) -> Path | None:
+    """Materialize a per-OS fontconfig file when system fontconfig is present (Linux containers)."""
+    if not Path("/etc/fonts/fonts.conf").is_file():
+        return None
+    plat = (platform or "windows").strip().lower()
+    if plat not in ALLOWED_PLATFORMS:
+        plat = "windows"
+    SINGBOX_TMP_DIR.mkdir(parents=True, exist_ok=True)
+    target = SINGBOX_TMP_DIR / f"fp-fontconfig-{plat}.conf"
+    content = build_platform_fontconfig_xml(plat)
+    try:
+        if not target.is_file() or target.read_text(encoding="utf-8") != content:
+            tmp = target.with_suffix(".tmp")
+            tmp.write_text(content, encoding="utf-8")
+            os.replace(tmp, target)
+        return target
+    except OSError as exc:
+        log(f"平台字体配置写入跳过 ({target}): {exc}")
+        return None
+
+
 def _sanitize_profile_before_launch(user_data_dir: Path, prof: dict | None = None) -> None:
     user_data_dir.mkdir(parents=True, exist_ok=True)
     (user_data_dir / "Default").mkdir(parents=True, exist_ok=True)
@@ -1453,6 +1624,7 @@ def _sanitize_profile_before_launch(user_data_dir: Path, prof: dict | None = Non
     color_hex = resolve_color_hex(prof.get("color") if prof else "blue")
     sk_color = hex_to_skcolor(color_hex)
     display_name = f"[{prof['id']}] {prof['name']}" if prof else "env-01"
+    accept_langs = build_accept_languages(prof.get("lang") if prof else DEFAULT_LANG)
 
     prefs_file = user_data_dir / "Default" / "Preferences"
     try:
@@ -1462,6 +1634,9 @@ def _sanitize_profile_before_launch(user_data_dir: Path, prof: dict | None = Non
         psec["exited_cleanly"] = True
         psec["name"] = display_name
         psec["using_default_name"] = False
+        intl_sec = data.setdefault("intl", {})
+        intl_sec["accept_languages"] = accept_langs
+        intl_sec["selected_languages"] = accept_langs
         data.setdefault("extensions", {}).setdefault("theme", {})["system_theme"] = 0
         brw = data.setdefault("browser", {})
         brw["custom_chrome_frame"] = True
@@ -2570,6 +2745,11 @@ class FingerprintManager:
             )
             await relay.start()
 
+        primary_lang = extract_primary_lang(prof_snap.get("lang"))
+        accept_langs = build_accept_languages(prof_snap.get("lang"))
+        posix_locale = build_posix_locale(primary_lang)
+        fontconfig_path = ensure_platform_fontconfig(prof_snap.get("platform") or DEFAULT_PLATFORM)
+
         cmd = [
             CHROME_BIN,
             "--hide-crash-restore-bubble",
@@ -2577,7 +2757,8 @@ class FingerprintManager:
             f"--fingerprint={prof_snap['seed']}",
             f"--fingerprint-platform={prof_snap['platform']}",
             "--fingerprint-brand=Chrome",
-            f"--lang={prof_snap['lang']}",
+            f"--lang={primary_lang}",
+            f"--accept-lang={accept_langs}",
             f"--timezone={prof_snap['timezone']}",
             "--enable-unsafe-swiftshader",
             "--use-gl=angle",
@@ -2611,6 +2792,11 @@ class FingerprintManager:
             }
             child_env["DISPLAY"] = ":99"
             child_env["TZ"] = prof_snap["timezone"]
+            child_env["LANG"] = posix_locale
+            child_env["LC_ALL"] = posix_locale
+            child_env["LANGUAGE"] = primary_lang.replace("-", "_")
+            if fontconfig_path is not None:
+                child_env["FONTCONFIG_FILE"] = str(fontconfig_path)
             try:
                 proc = await asyncio.create_subprocess_exec(
                     *cmd,
@@ -7706,6 +7892,54 @@ FP_CHECK_HTML = r"""<!DOCTYPE html>
   }
   const canvasHash = '0x' + (hash >>> 0).toString(16).padStart(8, '0');
 
+  let audioHash = 'N/A';
+  try {
+    const oac = new OfflineAudioContext(1, 4410, 44100);
+    const osc = oac.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(10000, 0);
+    const comp = oac.createDynamicsCompressor();
+    osc.connect(comp);
+    comp.connect(oac.destination);
+    osc.start(0);
+    const abuf = await oac.startRendering();
+    const ch = abuf.getChannelData(0);
+    let ah = 2166136261;
+    for (let i = 450; i < 650; i++) {
+      const sv = ch[i].toFixed(8);
+      for (let j = 0; j < sv.length; j++) {
+        ah ^= sv.charCodeAt(j);
+        ah = Math.imul(ah, 16777619);
+      }
+    }
+    audioHash = '0x' + (ah >>> 0).toString(16).padStart(8, '0');
+  } catch (_) {}
+
+  const fontSamples = ['Arial', 'Times New Roman', 'Courier New', 'Segoe UI', 'Calibri', 'Consolas', 'Helvetica Neue', 'Menlo', 'PingFang SC', 'Microsoft YaHei', 'DejaVu Sans', 'Liberation Sans'];
+  const detectedFonts = [];
+  try {
+    const bases = ['monospace', 'sans-serif', 'serif'];
+    const sp = document.createElement('span');
+    sp.style.cssText = 'position:absolute;left:-9999px;font-size:72px;';
+    sp.textContent = 'mmmmmmmmmmlliWWWW0123';
+    document.body.appendChild(sp);
+    const baseMetrics = {};
+    for (const bf of bases) {
+      sp.style.fontFamily = bf;
+      baseMetrics[bf] = [sp.offsetWidth, sp.offsetHeight];
+    }
+    for (const fn of fontSamples) {
+      for (const bf of bases) {
+        sp.style.fontFamily = '"' + fn + '",' + bf;
+        if (sp.offsetWidth !== baseMetrics[bf][0] || sp.offsetHeight !== baseMetrics[bf][1]) {
+          detectedFonts.push(fn);
+          break;
+        }
+      }
+    }
+    sp.remove();
+  } catch (_) {}
+
   let rtcCands = [];
   try {
     const pc = new RTCPeerConnection({ iceServers: [] });
@@ -7721,18 +7955,21 @@ FP_CHECK_HTML = r"""<!DOCTYPE html>
   document.getElementById('stDot').className = wd ? 'dot err' : 'dot';
   document.getElementById('stTxt').textContent = wd ? 'webdriver = true (异常)' : 'webdriver = false (正常)';
 
+  const dtOpt = Intl.DateTimeFormat().resolvedOptions();
   const rows = [
     ['环境标识', envParam],
     ['navigator.webdriver', String(navigator.webdriver)],
     ['navigator.platform', navigator.platform],
     ['navigator.userAgent', navigator.userAgent],
     ['硬件并发 / 内存', navigator.hardwareConcurrency + ' Cores / ' + (navigator.deviceMemory || '?') + ' GB'],
-    ['语言列表', navigator.language + ' · ' + JSON.stringify(navigator.languages)],
-    ['时区与本地时间', Intl.DateTimeFormat().resolvedOptions().timeZone + ' · ' + new Date().toISOString()],
-    ['屏幕与色深', screen.width + 'x' + screen.height + ' · colorDepth=' + screen.colorDepth + ' · DPR=' + devicePixelRatio],
+    ['语言与区域', navigator.language + ' · ' + JSON.stringify(navigator.languages) + ' · Intl=' + dtOpt.locale],
+    ['时区与本地时间', dtOpt.timeZone + ' · ' + new Date().toISOString()],
+    ['屏幕与窗口', '屏幕 ' + screen.width + 'x' + screen.height + ' (可用 ' + screen.availWidth + 'x' + screen.availHeight + ') · 窗口 ' + innerWidth + 'x' + innerHeight + ' · DPR=' + devicePixelRatio],
     ['色彩偏好', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'],
     ['WebGL 渲染器', vendor + ' | ' + renderer],
     ['Canvas 摘要', canvasHash],
+    ['Audio 摘要', audioHash],
+    ['命中字体样本', detectedFonts.length ? detectedFonts.join(', ') : '(无)'],
     ['WebRTC 候选数', rtcCands.length + (rtcCands.length ? ' (请核查)' : ' (未泄露局域网候选)')]
   ];
   const tbl = document.getElementById('tbl');

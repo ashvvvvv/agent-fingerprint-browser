@@ -3294,5 +3294,87 @@ async def test_v210_security_hardening_xss_ratelimit_cookie_slide_and_logout_vnc
             assert killed == [(220, env.fp_manager.signal.SIGTERM)]
 
 
+@_async_test
+async def test_v211_language_and_platform_fontconfig_isolation() -> None:
+    """Verify v2.0.11 language propagation (CLI + Preferences + POSIX locale) and per-OS fontconfig isolation."""
+    async with ClusterTestEnv() as env:
+        fm = env.fp_manager
+        # 1) Pure language helpers (no ;q= weights inside accept_languages)
+        assert fm.extract_primary_lang("zh-CN") == "zh-CN"
+        assert fm.extract_primary_lang("zh_cn") == "zh-CN"
+        assert fm.extract_primary_lang("zh-CN,en-US") == "zh-CN"
+        assert fm.build_accept_languages("zh-CN") == "zh-CN,zh"
+        assert fm.build_accept_languages("en-US") == "en-US,en"
+        assert fm.build_accept_languages("zh-Hans-CN") == "zh-Hans-CN,zh-Hans,zh"
+        assert fm.build_accept_languages("fr") == "fr"
+        assert fm.build_accept_languages("ja-JP,en-US") == "ja-JP,en-US"
+        assert ";q=" not in fm.build_accept_languages("zh-CN;q=0.9")
+        assert fm.build_posix_locale("zh-CN") == "zh_CN.UTF-8"
+        assert fm.build_posix_locale("zh-Hans-CN") == "zh_CN.UTF-8"
+        assert fm.build_posix_locale("ja-JP") == "ja_JP.UTF-8"
+        assert fm.build_posix_locale("en") == "en.UTF-8"
+
+        # 2) Per-platform fontconfig XML separation (Windows vs macOS vs Linux)
+        win_xml = fm.build_platform_fontconfig_xml("windows")
+        mac_xml = fm.build_platform_fontconfig_xml("macos")
+        lin_xml = fm.build_platform_fontconfig_xml("linux")
+        assert '<alias binding="same"><family>Segoe UI</family><prefer>' in win_xml
+        assert "<family>Microsoft YaHei</family>" in win_xml
+        assert "<family>PingFang SC</family>" not in win_xml and "<family>Helvetica Neue</family>" not in win_xml
+        assert '<alias binding="same"><family>Helvetica Neue</family><prefer>' in mac_xml
+        assert "<family>PingFang SC</family>" in mac_xml
+        assert "<family>Segoe UI</family>" not in mac_xml and "<family>Microsoft YaHei</family>" not in mac_xml
+        assert "<family>Segoe UI</family>" not in lin_xml and "<family>PingFang SC</family>" not in lin_xml
+        assert "<family>DejaVu Sans</family>" in lin_xml
+
+        # 3) Profile launch propagates --lang, --accept-lang, Default/Preferences intl.accept_languages, LANG/LC_ALL & FONTCONFIG_FILE
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin_sess:
+            csrf = await env.admin_login(admin_sess)
+            hdr = {"X-CSRF-Token": csrf}
+
+            fake_fc = env.tmp_dir / "fp-fontconfig-macos.conf"
+            fake_fc.write_text(mac_xml, encoding="utf-8")
+
+            with mock.patch.object(fm, "ensure_platform_fontconfig", return_value=fake_fc):
+                async with admin_sess.post(
+                    f"{env.mgr_base}/api/profiles",
+                    json={
+                        "name": "Mac CN Lang Test",
+                        "platform": "macos",
+                        "lang": "zh-CN",
+                        "timezone": "Asia/Tokyo",
+                        "start_now": True,
+                    },
+                    headers=hdr,
+                ) as r_create:
+                    assert r_create.status == 201, await r_create.text()
+                    prof = (await r_create.json())["profile"]
+                    cdp_port = int(prof["cdp_port"])
+                    user_data_dir = Path(prof["user_data_dir"])
+
+            inst = env.chromes[cdp_port]
+            assert "--lang=zh-CN" in inst.cmd_args
+            assert "--accept-lang=zh-CN,zh" in inst.cmd_args
+            assert inst.spawned_env.get("LANG") == "zh_CN.UTF-8"
+            assert inst.spawned_env.get("LC_ALL") == "zh_CN.UTF-8"
+            assert inst.spawned_env.get("LANGUAGE") == "zh_CN"
+            assert inst.spawned_env.get("FONTCONFIG_FILE") == str(fake_fc)
+
+            prefs = json.loads((user_data_dir / "Default" / "Preferences").read_text(encoding="utf-8"))
+            assert prefs["intl"]["accept_languages"] == "zh-CN,zh"
+            assert prefs["intl"]["selected_languages"] == "zh-CN,zh"
+
+            # 4) /fp-check keeps zero innerHTML while surfacing audio, font, intl locale & viewport checks
+            async with admin_sess.get(f"{env.mgr_base}/fp-check") as r_chk:
+                assert r_chk.status == 200
+                chk_html = await r_chk.text()
+                assert ".innerHTML" not in chk_html
+                assert "Audio 摘要" in chk_html
+                assert "命中字体样本" in chk_html
+                assert "Intl=" in chk_html
+                assert "innerWidth" in chk_html
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
