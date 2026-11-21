@@ -3336,7 +3336,11 @@ async def test_v211_language_and_platform_fontconfig_isolation() -> None:
             fake_fc = env.tmp_dir / "fp-fontconfig-macos.conf"
             fake_fc.write_text(mac_xml, encoding="utf-8")
 
-            with mock.patch.object(fm, "ensure_platform_fontconfig", return_value=fake_fc):
+            with mock.patch.object(fm, "ensure_platform_fontconfig", return_value=fake_fc), mock.patch.object(
+                fm,
+                "_get_installed_glibc_locales",
+                return_value={fm._norm_locale_key("C.UTF-8"), fm._norm_locale_key("zh_CN.UTF-8")},
+            ):
                 async with admin_sess.post(
                     f"{env.mgr_base}/api/profiles",
                     json={
