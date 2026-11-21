@@ -10,6 +10,7 @@ set -e
 : "${RDP_PASSWORD:=${VNC_PASSWORD:-}}"
 : "${CDP_TOKEN:=}"
 : "${SCREEN_SIZE:=1920,1080}"
+export SCREEN_SIZE
 : "${GL_BACKEND:=gl}"
 : "${TLS_CN:=fp-browser.local}"
 

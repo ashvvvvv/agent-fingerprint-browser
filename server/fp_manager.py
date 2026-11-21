@@ -74,6 +74,9 @@ ALLOWED_PLATFORMS = {"windows", "macos", "linux"}
 ALLOWED_DPRS = (1.0, 1.25, 1.5)
 DEFAULT_DPR = 1.0
 DEFAULT_WINDOW_SIZE = "maximized"
+ALLOWED_MEDIA_DEVICE_MODES = ("fake", "none", "real")
+DEFAULT_MEDIA_DEVICE_MODE = "fake"
+TASKBAR_HEIGHT_PX = max(0, int(os.environ.get("FP_TASKBAR_HEIGHT", "40")))
 WINDOW_SIZE_RE = re.compile(r"^(\d{3,4})\s*[xX,*]\s*(\d{3,4})$")
 ALLOWED_PROXY_SCHEMES = {
     "http",
@@ -1592,6 +1595,106 @@ def normalize_dpr(raw: object, *, strict: bool = False) -> float:
     return DEFAULT_DPR
 
 
+_INSTALLED_GLIBC_LOCALES: set[str] | None = None
+
+
+def _norm_locale_key(name: str) -> str:
+    return (name or "").strip().lower().replace("-", "")
+
+
+def _get_installed_glibc_locales() -> set[str]:
+    global _INSTALLED_GLIBC_LOCALES
+    if _INSTALLED_GLIBC_LOCALES is not None:
+        return _INSTALLED_GLIBC_LOCALES
+    found: set[str] = set()
+    try:
+        res = subprocess.run(["locale", "-a"], capture_output=True, text=True, timeout=2)
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                key = _norm_locale_key(line)
+                if key:
+                    found.add(key)
+    except Exception:
+        pass
+    _INSTALLED_GLIBC_LOCALES = found
+    return found
+
+
+def build_child_locale_env(raw_lang: str | None) -> tuple[dict[str, str], bool]:
+    """Return (env_overrides, remove_lc_all) keeping V8/ICU accurate and preventing glibc ASCII C fallback."""
+    primary = extract_primary_lang(raw_lang)
+    posix_locale = build_posix_locale(primary)
+    installed = _get_installed_glibc_locales()
+    env_out: dict[str, str] = {
+        "LANG": posix_locale,
+        "LANGUAGE": primary.replace("-", "_"),
+    }
+    if not installed or _norm_locale_key(posix_locale) in installed:
+        env_out["LC_ALL"] = posix_locale
+        return env_out, False
+    # Exotic locale not generated in glibc: preserve UTF-8 CTYPE for GTK/filesystem while V8/ICU reads LANG
+    if _norm_locale_key("C.UTF-8") in installed:
+        env_out["LC_CTYPE"] = "C.UTF-8"
+    return env_out, True
+
+
+def normalize_media_device_mode(raw: object, *, strict: bool = False) -> str:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return DEFAULT_MEDIA_DEVICE_MODE
+    if not isinstance(raw, str):
+        if strict:
+            raise ValueError("媒体外设模式仅支持 fake / none / real")
+        return DEFAULT_MEDIA_DEVICE_MODE
+    val = raw.strip().lower()
+    if val in ALLOWED_MEDIA_DEVICE_MODES:
+        return val
+    if strict:
+        raise ValueError("媒体外设模式仅支持 fake / none / real")
+    return DEFAULT_MEDIA_DEVICE_MODE
+
+
+def _query_x11_screen_size() -> tuple[int, int] | None:
+    if os.name == "nt" or not Path("/tmp/.X11-unix").exists():
+        return None
+    try:
+        lib = _get_x11_lib()
+        dpy = lib.XOpenDisplay(os.environ.get("DISPLAY", ":99").encode("ascii"))
+        if not dpy:
+            return None
+        try:
+            lib.XDefaultScreen.argtypes = [ctypes.c_void_p]
+            lib.XDefaultScreen.restype = ctypes.c_int
+            lib.XDisplayWidth.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            lib.XDisplayWidth.restype = ctypes.c_int
+            lib.XDisplayHeight.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            lib.XDisplayHeight.restype = ctypes.c_int
+            scr = lib.XDefaultScreen(dpy)
+            w = int(lib.XDisplayWidth(dpy, scr))
+            h = int(lib.XDisplayHeight(dpy, scr))
+            if 640 <= w <= 7680 and 480 <= h <= 4320:
+                return w, h
+        finally:
+            lib.XCloseDisplay(dpy)
+    except Exception:
+        return None
+    return None
+
+
+def get_desktop_screen_size() -> tuple[int, int]:
+    """Resolve active virtual desktop size from SCREEN_SIZE env or live X11 display (fallback 1920x1080)."""
+    raw_env = (os.environ.get("SCREEN_SIZE") or "").strip()
+    if raw_env:
+        m = WINDOW_SIZE_RE.match(raw_env)
+        if m:
+            w, h = int(m.group(1)), int(m.group(2))
+            if 640 <= w <= 7680 and 480 <= h <= 4320:
+                return w, h
+    x11_wh = _query_x11_screen_size()
+    if x11_wh is not None:
+        return x11_wh
+    return 1920, 1080
+
+
 def normalize_window_size(raw: object, *, strict: bool = False) -> str:
     if raw is None:
         return DEFAULT_WINDOW_SIZE
@@ -1608,9 +1711,9 @@ def normalize_window_size(raw: object, *, strict: bool = False) -> str:
             raise ValueError("窗口尺寸格式无效，请填 maximized 或 宽x高（如 1440x900）")
         return DEFAULT_WINDOW_SIZE
     w, h = int(m.group(1)), int(m.group(2))
-    if not (800 <= w <= 1920 and 540 <= h <= 1040):
+    if not (640 <= w <= 3840 and 480 <= h <= 2160):
         if strict:
-            raise ValueError("窗口尺寸超出范围（宽 800-1920，高 540-1040）")
+            raise ValueError("窗口尺寸超出范围（宽 640-3840，高 480-2160）")
         return DEFAULT_WINDOW_SIZE
     return f"{w}x{h}"
 
@@ -1621,6 +1724,46 @@ def parse_window_size(raw: object) -> tuple[int, int] | None:
         return None
     w_s, h_s = norm.split("x", 1)
     return int(w_s), int(h_s)
+
+
+def compute_effective_display(
+    dpr: object,
+    window_size: object,
+    screen_wh: tuple[int, int] | None = None,
+) -> dict:
+    """Compute effective logical screen, work area, and clamped window geometry from actual desktop screen size."""
+    base_w, base_h = screen_wh if screen_wh is not None else get_desktop_screen_size()
+    eff_dpr = normalize_dpr(dpr)
+    work_phys_h = max(480, base_h - TASKBAR_HEIGHT_PX)
+    scr_w = max(320, int(round(base_w / eff_dpr)))
+    scr_h = max(240, int(round(base_h / eff_dpr)))
+    work_w = max(320, int(round(base_w / eff_dpr)))
+    work_h = max(240, int(round(work_phys_h / eff_dpr)))
+
+    norm_ws = normalize_window_size(window_size)
+    dims = parse_window_size(norm_ws)
+    if dims is None:
+        return {
+            "base_screen": f"{base_w}x{base_h}",
+            "effective_screen": f"{scr_w}x{scr_h}",
+            "effective_work_area": f"{work_w}x{work_h}",
+            "effective_window_size": DEFAULT_WINDOW_SIZE,
+            "window_clamped": False,
+            "win_rect": None,
+        }
+    req_w, req_h = dims
+    eff_w = min(req_w, work_w)
+    eff_h = min(req_h, work_h)
+    wx = max(0, (work_w - eff_w) // 2)
+    wy = max(0, (work_h - eff_h) // 2)
+    return {
+        "base_screen": f"{base_w}x{base_h}",
+        "effective_screen": f"{scr_w}x{scr_h}",
+        "effective_work_area": f"{work_w}x{work_h}",
+        "effective_window_size": f"{eff_w}x{eff_h}",
+        "window_clamped": bool(eff_w != req_w or eff_h != req_h),
+        "win_rect": (eff_w, eff_h, wx, wy),
+    }
 
 
 def build_platform_fontconfig_xml(platform: str) -> str:
@@ -1707,6 +1850,16 @@ def _sanitize_profile_before_launch(user_data_dir: Path, prof: dict | None = Non
         brw["custom_chrome_frame"] = True
         if prof is not None and parse_window_size(prof.get("window_size")) is not None:
             brw.pop("window_placement", None)
+        media_mode = normalize_media_device_mode(prof.get("media_device_mode") if prof else DEFAULT_MEDIA_DEVICE_MODE)
+        cvals = psec.setdefault("default_content_setting_values", {})
+        if media_mode == "none":
+            cvals["media_stream_mic"] = 2
+            cvals["media_stream_camera"] = 2
+        else:
+            if cvals.get("media_stream_mic") == 2:
+                cvals.pop("media_stream_mic", None)
+            if cvals.get("media_stream_camera") == 2:
+                cvals.pop("media_stream_camera", None)
         brw["theme"] = {
             "color_scheme2": 1,
             "follows_system_colors": False,
@@ -1991,6 +2144,7 @@ class ProfileRuntime:
         launched_timezone: str = "",
         launched_dpr: float | None = None,
         launched_window_size: str = "",
+        launched_media_device_mode: str = "",
     ):
         self.env_id = env_id
         self.proc = proc
@@ -2003,6 +2157,7 @@ class ProfileRuntime:
         self.launched_timezone = launched_timezone
         self.launched_dpr = launched_dpr
         self.launched_window_size = launched_window_size
+        self.launched_media_device_mode = launched_media_device_mode
         self.started_at = utc_now_iso()
 
 
@@ -2628,6 +2783,10 @@ class FingerprintManager:
             if prof.get("window_size") != norm_ws:
                 prof["window_size"] = norm_ws
                 changed = True
+            norm_media = normalize_media_device_mode(prof.get("media_device_mode"))
+            if prof.get("media_device_mode") != norm_media:
+                prof["media_device_mode"] = norm_media
+                changed = True
 
         if self._reconcile_agent_active():
             changed = True
@@ -2826,11 +2985,12 @@ class FingerprintManager:
 
         primary_lang = extract_primary_lang(prof_snap.get("lang"))
         accept_langs = build_accept_languages(prof_snap.get("lang"))
-        posix_locale = build_posix_locale(primary_lang)
+        locale_env_updates, remove_lc_all = build_child_locale_env(primary_lang)
         fontconfig_path = ensure_platform_fontconfig(prof_snap.get("platform") or DEFAULT_PLATFORM)
         eff_dpr = normalize_dpr(prof_snap.get("dpr"))
         eff_win_size = normalize_window_size(prof_snap.get("window_size"))
-        win_dims = parse_window_size(eff_win_size)
+        eff_media_mode = normalize_media_device_mode(prof_snap.get("media_device_mode"))
+        disp_geom = compute_effective_display(eff_dpr, eff_win_size)
 
         cmd = [
             CHROME_BIN,
@@ -2849,7 +3009,6 @@ class FingerprintManager:
             "--disable-backgrounding-occluded-windows",
             "--disable-renderer-backgrounding",
             "--disable-background-timer-throttling",
-            "--use-fake-device-for-media-stream",
             "--remote-debugging-address=127.0.0.1",
             f"--remote-debugging-port={prof_snap['cdp_port']}",
             f"--user-data-dir={prof_snap['user_data_dir']}",
@@ -2857,15 +3016,12 @@ class FingerprintManager:
             "--no-default-browser-check",
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
         ]
+        if eff_media_mode == "fake":
+            cmd.append("--use-fake-device-for-media-stream")
         if abs(eff_dpr - 1.0) > 1e-6:
             cmd.append(f"--force-device-scale-factor={eff_dpr:g}")
-        if win_dims is not None:
-            work_w = max(800, int(round(1920 / eff_dpr)))
-            work_h = max(540, int(round(1040 / eff_dpr)))
-            ww = min(win_dims[0], work_w)
-            wh = min(win_dims[1], work_h)
-            wx = max(0, (work_w - ww) // 2)
-            wy = max(0, (work_h - wh) // 2)
+        if disp_geom["win_rect"] is not None:
+            ww, wh, wx, wy = disp_geom["win_rect"]
             cmd.append(f"--window-size={ww},{wh}")
             cmd.append(f"--window-position={wx},{wy}")
         else:
@@ -2887,9 +3043,9 @@ class FingerprintManager:
             }
             child_env["DISPLAY"] = ":99"
             child_env["TZ"] = prof_snap["timezone"]
-            child_env["LANG"] = posix_locale
-            child_env["LC_ALL"] = posix_locale
-            child_env["LANGUAGE"] = primary_lang.replace("-", "_")
+            if remove_lc_all:
+                child_env.pop("LC_ALL", None)
+            child_env.update(locale_env_updates)
             if fontconfig_path is not None:
                 child_env["FONTCONFIG_FILE"] = str(fontconfig_path)
             try:
@@ -2914,6 +3070,7 @@ class FingerprintManager:
                 launched_timezone=str(prof_snap["timezone"]),
                 launched_dpr=eff_dpr,
                 launched_window_size=eff_win_size,
+                launched_media_device_mode=eff_media_mode,
             )
             async with self.state_lock:
                 self.runtimes[env_id] = rt
@@ -3057,6 +3214,10 @@ class FingerprintManager:
             or (rt.launched_timezone and str(prof.get("timezone", "")) != rt.launched_timezone)
             or (rt.launched_dpr is not None and abs(normalize_dpr(prof.get("dpr")) - rt.launched_dpr) > 1e-6)
             or (rt.launched_window_size and normalize_window_size(prof.get("window_size")) != rt.launched_window_size)
+            or (
+                rt.launched_media_device_mode
+                and normalize_media_device_mode(prof.get("media_device_mode")) != rt.launched_media_device_mode
+            )
         )
         proxy_mismatch = (desired_proxy != launched_proxy)
         needs_restart = bool(proxy_mismatch or fp_changed)
@@ -3093,6 +3254,11 @@ class FingerprintManager:
             handoff_pub = self._public_handoff_locked(eid)
             conn_pub = dict(self.ws_stats.get(eid) or {"active_ws": 0, "readonly_ws": 0, "last_activity_at": None})
 
+        eff_dpr = normalize_dpr(prof.get("dpr"))
+        eff_win_size = normalize_window_size(prof.get("window_size"))
+        eff_media_mode = normalize_media_device_mode(prof.get("media_device_mode"))
+        disp_geom = compute_effective_display(eff_dpr, eff_win_size)
+
         out = {
             "id": eid,
             "name": prof["name"],
@@ -3103,8 +3269,13 @@ class FingerprintManager:
             "platform": prof["platform"],
             "lang": prof["lang"],
             "timezone": prof["timezone"],
-            "dpr": normalize_dpr(prof.get("dpr")),
-            "window_size": normalize_window_size(prof.get("window_size")),
+            "dpr": eff_dpr,
+            "window_size": eff_win_size,
+            "effective_screen": disp_geom["effective_screen"],
+            "effective_work_area": disp_geom["effective_work_area"],
+            "effective_window_size": disp_geom["effective_window_size"],
+            "window_clamped": disp_geom["window_clamped"],
+            "media_device_mode": eff_media_mode,
             "proxy_masked": mask_proxy_url(saved_proxy),
             "applied_proxy_masked": applied_proxy_masked,
             "proxy_configured": bool(saved_proxy),
@@ -3175,11 +3346,13 @@ class FingerprintManager:
         for prof in profs_raw:
             out.append(await self.serialize_profile(prof, active_id))
         palette_out = [{"key": k, "label": lbl, "hex": hx} for k, lbl, hx in PALETTE_LIST]
+        scr_w, scr_h = get_desktop_screen_size()
         return {
             "agent_active_id": active_id or None,
             "handoff_head_id": head_id,
             "handoff_queue": h_queue,
             "public_gateway_url": PUBLIC_GATEWAY_URL,
+            "desktop_screen": {"width": scr_w, "height": scr_h, "taskbar_height": TASKBAR_HEIGHT_PX},
             "palette": palette_out,
             "profiles": out,
         }
@@ -3277,6 +3450,11 @@ class FingerprintManager:
         lang, tz = self._validate_lang_and_tz(lang_in, tz_in)
         dpr = normalize_dpr(payload.get("dpr"), strict=True) if "dpr" in payload else DEFAULT_DPR
         window_size = normalize_window_size(payload.get("window_size"), strict=True) if "window_size" in payload else DEFAULT_WINDOW_SIZE
+        media_device_mode = (
+            normalize_media_device_mode(payload.get("media_device_mode"), strict=True)
+            if "media_device_mode" in payload
+            else DEFAULT_MEDIA_DEVICE_MODE
+        )
 
         proxy_raw = payload.get("proxy")
         if proxy_raw is not None and not isinstance(proxy_raw, str):
@@ -3315,6 +3493,7 @@ class FingerprintManager:
                 "timezone": tz,
                 "dpr": dpr,
                 "window_size": window_size,
+                "media_device_mode": media_device_mode,
                 "proxy": proxy,
                 "tags": tags,
                 "notes": notes,
@@ -3395,6 +3574,9 @@ class FingerprintManager:
 
             if "window_size" in payload:
                 staged["window_size"] = normalize_window_size(payload["window_size"], strict=True)
+
+            if "media_device_mode" in payload:
+                staged["media_device_mode"] = normalize_media_device_mode(payload["media_device_mode"], strict=True)
 
             if "tags" in payload:
                 staged["tags"] = normalize_tags(payload["tags"], strict=True)
@@ -6660,14 +6842,22 @@ WEB_UI_HTML = r"""<!DOCTYPE html>
             <input id="fWinSize" class="field-input mono" type="text" autocomplete="off" placeholder="maximized"
               onfocus="openComboMenu('winsize', false)"
               onclick="openComboMenu('winsize', false)"
-              oninput="openComboMenu('winsize', true)">
+              oninput="openComboMenu('winsize', true);updateDisplayHint()">
             <button type="button" class="fp-combo-btn" tabindex="-1" title="选择初始窗口尺寸" aria-label="选择初始窗口尺寸" onmousedown="event.preventDefault()" onclick="toggleComboMenu(event, 'winsize')">
               <svg class="fp-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="4,6 8,10 12,6"/></svg>
             </button>
           </div>
         </div>
       </div>
-      <div class="f-hint">原生缩放无 JS 钩子（1.0x -> 1920×1080 / 1.25x -> 1536×864 / 1.5x -> 1280×720）；窗口尺寸填 maximized 或 宽x高（如 1440x900）</div>
+      <div class="f-hint" id="displayHint">原生缩放无 JS 钩子；窗口尺寸填 maximized 或 宽x高（如 1440x900）</div>
+      <div class="f-row" style="margin-top:10px">
+        <label class="f-label" for="fMediaModeBtn"><span>媒体外设 (摄像头/麦克风)</span></label>
+        <input type="hidden" id="fMediaMode" value="fake">
+        <button type="button" id="fMediaModeBtn" class="fp-select-btn" onclick="toggleSelectMenu(event, 'media')">
+          <span class="fp-select-label" id="fMediaModeLabel">模拟桌面三件套 (推荐)</span>
+          <svg class="fp-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="4,6 8,10 12,6"/></svg>
+        </button>
+      </div>
     </div>
 
     <div class="f-sec">
@@ -6722,10 +6912,16 @@ const PLATFORM_OPTIONS = [
   { value: 'linux', label: 'Linux', sub: '桌面端' }
 ];
 
-const DPR_OPTIONS = [
-  { value: '1', label: '1.0x · 1920×1080', sub: '标准桌面 (100%)' },
-  { value: '1.25', label: '1.25x · 1536×864', sub: '笔记本默认 (125%)' },
-  { value: '1.5', label: '1.5x · 1280×720', sub: '高分缩放 (150%)' }
+const DPR_BASE_OPTIONS = [
+  { value: '1', sub: '标准桌面 (100%)' },
+  { value: '1.25', sub: '笔记本默认 (125%)' },
+  { value: '1.5', sub: '高分缩放 (150%)' }
+];
+
+const MEDIA_MODE_OPTIONS = [
+  { value: 'fake', label: '模拟桌面三件套 (推荐)', sub: '无物理声卡容器下返回标准外设列表，仍需弹窗授权' },
+  { value: 'none', label: '禁用媒体外设', sub: '不启用模拟设备并默认拒绝摄像头与麦克风访问' },
+  { value: 'real', label: '透传物理外设', sub: '不添加模拟参数，直通容器挂载的真实硬件设备' }
 ];
 
 const WINSIZE_OPTIONS = [
@@ -6802,7 +6998,8 @@ let state = {
   profiles: [],
   palette: SWATCH_FALLBACK,
   agent_active_id: null,
-  public_gateway_url: ''
+  public_gateway_url: '',
+  desktop_screen: { width: 1920, height: 1080, taskbar_height: 40 }
 };
 let curView = 'envs';
 let statusFilter = 'all';
@@ -6979,6 +7176,9 @@ function applyProfilesPayload(data) {
   if (!data || typeof data !== 'object') return;
   state.profiles = data.profiles || [];
   if (Array.isArray(data.palette) && data.palette.length) state.palette = data.palette;
+  if (data.desktop_screen && data.desktop_screen.width && data.desktop_screen.height) {
+    state.desktop_screen = data.desktop_screen;
+  }
   state.agent_active_id = data.agent_active_id || null;
   if (data.public_gateway_url) state.public_gateway_url = data.public_gateway_url;
   render();
@@ -7282,7 +7482,13 @@ function render() {
 
     const dispMetaParts = [];
     if (p.dpr && Math.abs(Number(p.dpr) - 1) > 0.001) dispMetaParts.push(String(p.dpr) + 'x');
-    if (p.window_size && p.window_size !== 'maximized') dispMetaParts.push(p.window_size);
+    if (p.window_size && p.window_size !== 'maximized') {
+      const effWs = p.effective_window_size || p.window_size;
+      dispMetaParts.push(p.window_clamped ? (effWs + ' (已适配)') : effWs);
+    }
+    if (p.media_device_mode && p.media_device_mode !== 'fake') {
+      dispMetaParts.push(p.media_device_mode === 'none' ? '禁外设' : '真外设');
+    }
     const dispMetaSuffix = dispMetaParts.length ? (' · ' + dispMetaParts.join(' · ')) : '';
 
     return (
@@ -7471,11 +7677,61 @@ function setPlatformValue(val) {
   document.getElementById('fPlatformLabel').textContent = opt ? opt.label : clean;
 }
 
+function getDprOptions() {
+  const ds = state.desktop_screen || { width: 1920, height: 1080, taskbar_height: 40 };
+  const bw = Number(ds.width) || 1920;
+  const bh = Number(ds.height) || 1080;
+  return DPR_BASE_OPTIONS.map(o => {
+    const d = Number(o.value);
+    const sw = Math.round(bw / d);
+    const sh = Math.round(bh / d);
+    return { value: o.value, label: Number(d).toFixed(d === 1 ? 1 : (d === 1.5 ? 1 : 2)) + 'x · ' + sw + '×' + sh, sub: o.sub };
+  });
+}
+
+function updateDisplayHint() {
+  const hint = document.getElementById('displayHint');
+  if (!hint) return;
+  const ds = state.desktop_screen || { width: 1920, height: 1080, taskbar_height: 40 };
+  const bw = Number(ds.width) || 1920;
+  const bh = Number(ds.height) || 1080;
+  const tbh = Number(ds.taskbar_height != null ? ds.taskbar_height : 40);
+  const dpr = Number(document.getElementById('fDpr').value || '1') || 1;
+  const scrW = Math.round(bw / dpr);
+  const scrH = Math.round(bh / dpr);
+  const workW = Math.round(bw / dpr);
+  const workH = Math.round(Math.max(480, bh - tbh) / dpr);
+  const rawWs = (document.getElementById('fWinSize').value || '').trim().toLowerCase();
+  const m = rawWs.match(/^(\d{3,4})\s*[x,*]\s*(\d{3,4})$/);
+  if (m) {
+    const rw = Number(m[1]), rh = Number(m[2]);
+    const ew = Math.min(rw, workW), eh = Math.min(rh, workH);
+    if (ew !== rw || eh !== rh) {
+      hint.textContent = '屏幕 ' + scrW + '×' + scrH + ' (可用 ' + workW + '×' + workH + ')：请求窗口 ' + rw + '×' + rh + ' 超出可用区，实际将以 ' + ew + '×' + eh + ' 启动';
+      hint.style.color = 'var(--amber)';
+      return;
+    }
+    hint.textContent = '屏幕 ' + scrW + '×' + scrH + ' (可用 ' + workW + '×' + workH + ') · 实际窗口 ' + ew + '×' + eh + '（原生缩放，0 JS 钩子）';
+    hint.style.color = '';
+    return;
+  }
+  hint.textContent = '屏幕 ' + scrW + '×' + scrH + ' (可用 ' + workW + '×' + workH + ') · 最大化满屏启动（原生缩放，0 JS 钩子）';
+  hint.style.color = '';
+}
+
 function setDprValue(val) {
   const num = Number(val);
-  const opt = DPR_OPTIONS.find(o => Math.abs(Number(o.value) - num) < 0.001) || DPR_OPTIONS[0];
+  const opts = getDprOptions();
+  const opt = opts.find(o => Math.abs(Number(o.value) - num) < 0.001) || opts[0];
   document.getElementById('fDpr').value = opt.value;
   document.getElementById('fDprLabel').textContent = opt.label;
+  updateDisplayHint();
+}
+
+function setMediaModeValue(val) {
+  const opt = MEDIA_MODE_OPTIONS.find(o => o.value === val) || MEDIA_MODE_OPTIONS[0];
+  document.getElementById('fMediaMode').value = opt.value;
+  document.getElementById('fMediaModeLabel').textContent = opt.label;
 }
 
 function setDefRouteValue(val) {
@@ -7490,6 +7746,7 @@ function getPopAnchor(kind) {
   if (kind === 'winsize') return document.getElementById('comboWinSize');
   if (kind === 'platform') return document.getElementById('fPlatformBtn');
   if (kind === 'dpr') return document.getElementById('fDprBtn');
+  if (kind === 'media') return document.getElementById('fMediaModeBtn');
   if (kind === 'route') return document.getElementById('defRouteBtn');
   return null;
 }
@@ -7497,7 +7754,7 @@ function getPopAnchor(kind) {
 function closePopMenu() {
   const menu = document.getElementById('fpPopMenu');
   if (menu) menu.classList.remove('open');
-  ['comboLang', 'comboTz', 'comboWinSize', 'fPlatformBtn', 'fDprBtn', 'defRouteBtn'].forEach(id => {
+  ['comboLang', 'comboTz', 'comboWinSize', 'fPlatformBtn', 'fDprBtn', 'fMediaModeBtn', 'defRouteBtn'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.remove('open');
   });
@@ -7528,7 +7785,7 @@ function renderPopMenu(kind, items, currentVal, monoVal, minW, alignRight) {
   const anchor = getPopAnchor(kind);
   if (!anchor) return;
   closeRowMenu();
-  ['comboLang', 'comboTz', 'comboWinSize', 'fPlatformBtn', 'fDprBtn', 'defRouteBtn'].forEach(id => {
+  ['comboLang', 'comboTz', 'comboWinSize', 'fPlatformBtn', 'fDprBtn', 'fMediaModeBtn', 'defRouteBtn'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.classList.toggle('open', el === anchor);
   });
@@ -7586,10 +7843,13 @@ function selectPopItem(idx) {
     document.getElementById('fTz').value = it.value;
   } else if (kind === 'winsize') {
     document.getElementById('fWinSize').value = it.value;
+    updateDisplayHint();
   } else if (kind === 'platform') {
     setPlatformValue(it.value);
   } else if (kind === 'dpr') {
     setDprValue(it.value);
+  } else if (kind === 'media') {
+    setMediaModeValue(it.value);
   } else if (kind === 'route') {
     setDefRouteValue(it.value);
   }
@@ -7638,7 +7898,10 @@ function toggleSelectMenu(ev, kind) {
     renderPopMenu('platform', PLATFORM_OPTIONS, cur, false, 190, false);
   } else if (kind === 'dpr') {
     const cur = document.getElementById('fDpr').value || '1';
-    renderPopMenu('dpr', DPR_OPTIONS, cur, false, 232, false);
+    renderPopMenu('dpr', getDprOptions(), cur, false, 232, false);
+  } else if (kind === 'media') {
+    const cur = document.getElementById('fMediaMode').value || 'fake';
+    renderPopMenu('media', MEDIA_MODE_OPTIONS, cur, false, 310, false);
   } else if (kind === 'route') {
     if (!routeOptions.length) return;
     const cur = document.getElementById('defRouteSelect').value || '';
@@ -7802,8 +8065,9 @@ function openEditor(id) {
     rollSeed();
     document.getElementById('fLang').value = 'en-US';
     document.getElementById('fTz').value = 'UTC';
-    setDprValue(1);
     document.getElementById('fWinSize').value = 'maximized';
+    setDprValue(1);
+    setMediaModeValue('fake');
     document.getElementById('fProxy').value = '';
     document.getElementById('fAgent').checked = false;
     document.getElementById('fAutoStart').checked = false;
@@ -7820,8 +8084,9 @@ function openEditor(id) {
     document.getElementById('fSeed').value = p.seed;
     document.getElementById('fLang').value = p.lang || 'en-US';
     document.getElementById('fTz').value = p.timezone || 'UTC';
-    setDprValue(p.dpr || 1);
     document.getElementById('fWinSize').value = p.window_size || 'maximized';
+    setDprValue(p.dpr || 1);
+    setMediaModeValue(p.media_device_mode || 'fake');
     document.getElementById('fProxy').value = p.proxy_masked || '';
     document.getElementById('fAgent').checked = !!p.agent_enabled;
     document.getElementById('fAutoStart').checked = !!p.auto_start;
@@ -7884,6 +8149,7 @@ async function submitEditor(ev) {
     timezone: document.getElementById('fTz').value.trim(),
     dpr: Number(document.getElementById('fDpr').value || '1'),
     window_size: document.getElementById('fWinSize').value.trim() || 'maximized',
+    media_device_mode: document.getElementById('fMediaMode').value || 'fake',
     tags: editingTags.slice(),
     agent_enabled: document.getElementById('fAgent').checked,
     auto_start: document.getElementById('fAutoStart').checked
@@ -8512,7 +8778,7 @@ class AsyncHTTPServer:
                     raise RateLimitError(f"登录尝试过于频繁，请 {retry_after} 秒后重试", retry_after=retry_after)
                 payload = self._parse_json_body(raw_body)
                 pw_in = payload.get("password")
-                if not isinstance(pw_in, str) or not self.mgr.verify_admin_password(pw_in):
+                if not isinstance(pw_in, str) or not await asyncio.to_thread(self.mgr.verify_admin_password, pw_in):
                     self.mgr.record_login_failure(client_key)
                     raise UnauthorizedError("管理员登录失败，凭据无效", "AUTH_FAILED")
                 self.mgr.clear_login_failures(client_key)

@@ -3393,7 +3393,7 @@ async def test_v212_dpr_window_size_media_device_and_macos_font_rejection() -> N
         assert fm.normalize_window_size(None) == "maximized"
         assert fm.normalize_window_size("1440X900", strict=True) == "1440x900"
         assert fm.normalize_window_size("1366,768", strict=True) == "1366x768"
-        for bad_ws in ("500x400", "2560x1440", "1440x2000", "not-a-size"):
+        for bad_ws in ("500x400", "4000x3000", "1440x2500", "not-a-size"):
             with pytest.raises(ValueError):
                 fm.normalize_window_size(bad_ws, strict=True)
 
@@ -3465,8 +3465,109 @@ async def test_v212_dpr_window_size_media_device_and_macos_font_rejection() -> N
                 ui_html = await r_ui.text()
                 assert 'id="fDprBtn"' in ui_html
                 assert 'id="fWinSize"' in ui_html
-                assert "DPR_OPTIONS" in ui_html
+                assert 'id="fMediaModeBtn"' in ui_html
+                assert "DPR_BASE_OPTIONS" in ui_html
+                assert "MEDIA_MODE_OPTIONS" in ui_html
                 assert "WINSIZE_OPTIONS" in ui_html
+
+
+@_async_test
+async def test_v213_locale_fallback_dynamic_screen_clamping_and_media_device_modes() -> None:
+    """Verify v2.0.13 fixes for GPT P2-1 (locale fallback), P2-2 (SCREEN_SIZE & clamping feedback), and P2-3 (media_device_mode)."""
+    async with ClusterTestEnv() as env:
+        fm = env.fp_manager
+
+        # 1) P2-1: Installed glibc locale -> LC_ALL set; missing exotic locale -> C.UTF-8 CTYPE & no invalid LC_ALL
+        fake_installed = {fm._norm_locale_key("C"), fm._norm_locale_key("C.UTF-8"), fm._norm_locale_key("zh_CN.UTF-8")}
+        with mock.patch.object(fm, "_get_installed_glibc_locales", return_value=fake_installed):
+            env_zh, rm_zh = fm.build_child_locale_env("zh-CN")
+            assert rm_zh is False and env_zh["LANG"] == "zh_CN.UTF-8" and env_zh["LC_ALL"] == "zh_CN.UTF-8"
+            env_sv, rm_sv = fm.build_child_locale_env("sv-SE")
+            assert rm_sv is True and env_sv["LANG"] == "sv_SE.UTF-8" and env_sv["LC_CTYPE"] == "C.UTF-8"
+            assert "LC_ALL" not in env_sv
+
+        # 2) P2-2: Dynamic SCREEN_SIZE & DPR clamping calculation + explicit API feedback
+        g1 = fm.compute_effective_display(1.5, "1366x768", screen_wh=(1920, 1080))
+        assert g1["effective_screen"] == "1280x720"
+        assert g1["effective_work_area"] == "1280x693"
+        assert g1["effective_window_size"] == "1280x693"
+        assert g1["window_clamped"] is True
+        assert g1["win_rect"][:2] == (1280, 693)
+
+        g2 = fm.compute_effective_display(1.0, "1440x900", screen_wh=(1280, 720))
+        assert g2["effective_screen"] == "1280x720"
+        assert g2["effective_work_area"] == "1280x680"
+        assert g2["effective_window_size"] == "1280x680"
+        assert g2["window_clamped"] is True
+        assert g2["win_rect"] == (1280, 680, 0, 0)
+
+        # 3) P2-2 & P2-3 end-to-end via API with custom SCREEN_SIZE + media_device_mode (none / real / fake)
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin_sess:
+            csrf = await env.admin_login(admin_sess)
+            hdr = {"X-CSRF-Token": csrf}
+
+            with mock.patch.dict(os.environ, {"SCREEN_SIZE": "1280,720"}):
+                async with admin_sess.post(
+                    f"{env.mgr_base}/api/profiles",
+                    json={
+                        "name": "SmallScreen NoneMedia",
+                        "platform": "windows",
+                        "lang": "zh-CN",
+                        "timezone": "Asia/Shanghai",
+                        "dpr": 1.0,
+                        "window_size": "1440x900",
+                        "media_device_mode": "none",
+                        "start_now": True,
+                    },
+                    headers=hdr,
+                ) as r_c1:
+                    assert r_c1.status == 201, await r_c1.text()
+                    p1 = (await r_c1.json())["profile"]
+                    assert p1["effective_screen"] == "1280x720"
+                    assert p1["effective_work_area"] == "1280x680"
+                    assert p1["effective_window_size"] == "1280x680"
+                    assert p1["window_clamped"] is True
+                    assert p1["media_device_mode"] == "none"
+                    inst1 = env.chromes[int(p1["cdp_port"])]
+                    assert "--window-size=1280,680" in inst1.cmd_args
+                    assert "--use-fake-device-for-media-stream" not in inst1.cmd_args
+                    prefs1 = json.loads((Path(p1["user_data_dir"]) / "Default" / "Preferences").read_text(encoding="utf-8"))
+                    cvals1 = prefs1["profile"]["default_content_setting_values"]
+                    assert cvals1["media_stream_mic"] == 2 and cvals1["media_stream_camera"] == 2
+
+                # GET /api/profiles includes desktop_screen matching SCREEN_SIZE
+                async with admin_sess.get(f"{env.mgr_base}/api/profiles") as r_list:
+                    assert r_list.status == 200
+                    ldata = await r_list.json()
+                    assert ldata["desktop_screen"]["width"] == 1280 and ldata["desktop_screen"]["height"] == 720
+
+                # Switching media_device_mode to real flags needs_restart and clears mic/cam block after restart
+                async with admin_sess.patch(
+                    f"{env.mgr_base}/api/profiles/{p1['id']}",
+                    json={"media_device_mode": "real"},
+                    headers=hdr,
+                ) as r_p:
+                    assert r_p.status == 200
+                    p_upd = (await r_p.json())["profile"]
+                    assert p_upd["media_device_mode"] == "real"
+                    assert p_upd["needs_restart"] is True
+
+                async with admin_sess.post(f"{env.mgr_base}/api/profiles/{p1['id']}/restart", json={}, headers=hdr) as r_rs:
+                    assert r_rs.status == 200
+                    inst2 = env.chromes[int(p1["cdp_port"])]
+                    assert "--use-fake-device-for-media-stream" not in inst2.cmd_args
+                    prefs2 = json.loads((Path(p1["user_data_dir"]) / "Default" / "Preferences").read_text(encoding="utf-8"))
+                    cvals2 = prefs2["profile"].get("default_content_setting_values", {})
+                    assert "media_stream_mic" not in cvals2 and "media_stream_camera" not in cvals2
+
+                # Invalid media_device_mode -> 400
+                async with admin_sess.patch(
+                    f"{env.mgr_base}/api/profiles/{p1['id']}",
+                    json={"media_device_mode": "invalid_mode"},
+                    headers=hdr,
+                ) as r_bad:
+                    assert r_bad.status == 400
 
 
 if __name__ == "__main__":

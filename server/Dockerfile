@@ -75,6 +75,24 @@ RUN set -eux \
     && rm -f /tmp/sing-box.tar.gz \
     && /usr/local/bin/sing-box version
 
+RUN apt-get update && apt-get install -y --no-install-recommends locales \
+    && printf '%s\n' \
+       'en_US.UTF-8 UTF-8' \
+       'en_GB.UTF-8 UTF-8' \
+       'zh_CN.UTF-8 UTF-8' \
+       'zh_TW.UTF-8 UTF-8' \
+       'zh_HK.UTF-8 UTF-8' \
+       'ja_JP.UTF-8 UTF-8' \
+       'ko_KR.UTF-8 UTF-8' \
+       'de_DE.UTF-8 UTF-8' \
+       'fr_FR.UTF-8 UTF-8' \
+       'es_ES.UTF-8 UTF-8' \
+       'pt_BR.UTF-8 UTF-8' \
+       'ru_RU.UTF-8 UTF-8' \
+       >> /etc/locale.gen \
+    && locale-gen \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY fp_manager.py /usr/local/bin/fp_manager.py
 COPY fp_decor.py /usr/local/bin/fp_decor.py
