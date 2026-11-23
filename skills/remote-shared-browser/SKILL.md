@@ -5,7 +5,7 @@ description: Coordinate, inspect, and operate isolated multi-workspace enterpris
 
 # Remote Shared Multi-Workspace Enterprise Browser (`fp_browser` v2)
 
-The AI agent shares persistent, isolated Chrome workspaces (`env-01`, `env-02`, ...) with the human operator on a shared remote desktop (accessible via Web noVNC or RDP, with workspace configuration managed through the built-in multi-workspace console). Each workspace maintains its own isolated profile directory, cookies, storage, language, timezone, and optional proxy configuration, visually distinguished on the shared desktop by a color-coded window border and top status capsule.
+The AI agent shares persistent, isolated Chrome workspaces (`env-01`, `env-02`, ...) with the human operator on a shared remote desktop (accessible via Web noVNC or RDP, with workspace configuration managed through the built-in multi-workspace console). Each workspace maintains its own isolated profile directory, cookies, storage, tags, OS font/locale profile, DPR/window geometry, timezone, and optional proxy configuration, visually distinguished on the shared desktop by a color-coded window border and top status capsule.
 
 ## Configuration
 
@@ -19,8 +19,8 @@ Always prefer the **`fp_browser` MCP tools** (registered in Hermes as `mcp__fp_b
 
 | MCP Tool Name | Hermes Tool Name | Purpose |
 | :--- | :--- | :--- |
-| `fp_list_envs` | `mcp__fp_browser__fp_list_envs` | List authorized workspaces, border colors, running state, `availability`, lease status, and handoff state. |
-| `fp_claim_env` | `mcp__fp_browser__fp_claim_env` | Claim an exclusive workspace lease (`env_id` or `"auto"`) and start the workspace in the background without stealing desktop focus. |
+| `fp_list_envs` | `mcp__fp_browser__fp_list_envs` | List authorized workspaces, `tags`, border colors, running state, `availability`, active tab summary, lease status, and handoff state. Accepts optional `tag` filter (comma-separated for multi-tag AND matching). |
+| `fp_claim_env` | `mcp__fp_browser__fp_claim_env` | Claim an exclusive workspace lease (`env_id` or `"auto"`, optionally filtered by `tags: [...]` when claiming from the pool) and start the workspace in the background without stealing desktop focus. |
 | `fp_observe` | `mcp__fp_browser__fp_observe` | Read-only workspace snapshot returning a 5-line HUD header, `@eN` interactive refs, and optional out-of-band `[N]` visual marks (`mode="som"`). |
 | `fp_act` | `mcp__fp_browser__fp_act` | Execute single or batched native actions (`click`, `type`, `fill`, `press`, `scroll`, `navigate`, `switch_tab`, `back_or_close_popup`) with automatic micro-settle and popup tab following. |
 | `fp_verify_readonly` | `mcp__fp_browser__fp_verify_readonly` | Independent hardware-enforced read-only inspection (`mode="som"`), automatically acquiring and releasing a short-lived `readonly` lease. |
@@ -75,9 +75,9 @@ If an intermediate step triggers a top-level navigation, opens a new `target="_b
 
 ---
 
-## 4. Multi-Agent Coordination Pattern
+## 4. Multi-Agent & Tag-Based Coordination Pattern
 
 When operating across multiple accounts or workspaces concurrently:
-1. **Coordinator**: Call `fp_list_envs()` to check `agent_enabled` and `availability == "free"`, then assign **one distinct `env_id` per worker subagent**.
-2. **Worker**: Call `fp_claim_env(env_id=..., owner=...)` -> `fp_observe` / `fp_act` -> `fp_release_env(env_id=...)` when finished.
+1. **Tag-Aware Discovery**: Call `fp_list_envs()` (or `fp_list_envs(tag="...")` when the user specifies an account group/purpose tag) to inspect `tags`, `agent_enabled`, `active_tab`, and `availability == "free"`, then assign **one distinct `env_id` per worker subagent**.
+2. **Worker Claim**: Call `fp_claim_env(env_id=..., owner=...)` — or `fp_claim_env(env_id="auto", tags=["..."], owner=...)` to atomically claim any free workspace matching required tags -> `fp_observe` / `fp_act` -> `fp_release_env(env_id=...)` when finished.
 3. **Independent Verification**: Call `fp_verify_readonly(env_id=..., mode="som")` to capture an independent, non-intrusive read-only verification snapshot without disturbing desktop focus.
