@@ -366,6 +366,7 @@ NVEOF
   chmod 644 /usr/share/novnc/index.html
 
   cat << 'FPUICSSEOF' > /usr/share/novnc/fp-ui.css
+@charset "UTF-8";
 /* Fingerprint Browser — Minimalist UI theme for noVNC 1.6 */
 :root {
     --fp-sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
@@ -1459,6 +1460,14 @@ from pathlib import Path
 
 p = Path("/usr/share/novnc/vnc.html")
 txt = p.read_text(encoding="utf-8")
+
+# 0. Ensure UTF-8 charset is the very first tag inside <head> (websockify serves
+#    text/html without a charset header, and upstream noVNC vnc.html omits
+#    <meta charset="utf-8">, causing Chinese <title> to flash as mojibake on
+#    first load or hard refresh before fp-sso.js updates document.title)
+txt = re.sub(r"<html\s+lang=\"en\"", "<html lang=\"zh-CN\"", txt, count=1, flags=re.I)
+txt = re.sub(r"[ \t]*<meta\s+charset=[^>]*>\r?\n?", "", txt, flags=re.I)
+txt = re.sub(r"(<head[^>]*>)", "\\1\n    <meta charset=\"utf-8\">", txt, count=1, flags=re.I)
 
 # 1. Replace default title and theme-color
 txt = re.sub(r"<title>.*?</title>", "<title>指纹桌面</title>", txt, count=1, flags=re.S)

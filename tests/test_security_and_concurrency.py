@@ -2917,8 +2917,42 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
                 assert '-desktop "Fingerprint Browser"' in entrypoint_src
                 assert "fp-favicon.svg" in entrypoint_src
                 assert "fp-ui.css" in entrypoint_src
+                assert '@charset "UTF-8";' in entrypoint_src
                 assert "<title>指纹桌面</title>" in entrypoint_src
+                assert '<meta charset=\\"utf-8\\">' in entrypoint_src
                 assert "-SecurityTypes VncAuth" in entrypoint_src
+
+                # Execute the embedded vnc.html patcher twice to verify UTF-8 charset injection & idempotency
+                patch_m = re.search(
+                    r"if \[ -f /usr/share/novnc/vnc\.html \]; then\s+python3 -c '(.*?)'\s+fi",
+                    entrypoint_src,
+                    flags=re.S,
+                )
+                assert patch_m is not None, "vnc.html patcher block missing from entrypoint.sh"
+                with tempfile.TemporaryDirectory() as novnc_td:
+                    fake_vnc = Path(novnc_td) / "vnc.html"
+                    fake_vnc.write_text(
+                        '<!DOCTYPE html>\n'
+                        '<html lang="en" class="noVNC_loading">\n'
+                        '<head>\n'
+                        '    <!-- upstream noVNC header without meta charset -->\n'
+                        '    <title>noVNC</title>\n'
+                        '    <meta name="theme-color" content="#313131">\n'
+                        '    <link rel="stylesheet" href="app/styles/input.css">\n'
+                        '    <script type="module" src="app/error-handler.js"></script>\n'
+                        '</head>\n<body></body>\n</html>\n',
+                        encoding="utf-8",
+                    )
+                    patch_code = patch_m.group(1).replace('"/usr/share/novnc/vnc.html"', repr(str(fake_vnc)))
+                    exec(compile(patch_code, "entrypoint_vnc_patch", "exec"), {})
+                    exec(compile(patch_code, "entrypoint_vnc_patch", "exec"), {})
+                    patched_bytes = fake_vnc.read_bytes()
+                    patched_html = patched_bytes.decode("utf-8")
+                    assert patched_html.count('<meta charset="utf-8">') == 1
+                    charset_pos = patched_bytes.find(b'<meta charset="utf-8">')
+                    title_pos = patched_bytes.find("<title>指纹桌面</title>".encode("utf-8"))
+                    assert 0 <= charset_pos < title_pos and charset_pos < 1024
+                    assert '<html lang="zh-CN" class="noVNC_loading">' in patched_html
 
             # 6) Authenticated session -> SSR zero-flash console + /api/auth/verify 200 + /api/auth/vnc-credential CSRF checks
             jar = aiohttp.CookieJar(unsafe=True)
