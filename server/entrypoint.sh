@@ -348,7 +348,7 @@ FAVEOF
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#18181b">
 <title>指纹桌面</title>
-<link rel="icon" type="image/svg+xml" href="fp-favicon.svg?v=210">
+<link rel="icon" type="image/svg+xml" href="fp-favicon.svg?v=214">
 <style>html,body{margin:0;height:100%;background:#0c0d10;}</style>
 <script>
 try {
@@ -886,8 +886,8 @@ const origShowStatus = UI.showStatus;
 
 const FP_BRAND_TITLE = "指纹桌面";
 const MAX_AUTO_CONNECT_ATTEMPTS = 5;
-const HANDSHAKE_STALL_MS = 6000;
-const OVERALL_CONNECT_TIMEOUT_MS = 15000;
+const HANDSHAKE_STALL_MS = 12000;
+const OVERALL_CONNECT_TIMEOUT_MS = 24000;
 
 const FP_DESKTOP_MARK_SVG =
     '<svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">' +
@@ -906,6 +906,8 @@ const FP_PANEL_ICON_SVG =
 
 let ssoAttemptedRfb = null;
 let ssoFailedOnce = false;
+let prefetchedCredRfb = null;
+let prefetchedCredPromise = null;
 let currentVisualState = "connecting";
 let lastFaviconDot = "";
 let settingTitle = false;
@@ -1130,7 +1132,15 @@ if (document.readyState === "loading") {
     enhanceNoVncDom();
 }
 
+function clearPrefetchedCreds(rfb) {
+    if (!rfb || rfb === prefetchedCredRfb) {
+        prefetchedCredRfb = null;
+        prefetchedCredPromise = null;
+    }
+}
+
 function clearSsoRfbCreds(rfb) {
+    clearPrefetchedCreds(rfb);
     try {
         if (rfb && typeof rfb === "object" && "_rfbCredentials" in rfb) {
             rfb._rfbCredentials = {};
@@ -1255,6 +1265,7 @@ function abortStalledConnect(activeRfb) {
         return;
     }
     clearConnectTimers();
+    clearPrefetchedCreds(activeRfb);
     watchdogAbortingRfb = activeRfb;
     try {
         activeRfb.disconnect();
@@ -1275,6 +1286,7 @@ UI.connect = function fpSsoConnect(event, password) {
         return;
     }
     clearConnectTimers();
+    clearPrefetchedCreds();
     if (event) {
         autoConnectAttempt = 0;
         ssoFailedOnce = false;
@@ -1284,6 +1296,12 @@ UI.connect = function fpSsoConnect(event, password) {
     const res = origConnect.call(UI, event, password);
     const activeRfb = UI.rfb;
     if (activeRfb) {
+        if (!password && !ssoFailedOnce) {
+            prefetchedCredRfb = activeRfb;
+            prefetchedCredPromise = fetchSsoVncPassword().catch(() => null);
+        } else {
+            clearPrefetchedCreds();
+        }
         watchdogTimer = setTimeout(() => {
             watchdogTimer = null;
             if (UI.rfb !== activeRfb || UI.connected || userDisconnected) {
@@ -1306,6 +1324,7 @@ UI.connect = function fpSsoConnect(event, password) {
 UI.disconnect = function fpSsoDisconnect() {
     userDisconnected = true;
     clearConnectTimers();
+    clearPrefetchedCreds();
     customTransitionMsg = "";
     return origDisconnect.call(UI);
 };
@@ -1313,6 +1332,7 @@ UI.disconnect = function fpSsoDisconnect() {
 UI.cancelReconnect = function fpSsoCancelReconnect() {
     userDisconnected = true;
     clearConnectTimers();
+    clearPrefetchedCreds();
     customTransitionMsg = "";
     return origCancelReconnect.call(UI);
 };
@@ -1345,11 +1365,17 @@ UI.credentials = async function fpSsoCredentials(e) {
     const wantsPasswordOnly = types.includes("password") && !types.includes("username");
 
     if (!activeRfb || !wantsPasswordOnly || ssoFailedOnce || ssoAttemptedRfb === activeRfb) {
+        clearPrefetchedCreds(activeRfb);
         return origCredentials.call(UI, e);
     }
 
     ssoAttemptedRfb = activeRfb;
-    let pw = await fetchSsoVncPassword();
+    const inflight = (prefetchedCredRfb === activeRfb) ? prefetchedCredPromise : null;
+    clearPrefetchedCreds(activeRfb);
+    let pw = inflight ? await inflight : null;
+    if (!pw && UI.rfb === activeRfb) {
+        pw = await fetchSsoVncPassword();
+    }
     if (pw && UI.rfb === activeRfb) {
         try {
             activeRfb.sendCredentials({ password: pw });
@@ -1492,22 +1518,48 @@ txt = re.sub(
     txt,
     flags=re.I,
 )
-favicon_tag = "    <link id=\"fpFavicon\" rel=\"icon\" type=\"image/svg+xml\" href=\"fp-favicon.svg?v=210\">\n"
+favicon_tag = "    <link id=\"fpFavicon\" rel=\"icon\" type=\"image/svg+xml\" href=\"fp-favicon.svg?v=214\">\n"
 txt = txt.replace("<title>指纹桌面</title>", "<title>指纹桌面</title>\n" + favicon_tag.rstrip("\n"), 1)
 
 # 3. Inject modern UI stylesheet right after input.css
 txt = re.sub(r"[ \t]*<link\s+[^>]*href=\"fp-ui\.css[^\"]*\"[^>]*>\r?\n?", "", txt, flags=re.I)
 css_needle = "<link rel=\"stylesheet\" href=\"app/styles/input.css\">"
-css_tag = "    <link rel=\"stylesheet\" href=\"fp-ui.css?v=210\">"
+css_tag = "    <link rel=\"stylesheet\" href=\"fp-ui.css?v=214\">"
 if css_needle in txt:
     txt = txt.replace(css_needle, css_needle + "\n" + css_tag, 1)
 elif "</head>" in txt:
     txt = txt.replace("</head>", css_tag + "\n</head>", 1)
 
-# 4. Inject fp-sso.js module with version cache-buster
+# 4. Inject idempotent modulepreload hints for noVNC ES modules AFTER title & stylesheets
+txt = re.sub(
+    r"[ \t]*<link\s+[^>]*data-fp-preload=\"1\"[^>]*>\r?\n?",
+    "",
+    txt,
+    flags=re.I,
+)
+preload_tags = []
+novnc_root = p.parent
+for sub in ("app", "core", "vendor"):
+    sub_dir = novnc_root / sub
+    if sub_dir.is_dir():
+        for js_file in sorted(sub_dir.rglob("*.js")):
+            if not js_file.is_file():
+                continue
+            rel_path = js_file.relative_to(novnc_root).as_posix()
+            preload_tags.append(
+                "    <link rel=\"modulepreload\" data-fp-preload=\"1\" href=\"" + rel_path + "\">"
+            )
+if preload_tags:
+    preload_block = "\n".join(preload_tags)
+    if css_tag in txt:
+        txt = txt.replace(css_tag, css_tag + "\n" + preload_block, 1)
+    elif "</head>" in txt:
+        txt = txt.replace("</head>", preload_block + "\n</head>", 1)
+
+# 5. Inject fp-sso.js module with version cache-buster
 txt = re.sub(r"[ \t]*<script\s+[^>]*src=\"fp-sso\.js[^\"]*\"[^>]*></script>\r?\n?", "", txt, flags=re.I)
 js_needle = "src=\"app/error-handler.js\"></script>"
-js_tag = "    <script type=\"module\" src=\"fp-sso.js?v=210\"></script>"
+js_tag = "    <script type=\"module\" src=\"fp-sso.js?v=214\"></script>"
 if js_needle in txt:
     txt = txt.replace(js_needle, js_needle + "\n" + js_tag, 1)
 elif "</head>" in txt:

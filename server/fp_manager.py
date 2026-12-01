@@ -76,6 +76,9 @@ DEFAULT_DPR = 1.0
 DEFAULT_WINDOW_SIZE = "maximized"
 ALLOWED_MEDIA_DEVICE_MODES = ("fake", "none", "real")
 DEFAULT_MEDIA_DEVICE_MODE = "fake"
+FP_DISABLE_SPOOFING = "canvas,clientrects"
+FP_DEVICE_MEMORY_GB = 8
+FP_HARDWARE_CONCURRENCY_CHOICES = (4, 8, 12, 16)
 TASKBAR_HEIGHT_PX = max(0, int(os.environ.get("FP_TASKBAR_HEIGHT", "40")))
 WINDOW_SIZE_RE = re.compile(r"^(\d{3,4})\s*[xX,*]\s*(\d{3,4})$")
 ALLOWED_PROXY_SCHEMES = {
@@ -1726,6 +1729,17 @@ def parse_window_size(raw: object) -> tuple[int, int] | None:
     return int(w_s), int(h_s)
 
 
+def derive_hardware_concurrency(seed: object) -> int:
+    """Derive a deterministic, realistic consumer CPU core count from the profile seed."""
+    try:
+        seed_int = int(seed)
+    except (TypeError, ValueError):
+        seed_int = DEFAULT_SEED
+    digest = hashlib.sha256(f"fp-hc:{seed_int}".encode("ascii")).digest()
+    idx = int.from_bytes(digest[:4], "big") % len(FP_HARDWARE_CONCURRENCY_CHOICES)
+    return FP_HARDWARE_CONCURRENCY_CHOICES[idx]
+
+
 def compute_effective_display(
     dpr: object,
     window_size: object,
@@ -2991,6 +3005,7 @@ class FingerprintManager:
         eff_win_size = normalize_window_size(prof_snap.get("window_size"))
         eff_media_mode = normalize_media_device_mode(prof_snap.get("media_device_mode"))
         disp_geom = compute_effective_display(eff_dpr, eff_win_size)
+        eff_hc = derive_hardware_concurrency(prof_snap["seed"])
 
         cmd = [
             CHROME_BIN,
@@ -2999,6 +3014,9 @@ class FingerprintManager:
             f"--fingerprint={prof_snap['seed']}",
             f"--fingerprint-platform={prof_snap['platform']}",
             "--fingerprint-brand=Chrome",
+            f"--disable-spoofing={FP_DISABLE_SPOOFING}",
+            f"--fingerprint-memory={FP_DEVICE_MEMORY_GB}",
+            f"--fingerprint-hardware-concurrency={eff_hc}",
             f"--lang={primary_lang}",
             f"--accept-lang={accept_langs}",
             f"--timezone={prof_snap['timezone']}",
@@ -3014,7 +3032,6 @@ class FingerprintManager:
             f"--user-data-dir={prof_snap['user_data_dir']}",
             "--no-first-run",
             "--no-default-browser-check",
-            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
         ]
         if eff_media_mode == "fake":
             cmd.append("--use-fake-device-for-media-stream")
@@ -3029,6 +3046,7 @@ class FingerprintManager:
         if relay is not None:
             cmd.append(f"--proxy-server=http://127.0.0.1:{relay_port}")
             cmd.append("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE ::1")
+            cmd.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
         cmd.append("about:blank")
 
         proc: asyncio.subprocess.Process | None = None

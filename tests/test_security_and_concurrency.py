@@ -2922,37 +2922,107 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
                 assert '<meta charset=\\"utf-8\\">' in entrypoint_src
                 assert "-SecurityTypes VncAuth" in entrypoint_src
 
-                # Execute the embedded vnc.html patcher twice to verify UTF-8 charset injection & idempotency
+                # Execute the embedded vnc.html patcher twice (empty dirs & populated dirs) to verify UTF-8 charset, modulepreload, ?v=214, and byte-identical idempotency
+                assert 'href="fp-favicon.svg?v=214"' in entrypoint_src
+                assert 'href=\\"fp-favicon.svg?v=214\\"' in entrypoint_src
+                assert 'href=\\"fp-ui.css?v=214\\"' in entrypoint_src
+                assert 'src=\\"fp-sso.js?v=214\\"' in entrypoint_src
+                assert "?v=210" not in entrypoint_src
+
                 patch_m = re.search(
                     r"if \[ -f /usr/share/novnc/vnc\.html \]; then\s+python3 -c '(.*?)'\s+fi",
                     entrypoint_src,
                     flags=re.S,
                 )
                 assert patch_m is not None, "vnc.html patcher block missing from entrypoint.sh"
+                sample_vnc_html = (
+                    '<!DOCTYPE html>\n'
+                    '<html lang="en" class="noVNC_loading">\n'
+                    '<head>\n'
+                    '    <!-- upstream noVNC header without meta charset -->\n'
+                    '    <title>noVNC</title>\n'
+                    '    <meta name="theme-color" content="#313131">\n'
+                    '    <link rel="stylesheet" href="app/styles/input.css">\n'
+                    '    <script type="module" src="app/error-handler.js"></script>\n'
+                    '</head>\n<body></body>\n</html>\n'
+                )
+                # 5a) Empty/missing {app,core,vendor} dirs -> clean patch with zero modulepreload tags & byte-identical 2nd run
                 with tempfile.TemporaryDirectory() as novnc_td:
                     fake_vnc = Path(novnc_td) / "vnc.html"
-                    fake_vnc.write_text(
-                        '<!DOCTYPE html>\n'
-                        '<html lang="en" class="noVNC_loading">\n'
-                        '<head>\n'
-                        '    <!-- upstream noVNC header without meta charset -->\n'
-                        '    <title>noVNC</title>\n'
-                        '    <meta name="theme-color" content="#313131">\n'
-                        '    <link rel="stylesheet" href="app/styles/input.css">\n'
-                        '    <script type="module" src="app/error-handler.js"></script>\n'
-                        '</head>\n<body></body>\n</html>\n',
-                        encoding="utf-8",
-                    )
+                    fake_vnc.write_text(sample_vnc_html, encoding="utf-8")
                     patch_code = patch_m.group(1).replace('"/usr/share/novnc/vnc.html"', repr(str(fake_vnc)))
                     exec(compile(patch_code, "entrypoint_vnc_patch", "exec"), {})
+                    first_empty_bytes = fake_vnc.read_bytes()
                     exec(compile(patch_code, "entrypoint_vnc_patch", "exec"), {})
                     patched_bytes = fake_vnc.read_bytes()
+                    assert patched_bytes == first_empty_bytes
                     patched_html = patched_bytes.decode("utf-8")
                     assert patched_html.count('<meta charset="utf-8">') == 1
+                    assert re.search(r'<head>\s*<meta charset="utf-8">', patched_html) is not None
                     charset_pos = patched_bytes.find(b'<meta charset="utf-8">')
                     title_pos = patched_bytes.find("<title>指纹桌面</title>".encode("utf-8"))
                     assert 0 <= charset_pos < title_pos and charset_pos < 1024
                     assert '<html lang="zh-CN" class="noVNC_loading">' in patched_html
+                    assert 'data-fp-preload="1"' not in patched_html
+                    assert 'href="fp-favicon.svg?v=214"' in patched_html
+                    assert 'href="fp-ui.css?v=214"' in patched_html
+                    assert 'src="fp-sso.js?v=214"' in patched_html
+
+                # 5b) Populated {app,core,vendor} dirs with nested .js, non-JS files, and a *.js directory
+                with tempfile.TemporaryDirectory() as novnc_pop_td:
+                    pop_root = Path(novnc_pop_td)
+                    pop_vnc = pop_root / "vnc.html"
+                    pop_vnc.write_text(sample_vnc_html, encoding="utf-8")
+                    for rel_f in (
+                        "app/ui.js",
+                        "app/nested/helper.js",
+                        "core/rfb.js",
+                        "vendor/pako/lib/inflate.js",
+                        "app/styles/input.css",
+                        "core/config.json",
+                        "vendor/readme.txt",
+                    ):
+                        fp = pop_root / rel_f
+                        fp.parent.mkdir(parents=True, exist_ok=True)
+                        fp.write_text("// stub\n", encoding="utf-8")
+                    # Directory literally named *.js must be excluded by is_file() guard
+                    (pop_root / "app" / "fake-dir.js").mkdir(parents=True, exist_ok=True)
+
+                    pop_patch_code = patch_m.group(1).replace('"/usr/share/novnc/vnc.html"', repr(str(pop_vnc)))
+                    exec(compile(pop_patch_code, "entrypoint_vnc_patch_pop", "exec"), {})
+                    first_pop_bytes = pop_vnc.read_bytes()
+                    exec(compile(pop_patch_code, "entrypoint_vnc_patch_pop", "exec"), {})
+                    second_pop_bytes = pop_vnc.read_bytes()
+                    assert second_pop_bytes == first_pop_bytes
+
+                    pop_html = second_pop_bytes.decode("utf-8")
+                    assert pop_html.count('<meta charset="utf-8">') == 1
+                    assert re.search(r'<head>\s*<meta charset="utf-8">', pop_html) is not None
+                    pop_charset_pos = second_pop_bytes.find(b'<meta charset="utf-8">')
+                    pop_title_pos = second_pop_bytes.find("<title>指纹桌面</title>".encode("utf-8"))
+                    assert 0 <= pop_charset_pos < pop_title_pos and pop_charset_pos < 1024
+
+                    preload_hrefs = re.findall(
+                        r'<link rel="modulepreload" data-fp-preload="1" href="([^"]+)">',
+                        pop_html,
+                    )
+                    assert preload_hrefs == [
+                        "app/nested/helper.js",
+                        "app/ui.js",
+                        "core/rfb.js",
+                        "vendor/pako/lib/inflate.js",
+                    ]
+                    assert "app/fake-dir.js" not in preload_hrefs
+                    assert "app/styles/input.css" not in preload_hrefs
+                    assert "core/config.json" not in preload_hrefs
+                    assert "vendor/readme.txt" not in preload_hrefs
+
+                    css_pos = pop_html.index('href="fp-ui.css?v=214"')
+                    first_preload_pos = pop_html.index('data-fp-preload="1"')
+                    last_preload_pos = pop_html.rindex('data-fp-preload="1"')
+                    sso_pos = pop_html.index('src="fp-sso.js?v=214"')
+                    assert css_pos < first_preload_pos <= last_preload_pos < sso_pos
+                    assert 'href="fp-favicon.svg?v=214"' in pop_html
 
             # 6) Authenticated session -> SSR zero-flash console + /api/auth/verify 200 + /api/auth/vnc-credential CSRF checks
             jar = aiohttp.CookieJar(unsafe=True)
@@ -3606,6 +3676,145 @@ async def test_v213_locale_fallback_dynamic_screen_clamping_and_media_device_mod
                     headers=hdr,
                 ) as r_bad:
                     assert r_bad.status == 400
+
+
+@_async_test
+async def test_v214_chromium_compatibility_flags_and_conditional_webrtc() -> None:
+    """Verify safe Chromium 150 compatibility flags (disable-spoofing canvas/clientrects, memory=8, seed-derived hc, proxy-only WebRTC UDP policy)."""
+    async with ClusterTestEnv() as env:
+        fm = env.fp_manager
+
+        # 1) Deterministic seed-derived hardware concurrency in (4, 8, 12, 16)
+        allowed_hc = {4, 8, 12, 16}
+        seen_hc: set[int] = set()
+        for sample_seed in range(1, 40):
+            hc_a = fm.derive_hardware_concurrency(sample_seed)
+            hc_b = fm.derive_hardware_concurrency(sample_seed)
+            assert hc_a == hc_b
+            assert hc_a in allowed_hc
+            seen_hc.add(hc_a)
+        assert seen_hc == allowed_hc
+        assert fm.derive_hardware_concurrency("not-an-int") == fm.derive_hardware_concurrency(fm.DEFAULT_SEED)
+
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin_sess:
+            csrf = await env.admin_login(admin_sess)
+            hdr = {"X-CSRF-Token": csrf}
+
+            # 2) Direct workspace (no proxy): compatibility flags set, WebRTC non-proxied UDP restriction omitted
+            direct_seed = 618392047
+            expected_direct_hc = fm.derive_hardware_concurrency(direct_seed)
+            assert expected_direct_hc in allowed_hc
+            async with admin_sess.post(
+                f"{env.mgr_base}/api/profiles",
+                json={
+                    "name": "Direct Compat Env",
+                    "seed": direct_seed,
+                    "platform": "windows",
+                    "lang": "en-US",
+                    "timezone": "Europe/Madrid",
+                    "proxy": "",
+                    "start_now": True,
+                },
+                headers=hdr,
+            ) as r_direct:
+                assert r_direct.status == 201, await r_direct.text()
+                p_direct = (await r_direct.json())["profile"]
+                direct_port = int(p_direct["cdp_port"])
+                direct_id = p_direct["id"]
+
+            inst_direct = env.chromes[direct_port]
+            assert "--disable-spoofing=canvas,clientrects" in inst_direct.cmd_args
+            assert "--fingerprint-memory=8" in inst_direct.cmd_args
+            assert f"--fingerprint-hardware-concurrency={expected_direct_hc}" in inst_direct.cmd_args
+            assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" not in inst_direct.cmd_args
+            assert not any(a.startswith("--proxy-server=") for a in inst_direct.cmd_args)
+
+            # 3) Proxied workspace: compatibility flags + conditional WebRTC non-proxied UDP restriction enabled
+            proxy_seed = 254425970
+            expected_proxy_hc = fm.derive_hardware_concurrency(proxy_seed)
+            assert expected_proxy_hc in allowed_hc
+            async with admin_sess.post(
+                f"{env.mgr_base}/api/profiles",
+                json={
+                    "name": "Proxy Compat Env",
+                    "seed": proxy_seed,
+                    "platform": "windows",
+                    "lang": "en-US",
+                    "timezone": "America/Los_Angeles",
+                    "proxy": PROXY_A,
+                    "start_now": True,
+                },
+                headers=hdr,
+            ) as r_proxied:
+                assert r_proxied.status == 201, await r_proxied.text()
+                p_proxied = (await r_proxied.json())["profile"]
+                proxied_port = int(p_proxied["cdp_port"])
+                proxied_id = p_proxied["id"]
+
+            inst_proxied = env.chromes[proxied_port]
+            assert "--disable-spoofing=canvas,clientrects" in inst_proxied.cmd_args
+            assert "--fingerprint-memory=8" in inst_proxied.cmd_args
+            assert f"--fingerprint-hardware-concurrency={expected_proxy_hc}" in inst_proxied.cmd_args
+            assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" in inst_proxied.cmd_args
+            assert any(a.startswith("--proxy-server=http://127.0.0.1:") for a in inst_proxied.cmd_args)
+            assert any(a.startswith("--host-resolver-rules=") for a in inst_proxied.cmd_args)
+
+            # 4) Transitions direct -> proxy -> direct toggle the WebRTC policy cleanly on restart
+            async with admin_sess.patch(
+                f"{env.mgr_base}/api/profiles/{direct_id}",
+                json={"proxy": PROXY_B, "apply_immediately": True},
+                headers=hdr,
+            ) as r_to_proxy:
+                assert r_to_proxy.status == 200, await r_to_proxy.text()
+            inst_after_proxy = env.chromes[direct_port]
+            assert "--disable-spoofing=canvas,clientrects" in inst_after_proxy.cmd_args
+            assert "--fingerprint-memory=8" in inst_after_proxy.cmd_args
+            assert f"--fingerprint-hardware-concurrency={expected_direct_hc}" in inst_after_proxy.cmd_args
+            assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" in inst_after_proxy.cmd_args
+
+            async with admin_sess.patch(
+                f"{env.mgr_base}/api/profiles/{direct_id}",
+                json={"proxy": "", "apply_immediately": True},
+                headers=hdr,
+            ) as r_to_direct:
+                assert r_to_direct.status == 200, await r_to_direct.text()
+            inst_after_direct = env.chromes[direct_port]
+            assert "--disable-spoofing=canvas,clientrects" in inst_after_direct.cmd_args
+            assert "--fingerprint-memory=8" in inst_after_direct.cmd_args
+            assert f"--fingerprint-hardware-concurrency={expected_direct_hc}" in inst_after_direct.cmd_args
+            assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" not in inst_after_direct.cmd_args
+
+            # 5) Failed proxy rollbacks (apply_immediately=True) preserve exact WebRTC policy & compatibility flags
+            # 5a) direct -> PROXY_FAIL_FIXED_PORT rolls back to direct WITHOUT WebRTC non-proxied UDP restriction
+            async with admin_sess.patch(
+                f"{env.mgr_base}/api/profiles/{direct_id}",
+                json={"proxy": PROXY_FAIL_FIXED_PORT, "apply_immediately": True},
+                headers=hdr,
+            ) as r_rb_direct:
+                assert r_rb_direct.status >= 500, await r_rb_direct.text()
+                assert "回滚" in str((await r_rb_direct.json()).get("error") or "")
+            inst_rb_direct = env.chromes[direct_port]
+            assert inst_rb_direct.proxy_arg == ""
+            assert "--disable-spoofing=canvas,clientrects" in inst_rb_direct.cmd_args
+            assert "--fingerprint-memory=8" in inst_rb_direct.cmd_args
+            assert f"--fingerprint-hardware-concurrency={expected_direct_hc}" in inst_rb_direct.cmd_args
+            assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" not in inst_rb_direct.cmd_args
+
+            # 5b) proxy -> PROXY_FAIL_FIXED_PORT rolls back to PROXY_A WITH WebRTC non-proxied UDP restriction
+            async with admin_sess.patch(
+                f"{env.mgr_base}/api/profiles/{proxied_id}",
+                json={"proxy": PROXY_FAIL_FIXED_PORT, "apply_immediately": True},
+                headers=hdr,
+            ) as r_rb_proxy:
+                assert r_rb_proxy.status >= 500, await r_rb_proxy.text()
+                assert "回滚" in str((await r_rb_proxy.json()).get("error") or "")
+            inst_rb_proxy = env.chromes[proxied_port]
+            assert inst_rb_proxy.proxy_arg.startswith("http://127.0.0.1:")
+            assert "--disable-spoofing=canvas,clientrects" in inst_rb_proxy.cmd_args
+            assert "--fingerprint-memory=8" in inst_rb_proxy.cmd_args
+            assert f"--fingerprint-hardware-concurrency={expected_proxy_hc}" in inst_rb_proxy.cmd_args
+            assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" in inst_rb_proxy.cmd_args
 
 
 if __name__ == "__main__":

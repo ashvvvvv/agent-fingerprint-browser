@@ -156,7 +156,16 @@ browser.example.com {
         forward_auth 127.0.0.1:9300 {
             uri /api/auth/verify?next={uri}
         }
-        @novnc_static path /app/* /core/* /vendor/* /fp-ui.css /fp-sso.js /fp-favicon.svg
+        @websockify path /websockify /websockify/*
+        handle @websockify {
+            reverse_proxy 127.0.0.1:6081 {
+                flush_interval -1
+                transport http {
+                    keepalive off
+                }
+            }
+        }
+        @novnc_static path /app/* /core/* /vendor/* /fp-ui.css /fp-sso.js /fp-favicon.svg /defaults.json /mandatory.json /package.json
         handle @novnc_static {
             reverse_proxy 127.0.0.1:6081 {
                 @ok status 200
