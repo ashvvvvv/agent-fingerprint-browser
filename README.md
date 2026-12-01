@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/banner.png" width="100%" alt="Agent Fingerprint Browser">
+</p>
+
 # Agent Fingerprint Browser
 
 [![Chromium](https://img.shields.io/badge/fingerprint--chromium-150.0.7871-2563eb?style=flat-square)](https://github.com/adryfish/fingerprint-chromium)
@@ -8,6 +12,18 @@
 一个自托管在 Linux 服务器上的多环境指纹浏览器，主要用来长期维护各种需要环境隔离的账号。
 
 每个工作区有独立的浏览器 Profile、Cookie、指纹参数和代理出口，平时直接通过网页（noVNC）或 RDP 远程桌面登录操作；同时附带一套受控的 CDP 网关和 MCP 工具，方便日常维护账号时让 AI 助手（Hermes、Claude Code、Codex、Cursor 等）帮忙打下手。
+
+---
+
+## 界面预览
+
+**Web 多环境管理台**（工作区列表、标签筛选、OS / 语言 / DPR / 窗口尺寸、脱敏代理状态与每环境独立的 Agent 开关）：
+
+![Web 多环境管理台](docs/assets/screenshot-console.png)
+
+| 多窗口彩色边框远程桌面（Xorg + `fp_decor`） | 内置指纹参数核验页（`/fp-check`） |
+| :---: | :---: |
+| ![多窗口彩色边框远程桌面](docs/assets/screenshot-desktop.png) | ![指纹参数核验页](docs/assets/screenshot-fp-check.png) |
 
 ---
 
@@ -311,6 +327,7 @@ Windows 下将 `command` 替换为 `C:\\Users\\your-user\\.fp-browser-venv\\Scri
 ```text
 .
 ├── .github/workflows/tests.yml          # CI 回归测试工作流
+├── docs/assets/                         # README 海报、社交封面与界面截图
 ├── server/
 │   ├── Dockerfile                       # fp-browser 镜像（Chrome 150 + xrdp H.264 + sing-box + Locales + Fonts）
 │   ├── entrypoint.sh                    # Xorg / xrdp / noVNC / Openbox 启动脚本
