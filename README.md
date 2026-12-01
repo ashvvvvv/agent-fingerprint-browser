@@ -362,9 +362,6 @@ pytest tests/test_security_and_concurrency.py -v
 
 ---
 
-## 使用提醒与协议
+## License
 
-- 不要把 `.env`、真实 `CDP_TOKEN`、密码、代理节点链接或持久化 `profile/` 目录提交到仓库（[`.gitignore`](.gitignore) 已默认忽略）。
-- 客户端向模型返回的输出会自动脱敏网关密钥和原始 `lease_id`。
-- 遇到验证码、2FA 或登录验证时应交给人工在远程桌面处理，不要尝试自动绕过验证机制。
-- 本项目基于 [MIT License](LICENSE) 开源。
+[MIT](LICENSE)
