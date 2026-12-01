@@ -11,6 +11,7 @@
 [![Proxy](https://img.shields.io/badge/sing--box-v1.14.4%20Multi--Protocol-7c3aed?style=flat-square)](#内置多协议独立代理与无损回滚)
 [![Security](https://img.shields.io/badge/Security-Fail--Closed%20%2B%20ReadOnly%20Sandbox-dc2626?style=flat-square)](#纵深安全与合规人工接力)
 [![Tests](https://img.shields.io/badge/Regression%20Tests-20%20Asyncio%20Suites-0f172a?style=flat-square)](#自动化回归测试)
+[![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 
 [为什么需要它](#为什么选择-agent-fingerprint-browser) · [核心亮点](#核心能力全景) · [系统架构](#系统架构) · [5 分钟部署](#5-分钟-docker-compose-快速部署) · [多协议代理](#内置多协议独立代理与无损回滚) · [MCP 接入](#ai-agent--mcp-快速接入) · [API 参考](#受控-cdp-网关-api-参考)
 
@@ -413,6 +414,7 @@ Windows 路径示例：`"command": "C:\\Users\\your-user\\.fp-browser-venv\\Scri
 ├── tests/
 │   └── test_security_and_concurrency.py # 20 项鉴权、代理回滚、指纹隔离与并发竞态回归测试
 ├── .env.example                         # 完整环境变量模板
+├── LICENSE                              # MIT 开源协议
 └── README.md                            # 项目文档
 ```
 
@@ -439,3 +441,9 @@ pytest tests/test_security_and_concurrency.py -v
 1. **凭据零入库**：`.gitignore` 默认排除 `.env`、浏览器持久化 Profile 与备份文件；切勿将真实 `CDP_TOKEN`、管理密码或代理节点明文提交至代码库。
 2. **模型上下文自动脱敏**：`fp_harness_core.py` 内置输出脱敏器，自动剥离含密钥的网关 URL 与原始 `lease_id`，避免在长对话日志中泄露凭据。
 3. **严格遵守合规边界**：本项目定位于企业多工作区日常巡检、数据整理与人机协同运维。遇到人机验证挑战（CAPTCHA / Turnstile 等）、双因素认证（2FA / OTP）、登录态过期或资金/权限等高风险操作时，智能体必须调用 `fp_request_handoff` 交由人类操作员处理，严禁使用自动化手段绕过验证机制。
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。
