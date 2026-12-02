@@ -30,7 +30,7 @@
 ## 主要功能
 
 ### 1. 多账号环境隔离
-- **单容器多开**：基于 [adryfish/fingerprint-chromium](https://github.com/adryfish/fingerprint-chromium)（Chrome 150），由内置的 `fp_manager.py` 在单个容器内管理多个独立浏览器进程（`env-01`、`env-02` ...）。每个环境单独存目录，关掉或重启单个窗口不影响其他账号，Cookie 和登录态持久保留。
+- **单容器多开**：基于 [adryfish/fingerprint-chromium](https://github.com/adryfish/fingerprint-chromium)（Chrome 150）（上游仓库原生存在bug已修复），由内置的 `fp_manager.py` 在单个容器内管理多个独立浏览器进程（`env-01`、`env-02` ...）。每个环境单独存目录，关掉或重启单个窗口不影响其他账号，Cookie 和登录态持久保留。
 - **独立指纹配置**：每个环境可以分别设置指纹 Seed、模拟系统（`windows` / `macos` / `linux`）、语言、时区、DPR 缩放（`1.0` / `1.25` / `1.5`）、窗口尺寸和媒体设备模式（模拟设备 / 无设备 / 真实设备）。
 - **语言与字体隔离**：镜像内置 12 种常用 UTF-8 系统 Locale（遇到未内置的 Locale 会安全回退到 `C.UTF-8`）和 58 族字体，按目标操作系统生成独立的 Fontconfig 配置（比如 macOS 环境会屏蔽 `Calibri`、`Cambria` 等 Windows 特征字体），避免跨系统特征穿帮。
 - **自带指纹核验页**：内置 `/fp-check` 页面，打开即可直接核对当前窗口的 UA、语言、`Intl` 时区、屏幕/窗口尺寸、DPR、WebGL 和媒体设备是否与配置一致。
