@@ -25,6 +25,7 @@ if [ -z "$CDP_TOKEN" ] || [ "$CDP_TOKEN" = "local" ]; then
   echo "ERROR: CDP_TOKEN not set" >&2
   exit 1
 fi
+unset CDP_TOKEN
 
 if [ "$NOVNC_ENABLED" = "1" ]; then
   if [ -z "$VNC_PASSWORD" ]; then
@@ -50,7 +51,7 @@ SCREEN_H=$(echo "$SCREEN_SIZE" | cut -d',' -f2)
 rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 /tmp/.vncpasswd /run/fp-vnc.secret /run/dbus/pid /run/dbus/system_bus_socket
 rm -f /run/xrdp*.pid /var/run/xrdp*.pid /run/xrdp/*.pid /var/run/xrdp/*.pid
 rm -rf /run/xrdp/sockdir
-rm -f /profile/SingletonLock /profile/SingletonCookie /profile/SingletonSocket
+rm -f /profile/SingletonLock /profile/SingletonCookie /profile/SingletonSocket /tmp/fp-panel-profile/Singleton*
 find /profile/_fp_manager/envs -maxdepth 2 -name 'Singleton*' -delete 2>/dev/null || true
 mkdir -p /run/xrdp/sockdir/0 /run/dbus /tmp/runtime-root /tmp/.X11-unix
 chmod 1777 /run/xrdp /run/xrdp/sockdir /run/xrdp/sockdir/0 /tmp/.X11-unix
@@ -82,6 +83,25 @@ ctl.!default {
 }
 ALSAEOF
 
+# Chromium managed isolation policy: block file:// and loopback ports except built-in console/fp-check (:9300)
+mkdir -p /etc/chromium/policies/managed
+cat << 'POLICYEOF' > /etc/chromium/policies/managed/fp-isolation.json
+{
+  "URLBlocklist": [
+    "file://*",
+    "filesystem://*",
+    "127.0.0.1",
+    "localhost",
+    "[::1]",
+    "0.0.0.0"
+  ],
+  "URLAllowlist": [
+    "http://127.0.0.1:9300"
+  ]
+}
+POLICYEOF
+chmod 644 /etc/chromium/policies/managed/fp-isolation.json
+
 # Ensure system D-Bus config exists so Chromium/GLib never spam /run/dbus/system_bus_socket errors
 if [ ! -f /usr/share/dbus-1/system.conf ]; then
   mkdir -p /usr/share/dbus-1
@@ -102,9 +122,10 @@ if [ ! -f /usr/share/dbus-1/system.conf ]; then
 DBUSEOF
 fi
 
-# Start system & session D-Bus cleanly
-dbus-daemon --system --fork >/dev/null 2>&1 || true
-eval "$(dbus-launch --sh-syntax)" >/dev/null 2>&1 || true
+# Start system & session D-Bus cleanly (scrub all secrets from daemon environments)
+env -u ADMIN_PASSWORD -u ADMIN_PW -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN -u VNC_PASSWORD -u VNC_PW -u RDP_PASSWORD -u RDP_PW \
+  dbus-daemon --system --fork >/dev/null 2>&1 || true
+eval "$(env -u ADMIN_PASSWORD -u ADMIN_PW -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN -u VNC_PASSWORD -u VNC_PW -u RDP_PASSWORD -u RDP_PW dbus-launch --sh-syntax)" >/dev/null 2>&1 || true
 
 # Helper to launch or focus the built-in multi-workspace console inside Xorg :99
 cat << 'PANELEOF' > /usr/local/bin/open-fp-panel
@@ -136,11 +157,10 @@ PANEL_URL="http://127.0.0.1:9300/"
 if [ -n "$TICKET" ]; then
   PANEL_URL="http://127.0.0.1:9300/auth/desktop-bootstrap?ticket=${TICKET}"
 fi
-unset ADMIN_PASSWORD MANAGER_INTERNAL_TOKEN CDP_TOKEN VNC_PASSWORD VNC_PW RDP_PASSWORD
+unset ADMIN_PASSWORD ADMIN_PW MANAGER_INTERNAL_TOKEN CDP_TOKEN VNC_PASSWORD VNC_PW RDP_PASSWORD RDP_PW
 nohup /opt/fp-chromium/chrome \
   --no-sandbox \
   --test-type \
-  --fingerprint=100000 \
   --hide-crash-restore-bubble \
   --window-size=1260,800 \
   --class=fp-manager-ui \
@@ -161,7 +181,7 @@ if ! id "$RDP_USER" >/dev/null 2>&1; then
   useradd -m -s /bin/sh "$RDP_USER"
 fi
 printf '%s:%s\n' "$RDP_USER" "$RDP_PASSWORD" | chpasswd
-unset RDP_PASSWORD
+unset RDP_PASSWORD RDP_PW
 RDP_UID=$(id -u "$RDP_USER")
 if [ "$RDP_UID" != "0" ] && [ ! -e "/run/xrdp/sockdir/${RDP_UID}" ]; then
   ln -s /run/xrdp/sockdir/0 "/run/xrdp/sockdir/${RDP_UID}"
@@ -348,22 +368,29 @@ FAVEOF
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#18181b">
 <title>指纹桌面</title>
-<link rel="icon" type="image/svg+xml" href="fp-favicon.svg?v=214">
+<link rel="icon" type="image/svg+xml" href="fp-favicon.svg?v=215">
 <style>html,body{margin:0;height:100%;background:#0c0d10;}</style>
 <script>
 try {
-  localStorage.removeItem("resize");
+  localStorage.removeItem("password");
+  localStorage.setItem("resize", "scale");
+  localStorage.setItem("view_clip", "false");
   localStorage.removeItem("noVNC_setting_password");
-  localStorage.setItem("noVNC_setting_resize", "remote");
-  localStorage.setItem("noVNC_setting_clip", "false");
+  localStorage.removeItem("noVNC_setting_resize");
+  localStorage.removeItem("noVNC_setting_clip");
 } catch (e) {}
-window.location.replace("vnc.html?autoconnect=true&resize=remote&reconnect=true&reconnect_delay=1000&quality=4&compression=6");
+window.location.replace("vnc.html?autoconnect=true&resize=scale&reconnect=true&reconnect_delay=1000&quality=4&compression=6");
 </script>
 </head>
 <body></body>
 </html>
 NVEOF
   chmod 644 /usr/share/novnc/index.html
+
+  cat << 'DEFEOF' > /usr/share/novnc/defaults.json
+{"resize": "scale"}
+DEFEOF
+  chmod 644 /usr/share/novnc/defaults.json
 
   cat << 'FPUICSSEOF' > /usr/share/novnc/fp-ui.css
 @charset "UTF-8";
@@ -888,6 +915,17 @@ const FP_BRAND_TITLE = "指纹桌面";
 const MAX_AUTO_CONNECT_ATTEMPTS = 5;
 const HANDSHAKE_STALL_MS = 12000;
 const OVERALL_CONNECT_TIMEOUT_MS = 24000;
+const SSO_FETCH_TIMEOUT_MS = 5000;
+
+try {
+    if (localStorage.getItem("resize") === "remote") {
+        localStorage.setItem("resize", "scale");
+    }
+    localStorage.removeItem("password");
+    localStorage.removeItem("noVNC_setting_password");
+    localStorage.removeItem("noVNC_setting_resize");
+    localStorage.removeItem("noVNC_setting_clip");
+} catch (_) {}
 
 const FP_DESKTOP_MARK_SVG =
     '<svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">' +
@@ -904,6 +942,7 @@ const FP_PANEL_ICON_SVG =
     '<rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1.2"/>' +
     '</svg>';
 
+const abandonedRfbs = new WeakSet();
 let ssoAttemptedRfb = null;
 let ssoFailedOnce = false;
 let prefetchedCredRfb = null;
@@ -916,6 +955,7 @@ let autoConnectAttempt = 0;
 let userDisconnected = false;
 let watchdogTimer = null;
 let overallTimer = null;
+let watchdogForceTimer = null;
 let retryTimer = null;
 let watchdogAbortingRfb = null;
 let customTransitionMsg = "";
@@ -929,10 +969,42 @@ function clearConnectTimers() {
         clearTimeout(overallTimer);
         overallTimer = null;
     }
+    if (watchdogForceTimer !== null) {
+        clearTimeout(watchdogForceTimer);
+        watchdogForceTimer = null;
+    }
     if (retryTimer !== null) {
         clearTimeout(retryTimer);
         retryTimer = null;
     }
+    if (UI.reconnectCallback !== null && UI.reconnectCallback !== undefined) {
+        clearTimeout(UI.reconnectCallback);
+        UI.reconnectCallback = null;
+    }
+}
+
+function buildNextUrl() {
+    try {
+        const params = new URLSearchParams(window.location.search || "");
+        if (params.get("resize") === "remote") {
+            params.set("resize", "scale");
+        }
+        const qs = params.toString();
+        return window.location.pathname + (qs ? ("?" + qs) : "");
+    } catch (_) {
+        const rawSearch = String(window.location.search || "").replace(/([?&])resize=remote(?=&|$)/g, "$1resize=scale");
+        return window.location.pathname + rawSearch;
+    }
+}
+
+function redirectToPanelLogin(msg) {
+    clearConnectTimers();
+    customTransitionMsg = msg || "登录会话已过期，正在跳转登录…";
+    origUpdateVisualState.call(UI, "reconnecting");
+    localizeTransitionText("reconnecting");
+    syncTabIdentity("reconnecting");
+    const nextUrl = encodeURIComponent(buildNextUrl());
+    window.location.replace("/panel/?next=" + nextUrl);
 }
 
 function getSocketState(rfb) {
@@ -1175,22 +1247,33 @@ async function isAdminSessionExpired() {
 }
 
 async function fetchSsoVncPassword() {
+    let ctrl = null;
+    let timer = null;
     try {
+        if (typeof AbortController !== "undefined") {
+            ctrl = new AbortController();
+            timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, SSO_FETCH_TIMEOUT_MS);
+        }
+        const signal = ctrl ? ctrl.signal : undefined;
         const sessRes = await fetch("/panel/api/auth/session", {
             method: "GET",
             credentials: "same-origin",
             cache: "no-store",
-            headers: { "Accept": "application/json" }
+            headers: { "Accept": "application/json" },
+            signal
         });
+        if (sessRes.status === 401) {
+            return { password: null, status: 401, permanent: true };
+        }
         if (!sessRes.ok) {
-            return null;
+            return { password: null, status: sessRes.status, permanent: false };
         }
         const sessData = await sessRes.json().catch(() => null);
         const csrf = sessData && typeof sessData.csrf_token === "string"
             ? sessData.csrf_token
             : "";
         if (!csrf) {
-            return null;
+            return { password: null, status: sessRes.status, permanent: false };
         }
         const credRes = await fetch("/panel/api/auth/vnc-credential", {
             method: "POST",
@@ -1201,17 +1284,28 @@ async function fetchSsoVncPassword() {
                 "Content-Type": "application/json",
                 "X-CSRF-Token": csrf
             },
-            body: "{}"
+            body: "{}",
+            signal
         });
+        if (credRes.status === 401) {
+            return { password: null, status: 401, permanent: true };
+        }
+        if (credRes.status === 404) {
+            return { password: null, status: 404, permanent: true };
+        }
         if (!credRes.ok) {
-            return null;
+            return { password: null, status: credRes.status, permanent: false };
         }
         const credData = await credRes.json().catch(() => null);
         if (credData && credData.ok && typeof credData.password === "string" && credData.password.length > 0) {
-            return credData.password;
+            return { password: credData.password, status: 200, permanent: false };
         }
-    } catch (_) {}
-    return null;
+        return { password: null, status: credRes.status, permanent: false };
+    } catch (_) {
+        return { password: null, status: 0, permanent: false };
+    } finally {
+        if (timer !== null) clearTimeout(timer);
+    }
 }
 
 function scheduleAutoRetry(delayMs, msg) {
@@ -1230,6 +1324,7 @@ function scheduleAutoRetry(delayMs, msg) {
 }
 
 function handleAutoRetryAfterFailure(wasTimeout) {
+    clearConnectTimers();
     if (userDisconnected) {
         customTransitionMsg = "";
         origDisconnectFinished.call(UI, { detail: { clean: true } });
@@ -1261,7 +1356,7 @@ function handleAutoRetryAfterFailure(wasTimeout) {
 }
 
 function abortStalledConnect(activeRfb) {
-    if (UI.rfb !== activeRfb || UI.connected || userDisconnected) {
+    if (UI.rfb !== activeRfb || UI.connected || userDisconnected || abandonedRfbs.has(activeRfb)) {
         return;
     }
     clearConnectTimers();
@@ -1270,15 +1365,19 @@ function abortStalledConnect(activeRfb) {
     try {
         activeRfb.disconnect();
     } catch (_) {}
-    setTimeout(() => {
-        if (watchdogAbortingRfb === activeRfb) {
-            watchdogAbortingRfb = null;
-            if (UI.rfb === activeRfb) {
-                UI.rfb = undefined;
+    if (watchdogAbortingRfb === activeRfb) {
+        watchdogForceTimer = setTimeout(() => {
+            watchdogForceTimer = null;
+            if (watchdogAbortingRfb === activeRfb) {
+                watchdogAbortingRfb = null;
+                abandonedRfbs.add(activeRfb);
+                if (UI.rfb === activeRfb) {
+                    UI.rfb = undefined;
+                }
+                handleAutoRetryAfterFailure(true);
             }
-            handleAutoRetryAfterFailure(true);
-        }
-    }, 350);
+        }, 350);
+    }
 }
 
 UI.connect = function fpSsoConnect(event, password) {
@@ -1293,28 +1392,49 @@ UI.connect = function fpSsoConnect(event, password) {
         customTransitionMsg = "";
     }
     userDisconnected = false;
+    try {
+        if (typeof UI.getSetting === "function" && UI.getSetting("resize") === "remote") {
+            if (typeof UI.updateSetting === "function") {
+                UI.updateSetting("resize", "scale");
+            } else {
+                const resizeEl = document.getElementById("noVNC_setting_resize");
+                if (resizeEl) resizeEl.value = "scale";
+            }
+            try {
+                localStorage.setItem("resize", "scale");
+                localStorage.removeItem("noVNC_setting_resize");
+            } catch (_) {}
+        }
+        if (window.location && typeof window.location.search === "string" && /([?&])resize=remote(?=&|$)/.test(window.location.search)) {
+            if (window.history && typeof window.history.replaceState === "function") {
+                window.history.replaceState(null, "", buildNextUrl());
+            }
+        }
+    } catch (_) {}
     const res = origConnect.call(UI, event, password);
     const activeRfb = UI.rfb;
     if (activeRfb) {
         if (!password && !ssoFailedOnce) {
             prefetchedCredRfb = activeRfb;
-            prefetchedCredPromise = fetchSsoVncPassword().catch(() => null);
+            prefetchedCredPromise = fetchSsoVncPassword().catch(() => ({ password: null, status: 0, permanent: false }));
         } else {
             clearPrefetchedCreds();
         }
         watchdogTimer = setTimeout(() => {
             watchdogTimer = null;
-            if (UI.rfb !== activeRfb || UI.connected || userDisconnected) {
+            if (UI.rfb !== activeRfb || UI.connected || userDisconnected || abandonedRfbs.has(activeRfb)) {
                 return;
             }
             const sockState = getSocketState(activeRfb);
-            if (sockState === "connecting" || sockState === "unknown") {
+            if (sockState === "connecting" || sockState === "closing" || sockState === "closed" || sockState === "unknown") {
                 abortStalledConnect(activeRfb);
             } else if (sockState === "open") {
                 overallTimer = setTimeout(() => {
                     overallTimer = null;
                     abortStalledConnect(activeRfb);
                 }, Math.max(2000, OVERALL_CONNECT_TIMEOUT_MS - HANDSHAKE_STALL_MS));
+            } else {
+                abortStalledConnect(activeRfb);
             }
         }, HANDSHAKE_STALL_MS);
     }
@@ -1323,6 +1443,10 @@ UI.connect = function fpSsoConnect(event, password) {
 
 UI.disconnect = function fpSsoDisconnect() {
     userDisconnected = true;
+    if (watchdogAbortingRfb && watchdogAbortingRfb !== UI.rfb) {
+        abandonedRfbs.add(watchdogAbortingRfb);
+    }
+    watchdogAbortingRfb = null;
     clearConnectTimers();
     clearPrefetchedCreds();
     customTransitionMsg = "";
@@ -1331,6 +1455,10 @@ UI.disconnect = function fpSsoDisconnect() {
 
 UI.cancelReconnect = function fpSsoCancelReconnect() {
     userDisconnected = true;
+    if (watchdogAbortingRfb && watchdogAbortingRfb !== UI.rfb) {
+        abandonedRfbs.add(watchdogAbortingRfb);
+    }
+    watchdogAbortingRfb = null;
     clearConnectTimers();
     clearPrefetchedCreds();
     customTransitionMsg = "";
@@ -1360,11 +1488,19 @@ UI.showStatus = function fpShowStatus(text, statusType, time) {
 };
 
 UI.credentials = async function fpSsoCredentials(e) {
+    const evTarget = (e && e.target) ? e.target : null;
+    if (evTarget && (abandonedRfbs.has(evTarget) || (UI.rfb && evTarget !== UI.rfb))) {
+        return;
+    }
     const activeRfb = UI.rfb;
+    if (!activeRfb || userDisconnected || abandonedRfbs.has(activeRfb) || activeRfb === watchdogAbortingRfb) {
+        return;
+    }
     const types = (e && e.detail && Array.isArray(e.detail.types)) ? e.detail.types : [];
     const wantsPasswordOnly = types.includes("password") && !types.includes("username");
 
-    if (!activeRfb || !wantsPasswordOnly || ssoFailedOnce || ssoAttemptedRfb === activeRfb) {
+    if (!wantsPasswordOnly || ssoFailedOnce || ssoAttemptedRfb === activeRfb) {
+        clearConnectTimers();
         clearPrefetchedCreds(activeRfb);
         return origCredentials.call(UI, e);
     }
@@ -1372,28 +1508,59 @@ UI.credentials = async function fpSsoCredentials(e) {
     ssoAttemptedRfb = activeRfb;
     const inflight = (prefetchedCredRfb === activeRfb) ? prefetchedCredPromise : null;
     clearPrefetchedCreds(activeRfb);
-    let pw = inflight ? await inflight : null;
-    if (!pw && UI.rfb === activeRfb) {
-        pw = await fetchSsoVncPassword();
+    let res = inflight ? await inflight : null;
+    if (userDisconnected || UI.rfb !== activeRfb || abandonedRfbs.has(activeRfb) || activeRfb === watchdogAbortingRfb) {
+        return;
     }
-    if (pw && UI.rfb === activeRfb) {
+    if ((!res || !res.password) && !(res && res.permanent)) {
+        res = await fetchSsoVncPassword();
+        if (userDisconnected || UI.rfb !== activeRfb || abandonedRfbs.has(activeRfb) || activeRfb === watchdogAbortingRfb) {
+            return;
+        }
+    }
+    if (res && res.status === 401) {
+        abandonedRfbs.add(activeRfb);
+        clearConnectTimers();
+        clearSsoRfbCreds(activeRfb);
+        UI.connected = false;
+        UI.rfb = undefined;
+        try {
+            activeRfb.disconnect();
+        } catch (_) {}
+        redirectToPanelLogin("登录会话已过期，正在跳转登录…");
+        return;
+    }
+    let pw = (res && typeof res.password === "string" && res.password.length > 0) ? res.password : null;
+    if (pw) {
         try {
             activeRfb.sendCredentials({ password: pw });
             UI.reconnectPassword = null;
         } catch (_) {
             pw = null;
-            return origCredentials.call(UI, e);
+            if (!userDisconnected && UI.rfb === activeRfb && !abandonedRfbs.has(activeRfb)) {
+                clearConnectTimers();
+                return origCredentials.call(UI, e);
+            }
+            return;
         }
         pw = null;
         return;
     }
     pw = null;
-    if (UI.rfb === activeRfb) {
+    if (!userDisconnected && UI.rfb === activeRfb && !abandonedRfbs.has(activeRfb)) {
+        clearConnectTimers();
         return origCredentials.call(UI, e);
     }
 };
 
 UI.connectFinished = function fpSsoConnectFinished(e) {
+    const evTarget = (e && e.target) ? e.target : null;
+    if (evTarget && (abandonedRfbs.has(evTarget) || (UI.rfb && evTarget !== UI.rfb))) {
+        return;
+    }
+    if (watchdogAbortingRfb && (evTarget === watchdogAbortingRfb || UI.rfb === watchdogAbortingRfb)) {
+        return;
+    }
     clearConnectTimers();
     autoConnectAttempt = 0;
     watchdogAbortingRfb = null;
@@ -1407,6 +1574,13 @@ UI.connectFinished = function fpSsoConnectFinished(e) {
 };
 
 UI.securityFailed = function fpSsoSecurityFailed(e) {
+    const evTarget = (e && e.target) ? e.target : null;
+    if (evTarget && (abandonedRfbs.has(evTarget) || (UI.rfb && evTarget !== UI.rfb))) {
+        return;
+    }
+    if (watchdogAbortingRfb && (evTarget === watchdogAbortingRfb || UI.rfb === watchdogAbortingRfb)) {
+        return;
+    }
     clearConnectTimers();
     if (UI.rfb && UI.rfb === ssoAttemptedRfb) {
         ssoFailedOnce = true;
@@ -1416,18 +1590,26 @@ UI.securityFailed = function fpSsoSecurityFailed(e) {
 };
 
 UI.disconnectFinished = function fpSsoDisconnectFinished(e) {
-    const activeRfb = UI.rfb;
-    const evTarget = e && e.target ? e.target : null;
-    if (evTarget && activeRfb && evTarget !== activeRfb && evTarget !== watchdogAbortingRfb) {
+    const evTarget = (e && e.target) ? e.target : null;
+    if (evTarget && (abandonedRfbs.has(evTarget) || (UI.rfb && evTarget !== UI.rfb))) {
         return;
     }
+    const activeRfb = UI.rfb;
     const wasConnected = UI.connected;
     const isWatchdogAbort = Boolean(watchdogAbortingRfb && (evTarget === watchdogAbortingRfb || activeRfb === watchdogAbortingRfb));
+    if (watchdogForceTimer !== null) {
+        clearTimeout(watchdogForceTimer);
+        watchdogForceTimer = null;
+    }
     clearConnectTimers();
     clearSsoRfbCreds(activeRfb);
 
     if (isWatchdogAbort) {
+        const abortedRfb = watchdogAbortingRfb;
         watchdogAbortingRfb = null;
+        if (abortedRfb) {
+            abandonedRfbs.add(abortedRfb);
+        }
         UI.connected = false;
         UI.rfb = undefined;
         handleAutoRetryAfterFailure(true);
@@ -1442,11 +1624,7 @@ UI.disconnectFinished = function fpSsoDisconnectFinished(e) {
                 return;
             }
             if (expired) {
-                customTransitionMsg = "登录会话已过期，正在跳转登录…";
-                origUpdateVisualState.call(UI, "reconnecting");
-                localizeTransitionText("reconnecting");
-                const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
-                window.location.replace("/panel/?next=" + nextUrl);
+                redirectToPanelLogin("登录会话已过期，正在跳转登录…");
                 return;
             }
             handleAutoRetryAfterFailure(false);
@@ -1463,15 +1641,7 @@ UI.disconnectFinished = function fpSsoDisconnectFinished(e) {
             if (!expired || userDisconnected || UI.connected) {
                 return;
             }
-            if (UI.reconnectCallback !== null) {
-                clearTimeout(UI.reconnectCallback);
-                UI.reconnectCallback = null;
-            }
-            customTransitionMsg = "登录会话已注销，正在跳转登录…";
-            origUpdateVisualState.call(UI, "reconnecting");
-            localizeTransitionText("reconnecting");
-            const nextUrl = encodeURIComponent(window.location.pathname + window.location.search);
-            window.location.replace("/panel/?next=" + nextUrl);
+            redirectToPanelLogin("登录会话已注销，正在跳转登录…");
         });
     }
     return res;
@@ -1518,19 +1688,19 @@ txt = re.sub(
     txt,
     flags=re.I,
 )
-favicon_tag = "    <link id=\"fpFavicon\" rel=\"icon\" type=\"image/svg+xml\" href=\"fp-favicon.svg?v=214\">\n"
+favicon_tag = "    <link id=\"fpFavicon\" rel=\"icon\" type=\"image/svg+xml\" href=\"fp-favicon.svg?v=215\">\n"
 txt = txt.replace("<title>指纹桌面</title>", "<title>指纹桌面</title>\n" + favicon_tag.rstrip("\n"), 1)
 
 # 3. Inject modern UI stylesheet right after input.css
 txt = re.sub(r"[ \t]*<link\s+[^>]*href=\"fp-ui\.css[^\"]*\"[^>]*>\r?\n?", "", txt, flags=re.I)
 css_needle = "<link rel=\"stylesheet\" href=\"app/styles/input.css\">"
-css_tag = "    <link rel=\"stylesheet\" href=\"fp-ui.css?v=214\">"
+css_tag = "    <link rel=\"stylesheet\" href=\"fp-ui.css?v=215\">"
 if css_needle in txt:
     txt = txt.replace(css_needle, css_needle + "\n" + css_tag, 1)
 elif "</head>" in txt:
     txt = txt.replace("</head>", css_tag + "\n</head>", 1)
 
-# 4. Inject idempotent modulepreload hints for noVNC ES modules AFTER title & stylesheets
+# 4. Inject idempotent modulepreload hints for core noVNC ES entry modules AFTER title & stylesheets
 txt = re.sub(
     r"[ \t]*<link\s+[^>]*data-fp-preload=\"1\"[^>]*>\r?\n?",
     "",
@@ -1539,16 +1709,17 @@ txt = re.sub(
 )
 preload_tags = []
 novnc_root = p.parent
-for sub in ("app", "core", "vendor"):
-    sub_dir = novnc_root / sub
-    if sub_dir.is_dir():
-        for js_file in sorted(sub_dir.rglob("*.js")):
-            if not js_file.is_file():
-                continue
-            rel_path = js_file.relative_to(novnc_root).as_posix()
-            preload_tags.append(
-                "    <link rel=\"modulepreload\" data-fp-preload=\"1\" href=\"" + rel_path + "\">"
-            )
+for rel_path in (
+    "app/ui.js",
+    "app/webutil.js",
+    "app/localization.js",
+    "core/rfb.js",
+    "core/util/logging.js",
+):
+    if (novnc_root / rel_path).is_file():
+        preload_tags.append(
+            "    <link rel=\"modulepreload\" data-fp-preload=\"1\" href=\"" + rel_path + "\">"
+        )
 if preload_tags:
     preload_block = "\n".join(preload_tags)
     if css_tag in txt:
@@ -1559,7 +1730,7 @@ if preload_tags:
 # 5. Inject fp-sso.js module with version cache-buster
 txt = re.sub(r"[ \t]*<script\s+[^>]*src=\"fp-sso\.js[^\"]*\"[^>]*></script>\r?\n?", "", txt, flags=re.I)
 js_needle = "src=\"app/error-handler.js\"></script>"
-js_tag = "    <script type=\"module\" src=\"fp-sso.js?v=214\"></script>"
+js_tag = "    <script type=\"module\" src=\"fp-sso.js?v=215\"></script>"
 if js_needle in txt:
     txt = txt.replace(js_needle, js_needle + "\n" + js_tag, 1)
 elif "</head>" in txt:
@@ -1741,7 +1912,8 @@ clock_font_color = #1e293b 100
 T2EOF
 
 # 1. Start persistent standalone Xorg + xorgxrdp on :99 (24-bit color preserved, dynamic resize enabled)
-env -u VNC_PASSWORD -u VNC_PW XRDP_START_WIDTH="$SCREEN_W" XRDP_START_HEIGHT="$SCREEN_H" XRDP_SOCKET_PATH=/run/xrdp/sockdir \
+env -u ADMIN_PASSWORD -u ADMIN_PW -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN -u VNC_PASSWORD -u VNC_PW -u RDP_PASSWORD -u RDP_PW \
+  XRDP_START_WIDTH="$SCREEN_W" XRDP_START_HEIGHT="$SCREEN_H" XRDP_SOCKET_PATH=/run/xrdp/sockdir \
   /usr/lib/xorg/Xorg :99 -config xrdp/xorg.conf -noreset -nolisten tcp -dpi 96 -dpms -s 0 -logfile /tmp/xorg.log >/tmp/xorg.out 2>&1 &
 XORG_PID=$!
 
@@ -1751,15 +1923,15 @@ kill -0 $XORG_PID 2>/dev/null || { echo "Xorg failed"; cat /tmp/xorg.log; exit 1
 
 export DISPLAY=:99
 xset s off -dpms 2>/dev/null || true
-env -u VNC_PASSWORD -u VNC_PW -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN openbox >/tmp/openbox.log 2>&1 &
-env -u VNC_PASSWORD -u VNC_PW -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN tint2 -c /root/.config/tint2/tint2rc >/tmp/tint2.log 2>&1 &
+env -u ADMIN_PASSWORD -u ADMIN_PW -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN -u VNC_PASSWORD -u VNC_PW -u RDP_PASSWORD -u RDP_PW openbox >/tmp/openbox.log 2>&1 &
+env -u ADMIN_PASSWORD -u ADMIN_PW -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN -u VNC_PASSWORD -u VNC_PW -u RDP_PASSWORD -u RDP_PW tint2 -c /root/.config/tint2/tint2rc >/tmp/tint2.log 2>&1 &
 
 # 2. Start xrdp + xrdp-sesman + xrdp-chansrv (Native H.264 EGFX RDP on 3389 + 0ms clipboard)
-env -u VNC_PASSWORD -u VNC_PW -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN DISPLAY=:99 XRDP_SOCKET_PATH=/run/xrdp/sockdir /usr/sbin/xrdp-chansrv >/tmp/chansrv.log 2>&1 &
+env -u ADMIN_PASSWORD -u ADMIN_PW -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN -u VNC_PASSWORD -u VNC_PW -u RDP_PASSWORD -u RDP_PW DISPLAY=:99 XRDP_SOCKET_PATH=/run/xrdp/sockdir /usr/sbin/xrdp-chansrv >/tmp/chansrv.log 2>&1 &
 sleep 0.3
 chmod -R 777 /run/xrdp/sockdir 2>/dev/null || true
-env -u VNC_PASSWORD -u VNC_PW -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN /usr/sbin/xrdp-sesman >/tmp/sesman.log 2>&1
-env -u VNC_PASSWORD -u VNC_PW -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN /usr/sbin/xrdp >/tmp/xrdp-daemon.log 2>&1
+env -u ADMIN_PASSWORD -u ADMIN_PW -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN -u VNC_PASSWORD -u VNC_PW -u RDP_PASSWORD -u RDP_PW /usr/sbin/xrdp-sesman >/tmp/sesman.log 2>&1
+env -u ADMIN_PASSWORD -u ADMIN_PW -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN -u VNC_PASSWORD -u VNC_PW -u RDP_PASSWORD -u RDP_PW /usr/sbin/xrdp >/tmp/xrdp-daemon.log 2>&1
 
 # 3. Start Web channel (X0tigervnc + noVNC on 6080, 15fps cap, VncAuth fail-closed)
 rm -f /tmp/.vncpasswd /run/fp-vnc.secret
@@ -1788,9 +1960,10 @@ if [ "$NOVNC_ENABLED" = "1" ]; then
   )
   chmod 600 /run/fp-vnc.secret
   unset VNC_PASSWORD VNC_PW
-  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN vncconfig -display :99 -nowin >/tmp/vncconfig.log 2>&1 &
-  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN x0tigervncserver -display :99 -desktop "Fingerprint Browser" -localhost yes -rfbport 5900 -SecurityTypes VncAuth -PasswordFile /tmp/.vncpasswd -AlwaysShared=1 -AcceptSetDesktopSize=1 -FrameRate=15 -BlacklistThreshold=20 -BlacklistTimeout=5 >/tmp/x0vnc.log 2>&1 &
-  env -u ADMIN_PASSWORD -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN websockify --heartbeat=20 --web /usr/share/novnc 6080 127.0.0.1:5900 >/tmp/novnc.log 2>&1 &
+  env -u ADMIN_PASSWORD -u ADMIN_PW -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN -u VNC_PASSWORD -u VNC_PW -u RDP_PASSWORD -u RDP_PW \
+    x0tigervncserver -display :99 -desktop "Fingerprint Browser" -localhost yes -rfbport 5900 -SecurityTypes VncAuth -PasswordFile /tmp/.vncpasswd -AlwaysShared=1 -AcceptSetDesktopSize=1 -FrameRate=15 -BlacklistThreshold=20 -BlacklistTimeout=5 >/tmp/x0vnc.log 2>&1 &
+  env -u ADMIN_PASSWORD -u ADMIN_PW -u MANAGER_INTERNAL_TOKEN -u CDP_TOKEN -u VNC_PASSWORD -u VNC_PW -u RDP_PASSWORD -u RDP_PW \
+    websockify --file-only --heartbeat=20 --web /usr/share/novnc 6080 127.0.0.1:5900 >/tmp/novnc.log 2>&1 &
 else
   unset VNC_PASSWORD VNC_PW
 fi

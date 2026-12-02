@@ -69,18 +69,36 @@ MAX_READONLY_LEASES_PER_ENV = 5
 CDP_PORT_MIN = 19201
 CDP_PORT_MAX = 19299
 RELAY_PORT_OFFSET = int(os.environ.get("FP_RELAY_PORT_OFFSET", "1000"))
-ENV_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+ENV_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,31}\Z")
 ALLOWED_PLATFORMS = {"windows", "macos", "linux"}
 ALLOWED_DPRS = (1.0, 1.25, 1.5)
 DEFAULT_DPR = 1.0
 DEFAULT_WINDOW_SIZE = "maximized"
 ALLOWED_MEDIA_DEVICE_MODES = ("fake", "none", "real")
 DEFAULT_MEDIA_DEVICE_MODE = "fake"
+# Temporary workaround for Chromium 150.0.7871.186 canvas measureText/getImageData spoofing bug.
 FP_DISABLE_SPOOFING = "canvas,clientrects"
-FP_DEVICE_MEMORY_GB = 8
 FP_HARDWARE_CONCURRENCY_CHOICES = (4, 8, 12, 16)
 TASKBAR_HEIGHT_PX = max(0, int(os.environ.get("FP_TASKBAR_HEIGHT", "40")))
-WINDOW_SIZE_RE = re.compile(r"^(\d{3,4})\s*[xX,*]\s*(\d{3,4})$")
+WINDOW_SIZE_RE = re.compile(r"\A(\d{3,4})\s*[xX,*]\s*(\d{3,4})\Z")
+_SCRUBBED_CHILD_ENV_KEYS = frozenset({
+    "ADMIN_PASSWORD",
+    "ADMIN_PW",
+    "MANAGER_INTERNAL_TOKEN",
+    "CDP_TOKEN",
+    "VNC_PASSWORD",
+    "VNC_PW",
+    "RDP_PASSWORD",
+    "RDP_PW",
+    "FP_VNC_SECRET_FILE",
+})
+
+
+def _scrubbed_child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in _SCRUBBED_CHILD_ENV_KEYS}
+    if extra:
+        env.update(extra)
+    return env
 ALLOWED_PROXY_SCHEMES = {
     "http",
     "https",
@@ -125,7 +143,7 @@ SS_SUPPORTED_METHODS = {
     "chacha20-ietf": 0,
     "xchacha20": 0,
 }
-SCHEME_PREFIX_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]{0,15})://")
+SCHEME_PREFIX_RE = re.compile(r"\A([a-zA-Z][a-zA-Z0-9+.-]{0,15})://")
 DECOR_BIN = "/usr/local/bin/fp_decor.py"
 
 PALETTE_LIST = [
@@ -192,7 +210,7 @@ def normalize_color(val: str | None, fallback_idx: int = 0) -> str:
     v = (val or "").strip()
     if v.lower() in COLOR_MAP:
         return v.lower()
-    if re.match(r"^#[0-9a-fA-F]{6}$", v):
+    if re.fullmatch(r"\A#[0-9a-fA-F]{6}\Z", v):
         return v.upper()
     return PALETTE_LIST[fallback_idx % len(PALETTE_LIST)][0]
 
@@ -201,7 +219,7 @@ def resolve_color_hex(val: str | None) -> str:
     v = (val or "").strip()
     if v.lower() in COLOR_MAP:
         return COLOR_MAP[v.lower()]
-    if re.match(r"^#[0-9a-fA-F]{6}$", v):
+    if re.fullmatch(r"\A#[0-9a-fA-F]{6}\Z", v):
         return v.upper()
     return "#2563EB"
 
@@ -226,7 +244,7 @@ HANDOFF_REASON_LABELS = {
     "high_risk_confirm": "高危确认",
     "manual_assist": "人工协助",
 }
-REASON_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+REASON_KEY_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,31}\Z")
 
 
 class UnauthorizedError(Exception):
@@ -278,18 +296,25 @@ def load_or_init_internal_token(explicit_token: str | None = None) -> str:
     gen_tok = secrets.token_hex(32)
     try:
         INTERNAL_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp_tok = INTERNAL_TOKEN_FILE.with_name(INTERNAL_TOKEN_FILE.name + ".tmp")
-        fd = os.open(str(tmp_tok), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        tmp_tok = Path(f"{INTERNAL_TOKEN_FILE}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
         try:
+            fd = os.open(str(tmp_tok), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             try:
-                os.chmod(fd, 0o600)
-            except (OSError, NotImplementedError, TypeError):
+                try:
+                    os.chmod(fd, 0o600)
+                except (OSError, NotImplementedError, TypeError):
+                    pass
+                os.write(fd, (gen_tok + "\n").encode("ascii"))
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(tmp_tok, INTERNAL_TOKEN_FILE)
+        except Exception:
+            try:
+                tmp_tok.unlink(missing_ok=True)
+            except OSError:
                 pass
-            os.write(fd, (gen_tok + "\n").encode("ascii"))
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        os.replace(tmp_tok, INTERNAL_TOKEN_FILE)
+            raise
         try:
             os.chmod(INTERNAL_TOKEN_FILE, 0o600)
         except OSError:
@@ -405,6 +430,10 @@ def _parse_host_port(hostport: str, default_port: int | None = None) -> tuple[st
         if end == -1:
             raise ValueError("IPv6 地址缺少闭合括号")
         host = hp[1:end].strip()
+        try:
+            ipaddress.ip_address(host)
+        except ValueError as exc:
+            raise ValueError("括号内的 IP 地址格式无效") from exc
         rest = hp[end + 1 :].strip()
         if rest:
             if not rest.startswith(":") or not rest[1:].isdigit():
@@ -413,12 +442,16 @@ def _parse_host_port(hostport: str, default_port: int | None = None) -> tuple[st
     else:
         if ":" in hp:
             h_part, p_part = hp.rsplit(":", 1)
+            if ":" in h_part:
+                raise ValueError("IPv6 地址必须使用方括号包裹，例如 [::1]:443")
             if not p_part.isdigit():
                 raise ValueError("代理端口格式无效")
             host = h_part.strip()
             port = int(p_part)
         else:
             host = hp.strip()
+        if ":" in host:
+            raise ValueError("IPv6 地址必须使用方括号包裹，例如 [::1]:443")
 
     if not host or any(c in host for c in (" ", "\t", "\r", "\n", "/", "?", "#", "@")):
         raise ValueError("代理主机名无效")
@@ -429,6 +462,21 @@ def _parse_host_port(hostport: str, default_port: int | None = None) -> tuple[st
     if not (1 <= port <= 65535):
         raise ValueError("代理端口超出范围")
     return host, port
+
+
+def _parse_query_exact(qs: str) -> dict[str, list[str]]:
+    """Parse URL query string without converting '+' to space."""
+    out: dict[str, list[str]] = {}
+    if not qs:
+        return out
+    for seg in qs.split("&"):
+        if not seg:
+            continue
+        k_raw, eq, v_raw = seg.partition("=")
+        k = urllib.parse.unquote(k_raw)
+        v = urllib.parse.unquote(v_raw) if eq else ""
+        out.setdefault(k, []).append(v)
+    return out
 
 
 def _qfirst(qmap: dict[str, list[str]], *keys: str, default: str = "") -> str:
@@ -508,16 +556,19 @@ def _build_v2ray_transport(
     if t in ("ws", "websocket"):
         ws_path = path.strip() or "/"
         early_data = 0
-        if "?ed=" in ws_path or "&ed=" in ws_path:
-            p_split = urllib.parse.urlsplit(ws_path)
-            pq = urllib.parse.parse_qs(p_split.query, keep_blank_values=True)
-            ed_vals = pq.pop("ed", None)
-            if ed_vals and ed_vals[0].isdigit():
-                early_data = int(ed_vals[0])
-            new_q = urllib.parse.urlencode(pq, doseq=True)
-            ws_path = p_split.path or "/"
-            if new_q:
-                ws_path = f"{ws_path}?{new_q}"
+        if "?" in ws_path:
+            base_path, _, raw_q = ws_path.partition("?")
+            kept_segs: list[str] = []
+            for seg in raw_q.split("&"):
+                k_raw, eq, v_raw = seg.partition("=")
+                if eq and urllib.parse.unquote(k_raw) == "ed":
+                    v_unq = urllib.parse.unquote(v_raw)
+                    if v_unq.isdigit():
+                        early_data = int(v_unq)
+                        continue
+                kept_segs.append(seg)
+            base_path = base_path or "/"
+            ws_path = f"{base_path}?{'&'.join(kept_segs)}" if kept_segs else base_path
         tr = {"type": "ws", "path": ws_path}
         if req_host.strip():
             tr["headers"] = {"Host": req_host.strip()}
@@ -589,16 +640,23 @@ def parse_proxy_url(proxy_url: str) -> dict:
     # 1. Shadowsocks (SIP002, Legacy Full-Base64, Plaintext; AEAD & Shadowsocks 2022)
     if scheme == "ss":
         auth_part, _, query_str = main_part.partition("?")
-        auth_part = auth_part.strip().rstrip("/")
-        qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
-        if "@" not in auth_part:
-            decoded = _b64_decode_str(auth_part)
+        auth_raw = auth_part.strip()
+        qmap = _parse_query_exact(query_str)
+        if "@" not in auth_raw:
+            try:
+                decoded = _b64_decode_str(auth_raw)
+            except ValueError:
+                if auth_raw.endswith("/"):
+                    decoded = _b64_decode_str(auth_raw.rstrip("/"))
+                else:
+                    raise
             if "@" not in decoded or ":" not in decoded:
                 raise ValueError("无效的 ss:// Base64 节点链接")
             userinfo, hostport = decoded.rsplit("@", 1)
             method_raw, password = userinfo.split(":", 1)
         else:
-            raw_userinfo, hostport = auth_part.rsplit("@", 1)
+            auth_clean = auth_raw.rstrip("/")
+            raw_userinfo, hostport = auth_clean.rsplit("@", 1)
             unquoted_u = urllib.parse.unquote(raw_userinfo)
             if ":" in unquoted_u:
                 method_raw, password = unquoted_u.split(":", 1)
@@ -640,10 +698,17 @@ def parse_proxy_url(proxy_url: str) -> dict:
 
     # 2. VMess (V2RayN Base64-JSON & Standard / Shadowrocket URL)
     if scheme == "vmess":
-        auth_part, has_q, query_str = main_part.partition("?")
-        auth_clean = auth_part.strip().rstrip("/")
-        if "@" not in auth_clean and not has_q:
-            decoded = _b64_decode_str(auth_clean)
+        auth_part, _has_q, query_str = main_part.partition("?")
+        auth_raw = auth_part.strip()
+        qmap = _parse_query_exact(query_str)
+        if "@" not in auth_raw:
+            try:
+                decoded = _b64_decode_str(auth_raw)
+            except ValueError:
+                if auth_raw.endswith("/"):
+                    decoded = _b64_decode_str(auth_raw.rstrip("/"))
+                else:
+                    raise
             if decoded.lstrip().startswith("{"):
                 try:
                     j = json.loads(decoded)
@@ -671,7 +736,11 @@ def parse_proxy_url(proxy_url: str) -> dict:
                 tls_val = str(j.get("tls") or "").strip().lower()
                 tls_enabled = tls_val in ("tls", "1", "true", "yes")
                 sni = str(j.get("sni") or req_host or "").strip()
-                alpn = str(j.get("alpn") or "").strip()
+                alpn_raw = j.get("alpn")
+                if isinstance(alpn_raw, (list, tuple)):
+                    alpn = ",".join(str(x).strip() for x in alpn_raw if str(x).strip())
+                else:
+                    alpn = str(alpn_raw or "").strip()
                 fp = str(j.get("fp") or "").strip()
                 insecure = str(j.get("allowInsecure") or j.get("insecure") or "").strip().lower() in ("1", "true", "yes")
 
@@ -698,18 +767,13 @@ def parse_proxy_url(proxy_url: str) -> dict:
                     "outbound": outbound,
                 }
             if "@" in decoded:
-                auth_clean = decoded
+                auth_clean = decoded.strip().rstrip("/")
             else:
                 raise ValueError("无效的 vmess:// 链接格式")
-
-        qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
-        if "@" not in auth_clean:
-            decoded = _b64_decode_str(auth_clean)
-            if "@" not in decoded:
-                raise ValueError("无效的 vmess:// 链接格式")
-            raw_userinfo, hostport = decoded.rsplit("@", 1)
         else:
-            raw_userinfo, hostport = auth_clean.rsplit("@", 1)
+            auth_clean = auth_raw.rstrip("/")
+
+        raw_userinfo, hostport = auth_clean.rsplit("@", 1)
 
         host, port = _parse_host_port(hostport)
         u_unq = urllib.parse.unquote(raw_userinfo)
@@ -772,7 +836,7 @@ def parse_proxy_url(proxy_url: str) -> dict:
         if not uuid:
             raise ValueError("vless:// UUID 不能为空")
         host, port = _parse_host_port(hostport, default_port=443)
-        qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+        qmap = _parse_query_exact(query_str)
 
         flow = _qfirst(qmap, "flow").strip()
         net = _qfirst(qmap, "type", "net", default="tcp")
@@ -835,7 +899,7 @@ def parse_proxy_url(proxy_url: str) -> dict:
         if not password:
             raise ValueError("trojan:// 密码不能为空")
         host, port = _parse_host_port(hostport, default_port=443)
-        qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+        qmap = _parse_query_exact(query_str)
 
         net = _qfirst(qmap, "type", "net", default="tcp")
         req_host = _qfirst(qmap, "host", default="")
@@ -891,7 +955,7 @@ def parse_proxy_url(proxy_url: str) -> dict:
             password = ""
             hostport = auth_clean
         host, port = _parse_host_port(hostport, default_port=443)
-        qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+        qmap = _parse_query_exact(query_str)
         if not password:
             password = _qfirst(qmap, "auth", "password")
         if not password:
@@ -944,7 +1008,7 @@ def parse_proxy_url(proxy_url: str) -> dict:
         if not uuid:
             raise ValueError("tuic:// UUID 不能为空")
         host, port = _parse_host_port(hostport, default_port=443)
-        qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+        qmap = _parse_query_exact(query_str)
         if not password:
             password = _qfirst(qmap, "password", default="")
 
@@ -991,7 +1055,7 @@ def parse_proxy_url(proxy_url: str) -> dict:
 
     def_port = 443 if scheme == "https" else (8080 if scheme == "http" else 1080)
     host, port = _parse_host_port(hostport, default_port=def_port)
-    qmap = urllib.parse.parse_qs(query_str, keep_blank_values=True)
+    qmap = _parse_query_exact(query_str)
     has_auth = bool(username is not None or password_opt is not None)
 
     if scheme in ("socks4", "socks4a", "socks5", "socks5h"):
@@ -1082,18 +1146,25 @@ def build_singbox_config(listen_port: int, proxy_url: str) -> dict:
 def _write_0600_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     raw_bytes = (json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
-    tmp_path = path.with_name(path.name + ".tmp")
-    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    tmp_path = Path(f"{path}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
     try:
+        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
-            os.chmod(fd, 0o600)
-        except (OSError, NotImplementedError, TypeError):
+            try:
+                os.chmod(fd, 0o600)
+            except (OSError, NotImplementedError, TypeError):
+                pass
+            os.write(fd, raw_bytes)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
             pass
-        os.write(fd, raw_bytes)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(tmp_path, path)
+        raise
     try:
         os.chmod(path, 0o600)
     except OSError:
@@ -1113,7 +1184,9 @@ class SingBoxRelay:
         self.listen_port = int(listen_port)
         self.proxy_url = proxy_url
         self.cfg = parse_proxy_url(proxy_url)
-        self.config_path = config_path or (SINGBOX_TMP_DIR / f"fp-sb-port-{self.listen_port}.json")
+        self.config_path = config_path or (
+            SINGBOX_TMP_DIR / f"fp-sb-port-{self.listen_port}-{secrets.token_hex(4)}.json"
+        )
         self.proc: asyncio.subprocess.Process | None = None
         self._op_lock = asyncio.Lock()
         self._stderr_tail: list[str] = []
@@ -1139,6 +1212,7 @@ class SingBoxRelay:
                     str(chk_path),
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    env=_scrubbed_child_env(),
                 )
             except FileNotFoundError as exc:
                 if os.name == "nt" and SINGBOX_BIN == "/usr/local/bin/sing-box":
@@ -1220,6 +1294,8 @@ class SingBoxRelay:
         async with self._op_lock:
             if not self._want_running or self._generation != gen or self.proc is not proc:
                 return
+            if self._monitor_task is asyncio.current_task():
+                self._monitor_task = None
             tail = "; ".join(self._stderr_tail[-2:]) if self._stderr_tail else f"code={rc}"
             self.proc = None
             self.unexpected_exit = True
@@ -1244,8 +1320,10 @@ class SingBoxRelay:
         self._generation += 1
         proc = self.proc
         self.proc = None
+        cur_task = asyncio.current_task()
         if self._monitor_task is not None:
-            self._monitor_task.cancel()
+            if self._monitor_task is not cur_task:
+                self._monitor_task.cancel()
             self._monitor_task = None
         if proc is not None and proc.returncode is None:
             try:
@@ -1278,6 +1356,7 @@ class SingBoxRelay:
                 str(self.config_path),
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
+                env=_scrubbed_child_env(),
             )
         except Exception:
             self._cleanup_files()
@@ -1329,7 +1408,8 @@ class SingBoxRelay:
         new_cfg = parse_proxy_url(new_proxy_url)
         new_sb_cfg = build_singbox_config(self.listen_port, new_proxy_url)
         async with self._op_lock:
-            self._want_running = True
+            if not self._want_running:
+                raise RuntimeError("代理中继已停止，取消热切换")
             await self._terminate_proc_locked()
             try:
                 await self._spawn_locked(new_sb_cfg)
@@ -1382,14 +1462,20 @@ def _probe_via_local_http_proxy(local_port: int, timeout: float = 9.0) -> tuple[
         ("http://checkip.amazonaws.com/", "text"),
     ]
     last_err: str = "连接超时或无响应"
-    for target_url, fmt in probes:
+    deadline = time.monotonic() + max(0.5, float(timeout))
+    for idx, (target_url, fmt) in enumerate(probes):
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            break
+        left_probes = len(probes) - idx
+        per_probe_tmo = rem if left_probes == 1 else max(0.2, rem * 0.6)
         t0 = time.monotonic()
         req = urllib.request.Request(
             target_url,
             headers={"User-Agent": "curl/8.0", "Connection": "close"},
         )
         try:
-            with opener.open(req, timeout=timeout) as resp:
+            with opener.open(req, timeout=per_probe_tmo) as resp:
                 raw = resp.read(16384).decode("utf-8", "replace").strip()
                 elapsed_ms = max(1, round((time.monotonic() - t0) * 1000))
                 if fmt == "json":
@@ -1404,7 +1490,6 @@ def _probe_via_local_http_proxy(local_port: int, timeout: float = 9.0) -> tuple[
                 break
         except Exception as exc:
             last_err = str(exc)
-            break
     raise ConnectionError(last_err)
 
 
@@ -1444,9 +1529,16 @@ def _http_json_sync(url: str, method: str = "GET", timeout: float = 1.5):
 
 def _atomic_write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = Path(f"{path}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _clean_bcp47_tag(raw: str) -> str:
@@ -1557,8 +1649,8 @@ _PLATFORM_FONT_ALIASES: dict[str, list[tuple[str, list[str]]]] = {
         ("Monaco", ["Inconsolata"]),
         ("Avenir", ["Open Sans"]),
         ("Avenir Next", ["Open Sans"]),
-        ("Palatino", ["P052", "Caladea"]),
-        ("Baskerville", ["Caladea"]),
+        ("Palatino", ["P052", "Liberation Serif"]),
+        ("Baskerville", ["Nimbus Roman", "Liberation Serif"]),
         ("Georgia", ["C059"]),
         ("PingFang SC", ["Noto Sans CJK SC"]),
         ("PingFang TC", ["Noto Sans CJK TC"]),
@@ -1611,7 +1703,7 @@ def _get_installed_glibc_locales() -> set[str]:
         return _INSTALLED_GLIBC_LOCALES
     found: set[str] = set()
     try:
-        res = subprocess.run(["locale", "-a"], capture_output=True, text=True, timeout=2)
+        res = subprocess.run(["locale", "-a"], capture_output=True, text=True, env=_scrubbed_child_env(), timeout=2)
         if res.returncode == 0:
             for line in res.stdout.splitlines():
                 key = _norm_locale_key(line)
@@ -1687,7 +1779,7 @@ def get_desktop_screen_size() -> tuple[int, int]:
     """Resolve active virtual desktop size from SCREEN_SIZE env or live X11 display (fallback 1920x1080)."""
     raw_env = (os.environ.get("SCREEN_SIZE") or "").strip()
     if raw_env:
-        m = WINDOW_SIZE_RE.match(raw_env)
+        m = WINDOW_SIZE_RE.fullmatch(raw_env)
         if m:
             w, h = int(m.group(1)), int(m.group(2))
             if 640 <= w <= 7680 and 480 <= h <= 4320:
@@ -1708,7 +1800,7 @@ def normalize_window_size(raw: object, *, strict: bool = False) -> str:
     s = raw.strip().lower()
     if not s or s in ("maximized", "max", "full", "auto"):
         return DEFAULT_WINDOW_SIZE
-    m = WINDOW_SIZE_RE.match(s)
+    m = WINDOW_SIZE_RE.fullmatch(s)
     if not m:
         if strict:
             raise ValueError("窗口尺寸格式无效，请填 maximized 或 宽x高（如 1440x900）")
@@ -1727,6 +1819,57 @@ def parse_window_size(raw: object) -> tuple[int, int] | None:
         return None
     w_s, h_s = norm.split("x", 1)
     return int(w_s), int(h_s)
+
+
+def compute_host_device_memory_gb() -> int:
+    """Compute Chromium 150 ApproximatedDeviceMemory bucket (2..32 GB) using linear MiB distance."""
+    mb: int = 0
+    if hasattr(os, "sysconf"):
+        try:
+            pages = int(os.sysconf("SC_PHYS_PAGES"))
+            page_size = int(os.sysconf("SC_PAGE_SIZE"))
+            if pages > 0 and page_size > 0:
+                mb = (pages * page_size) // (1024 * 1024)
+        except (ValueError, OSError, TypeError):
+            mb = 0
+    if mb <= 0 and os.name != "nt":
+        try:
+            with open("/proc/meminfo", "r", encoding="utf-8") as fh:
+                for line in fh:
+                    if line.startswith("MemTotal:"):
+                        parts = line.split()
+                        if len(parts) >= 2 and parts[1].isdigit():
+                            mb = int(parts[1]) // 1024
+                        break
+        except OSError:
+            mb = 0
+    if mb <= 0 and os.name == "nt":
+        try:
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_uint32),
+                    ("dwMemoryLoad", ctypes.c_uint32),
+                    ("ullTotalPhys", ctypes.c_uint64),
+                    ("ullAvailPhys", ctypes.c_uint64),
+                    ("ullTotalPageFile", ctypes.c_uint64),
+                    ("ullAvailPageFile", ctypes.c_uint64),
+                    ("ullTotalVirtual", ctypes.c_uint64),
+                    ("ullAvailVirtual", ctypes.c_uint64),
+                    ("ullAvailExtendedVirtual", ctypes.c_uint64),
+                ]
+
+            st = _MEMORYSTATUSEX()
+            st.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)) and st.ullTotalPhys > 0:
+                mb = int(st.ullTotalPhys // (1024 * 1024))
+        except Exception:
+            mb = 0
+    if mb <= 0:
+        mb = 8192
+    lower = 1 << (mb.bit_length() - 1)
+    upper = lower << 1
+    picked_mb = lower if (mb - lower) <= (upper - mb) else upper
+    return max(2, min(32, picked_mb // 1024))
 
 
 def derive_hardware_concurrency(seed: object) -> int:
@@ -1823,9 +1966,16 @@ def ensure_platform_fontconfig(platform: str) -> Path | None:
     content = build_platform_fontconfig_xml(plat)
     try:
         if not target.is_file() or target.read_text(encoding="utf-8") != content:
-            tmp = target.with_suffix(".tmp")
-            tmp.write_text(content, encoding="utf-8")
-            os.replace(tmp, target)
+            tmp = Path(f"{target}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+            try:
+                tmp.write_text(content, encoding="utf-8")
+                os.replace(tmp, target)
+            except Exception:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
         return target
     except OSError as exc:
         log(f"平台字体配置写入跳过 ({target}): {exc}")
@@ -2236,6 +2386,7 @@ class FingerprintManager:
         self.ws_stats: dict[str, dict] = {}
         self.last_ws_boot_id: str = ""
         self.last_ws_seq: int = 0
+        self.retired_ws_boot_ids: list[str] = []
         self.handoffs: dict[str, dict] = {}
         self.handoff_events: dict[str, asyncio.Event] = {}
         self.handoff_queue: list[str] = []
@@ -2809,13 +2960,20 @@ class FingerprintManager:
 
     def save_state_sync(self) -> None:
         MANAGER_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = PROFILES_FILE.with_suffix(".json.tmp")
+        tmp = Path(f"{PROFILES_FILE}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
         content = json.dumps(self.state, ensure_ascii=False, indent=2) + "\n"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(content)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, PROFILES_FILE)
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(content)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, PROFILES_FILE)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
     def _allocate_cdp_port(self) -> int:
         used = {int(p["cdp_port"]) for p in self.state.get("profiles", [])}
@@ -2865,12 +3023,13 @@ class FingerprintManager:
         def _focus():
             deadline = time.monotonic() + max(0.0, eff_retry)
             wids: list[str] = []
+            x11_env = _scrubbed_child_env({"DISPLAY": ":99"})
             while True:
                 res = subprocess.run(
                     ["xdotool", "search", "--onlyvisible", "--pid", str(pid)],
                     capture_output=True,
                     text=True,
-                    env={**os.environ, "DISPLAY": ":99"},
+                    env=x11_env,
                     timeout=3,
                 )
                 wids = [w.strip() for w in res.stdout.splitlines() if w.strip()]
@@ -2883,13 +3042,13 @@ class FingerprintManager:
             subprocess.run(
                 ["xdotool", "windowraise", target_wid],
                 capture_output=True,
-                env={**os.environ, "DISPLAY": ":99"},
+                env=x11_env,
                 timeout=3,
             )
             subprocess.run(
                 ["xdotool", "windowactivate", "--sync", target_wid],
                 capture_output=True,
-                env={**os.environ, "DISPLAY": ":99"},
+                env=x11_env,
                 timeout=3,
             )
             return True
@@ -2927,11 +3086,12 @@ class FingerprintManager:
 
             def _is_panel_active() -> bool:
                 try:
+                    x11_env = _scrubbed_child_env({"DISPLAY": ":99"})
                     aw = subprocess.run(
                         ["xdotool", "getactivewindow"],
                         capture_output=True,
                         text=True,
-                        env={**os.environ, "DISPLAY": ":99"},
+                        env=x11_env,
                         timeout=2,
                     ).stdout.strip()
                     if not aw:
@@ -2940,7 +3100,7 @@ class FingerprintManager:
                         ["xprop", "-id", aw, "WM_CLASS"],
                         capture_output=True,
                         text=True,
-                        env={**os.environ, "DISPLAY": ":99"},
+                        env=x11_env,
                         timeout=2,
                     ).stdout
                     return "fp-manager-ui" in xp
@@ -2962,6 +3122,8 @@ class FingerprintManager:
                 self._bump_epoch_locked(env_id)
 
     async def _start_profile_locked(self, env_id: str, focus_window: bool = False, from_agent: bool = False) -> dict:
+        if self.shutting_down:
+            raise RuntimeError(f"服务正在关闭，中止启动工作区 {env_id}")
         async with self.state_lock:
             prof_ref = self.find_profile(env_id)
             if not prof_ref:
@@ -2971,17 +3133,20 @@ class FingerprintManager:
         if from_agent and head_handoff and head_handoff != env_id:
             focus_window = False
 
-        rt = self.runtimes.get(env_id)
-        if rt and rt.proc.returncode is None:
-            ready, _ = await self._probe_cdp(prof_snap["cdp_port"])
-            if ready:
-                if focus_window:
-                    await self.focus_profile_window(env_id)
-                async with self.state_lock:
-                    latest_prof = self.find_profile(env_id)
-                    if not latest_prof:
-                        raise KeyError(f"工作区 '{env_id}' 不存在")
-                    return latest_prof
+        old_rt = self.runtimes.get(env_id)
+        if old_rt is not None:
+            if old_rt.proc.returncode is None:
+                ready, _ = await self._probe_cdp(prof_snap["cdp_port"])
+                if ready:
+                    if focus_window:
+                        await self.focus_profile_window(env_id)
+                    async with self.state_lock:
+                        latest_prof = self.find_profile(env_id)
+                        if not latest_prof:
+                            raise KeyError(f"工作区 '{env_id}' 不存在")
+                        return latest_prof
+                log(f"工作区 {env_id} 进程存活但 CDP 探活超时，正在清理旧实例后重启")
+            await self._stop_profile_locked(env_id, preserve_lease=True, bump_epoch=False)
 
         user_data_dir = Path(prof_snap["user_data_dir"])
         _sanitize_profile_before_launch(user_data_dir, prof_snap)
@@ -2989,78 +3154,79 @@ class FingerprintManager:
         proxy_url = (prof_snap.get("proxy") or "").strip()
         relay: LocalProxyRelay | None = None
         relay_port = int(prof_snap["cdp_port"]) + RELAY_PORT_OFFSET
-        if proxy_url:
-            relay = LocalProxyRelay(
-                relay_port,
-                proxy_url,
-                config_path=SINGBOX_TMP_DIR / f"fp-sb-{env_id}.json",
-            )
-            await relay.start()
-
-        primary_lang = extract_primary_lang(prof_snap.get("lang"))
-        accept_langs = build_accept_languages(prof_snap.get("lang"))
-        locale_env_updates, remove_lc_all = build_child_locale_env(primary_lang)
-        fontconfig_path = ensure_platform_fontconfig(prof_snap.get("platform") or DEFAULT_PLATFORM)
-        eff_dpr = normalize_dpr(prof_snap.get("dpr"))
-        eff_win_size = normalize_window_size(prof_snap.get("window_size"))
-        eff_media_mode = normalize_media_device_mode(prof_snap.get("media_device_mode"))
-        disp_geom = compute_effective_display(eff_dpr, eff_win_size)
-        eff_hc = derive_hardware_concurrency(prof_snap["seed"])
-
-        cmd = [
-            CHROME_BIN,
-            "--hide-crash-restore-bubble",
-            "--no-sandbox",
-            f"--fingerprint={prof_snap['seed']}",
-            f"--fingerprint-platform={prof_snap['platform']}",
-            "--fingerprint-brand=Chrome",
-            f"--disable-spoofing={FP_DISABLE_SPOOFING}",
-            f"--fingerprint-memory={FP_DEVICE_MEMORY_GB}",
-            f"--fingerprint-hardware-concurrency={eff_hc}",
-            f"--lang={primary_lang}",
-            f"--accept-lang={accept_langs}",
-            f"--timezone={prof_snap['timezone']}",
-            "--enable-unsafe-swiftshader",
-            "--use-gl=angle",
-            f"--use-angle={GL_BACKEND}",
-            "--ignore-gpu-blocklist",
-            "--disable-backgrounding-occluded-windows",
-            "--disable-renderer-backgrounding",
-            "--disable-background-timer-throttling",
-            "--remote-debugging-address=127.0.0.1",
-            f"--remote-debugging-port={prof_snap['cdp_port']}",
-            f"--user-data-dir={prof_snap['user_data_dir']}",
-            "--no-first-run",
-            "--no-default-browser-check",
-        ]
-        if eff_media_mode == "fake":
-            cmd.append("--use-fake-device-for-media-stream")
-        if abs(eff_dpr - 1.0) > 1e-6:
-            cmd.append(f"--force-device-scale-factor={eff_dpr:g}")
-        if disp_geom["win_rect"] is not None:
-            ww, wh, wx, wy = disp_geom["win_rect"]
-            cmd.append(f"--window-size={ww},{wh}")
-            cmd.append(f"--window-position={wx},{wy}")
-        else:
-            cmd.append("--start-maximized")
-        if relay is not None:
-            cmd.append(f"--proxy-server=http://127.0.0.1:{relay_port}")
-            cmd.append("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE ::1")
-            cmd.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
-        cmd.append("about:blank")
-
         proc: asyncio.subprocess.Process | None = None
+        new_rt: ProfileRuntime | None = None
         try:
+            if self.shutting_down:
+                raise RuntimeError(f"服务正在关闭，中止启动工作区 {env_id}")
+            if proxy_url:
+                relay = LocalProxyRelay(
+                    relay_port,
+                    proxy_url,
+                    config_path=SINGBOX_TMP_DIR / f"fp-sb-{env_id}-{secrets.token_hex(4)}.json",
+                )
+                await relay.start()
+
+            primary_lang = extract_primary_lang(prof_snap.get("lang"))
+            accept_langs = build_accept_languages(prof_snap.get("lang"))
+            locale_env_updates, remove_lc_all = build_child_locale_env(primary_lang)
+            fontconfig_path = ensure_platform_fontconfig(prof_snap.get("platform") or DEFAULT_PLATFORM)
+            eff_dpr = normalize_dpr(prof_snap.get("dpr"))
+            eff_win_size = normalize_window_size(prof_snap.get("window_size"))
+            eff_media_mode = normalize_media_device_mode(prof_snap.get("media_device_mode"))
+            disp_geom = compute_effective_display(eff_dpr, eff_win_size)
+            eff_mem_gb = compute_host_device_memory_gb()
+            eff_hc = derive_hardware_concurrency(prof_snap["seed"])
+
+            cmd = [
+                CHROME_BIN,
+                "--hide-crash-restore-bubble",
+                "--no-sandbox",
+                f"--fingerprint={prof_snap['seed']}",
+                f"--fingerprint-platform={prof_snap['platform']}",
+                "--fingerprint-brand=Chrome",
+                f"--disable-spoofing={FP_DISABLE_SPOOFING}",
+                f"--fingerprint-memory={eff_mem_gb}",
+                f"--fingerprint-hardware-concurrency={eff_hc}",
+                f"--lang={primary_lang}",
+                f"--accept-lang={accept_langs}",
+                f"--timezone={prof_snap['timezone']}",
+                "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+                "--enable-unsafe-swiftshader",
+                "--use-gl=angle",
+                f"--use-angle={GL_BACKEND}",
+                "--ignore-gpu-blocklist",
+                "--disable-backgrounding-occluded-windows",
+                "--disable-renderer-backgrounding",
+                "--disable-background-timer-throttling",
+                "--remote-debugging-address=127.0.0.1",
+                f"--remote-debugging-port={prof_snap['cdp_port']}",
+                f"--user-data-dir={prof_snap['user_data_dir']}",
+                "--no-first-run",
+                "--no-default-browser-check",
+            ]
+            if eff_media_mode == "fake":
+                cmd.append("--use-fake-device-for-media-stream")
+            if abs(eff_dpr - 1.0) > 1e-6:
+                cmd.append(f"--force-device-scale-factor={eff_dpr:g}")
+            if disp_geom["win_rect"] is not None:
+                ww, wh, wx, wy = disp_geom["win_rect"]
+                cmd.append(f"--window-size={ww},{wh}")
+                cmd.append(f"--window-position={wx},{wy}")
+            else:
+                cmd.append("--start-maximized")
+            if relay is not None:
+                cmd.append(f"--proxy-server=http://127.0.0.1:{relay_port}")
+                cmd.append("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE ::1")
+            cmd.append("about:blank")
+
             log_path = SINGBOX_TMP_DIR / f"chrome-{env_id}.log"
             log_path.parent.mkdir(parents=True, exist_ok=True)
             log_fh = open(log_path, "w", encoding="utf-8", errors="replace")
-            child_env = {
-                k: v
-                for k, v in os.environ.items()
-                if k not in ("ADMIN_PASSWORD", "MANAGER_INTERNAL_TOKEN", "CDP_TOKEN", "VNC_PASSWORD", "VNC_PW", "RDP_PASSWORD", "FP_VNC_SECRET_FILE")
-            }
-            child_env["DISPLAY"] = ":99"
-            child_env["TZ"] = prof_snap["timezone"]
+            child_env = _scrubbed_child_env({
+                "DISPLAY": ":99",
+                "TZ": prof_snap["timezone"],
+            })
             if remove_lc_all:
                 child_env.pop("LC_ALL", None)
             child_env.update(locale_env_updates)
@@ -3076,7 +3242,7 @@ class FingerprintManager:
             finally:
                 log_fh.close()
 
-            rt = ProfileRuntime(
+            new_rt = ProfileRuntime(
                 env_id,
                 proc,
                 relay,
@@ -3091,12 +3257,14 @@ class FingerprintManager:
                 launched_media_device_mode=eff_media_mode,
             )
             async with self.state_lock:
-                self.runtimes[env_id] = rt
-            asyncio.create_task(self._watch_process(env_id, rt))
+                self.runtimes[env_id] = new_rt
+            asyncio.create_task(self._watch_process(env_id, new_rt))
 
             deadline = time.monotonic() + 18.0
             ready = False
             while time.monotonic() < deadline:
+                if self.shutting_down:
+                    raise RuntimeError(f"服务正在关闭，中止工作区 {env_id} 就绪等待")
                 if proc.returncode is not None:
                     raise RuntimeError(f"工作区 {env_id} 启动失败，退出码={proc.returncode}")
                 ready, _ = await self._probe_cdp(prof_snap["cdp_port"])
@@ -3115,9 +3283,10 @@ class FingerprintManager:
                     pass
             if relay is not None:
                 await relay.stop()
-            async with self.state_lock:
-                if self.runtimes.get(env_id) is rt:
-                    self.runtimes.pop(env_id, None)
+            if new_rt is not None:
+                async with self.state_lock:
+                    if self.runtimes.get(env_id) is new_rt:
+                        self.runtimes.pop(env_id, None)
             raise
 
         log(
@@ -3151,14 +3320,22 @@ class FingerprintManager:
         preserve_lease: bool = False,
         *,
         bump_epoch: bool = True,
+        clear_handoff: bool = True,
+        pre_stop_validator=None,
+        preserve_lease_from_validator: bool = False,
     ) -> str | None:
         next_focus: str | None = None
         async with self.state_lock:
+            eff_preserve = preserve_lease
+            if pre_stop_validator is not None:
+                val_res = pre_stop_validator()
+                if preserve_lease_from_validator:
+                    eff_preserve = bool(val_res)
             rt = self.runtimes.pop(env_id, None)
             if bump_epoch:
                 self._bump_epoch_locked(env_id)
-            if not preserve_lease:
-                next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+            if not eff_preserve:
+                next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=clear_handoff)
                 self.ws_stats.pop(env_id, None)
 
         if rt:
@@ -3187,33 +3364,70 @@ class FingerprintManager:
         await self._post_start_focus(env_id, focus_window=focus_window, from_agent=from_agent)
         return prof
 
-    async def stop_profile(self, env_id: str, preserve_lease: bool = False) -> None:
+    async def stop_profile(
+        self,
+        env_id: str,
+        preserve_lease: bool = False,
+        *,
+        clear_handoff: bool = True,
+        pre_stop_validator=None,
+    ) -> None:
         lock = self._get_profile_lock(env_id)
         async with lock:
-            next_focus = await self._stop_profile_locked(env_id, preserve_lease=preserve_lease)
+            next_focus = await self._stop_profile_locked(
+                env_id,
+                preserve_lease=preserve_lease,
+                clear_handoff=clear_handoff,
+                pre_stop_validator=pre_stop_validator,
+            )
         if next_focus:
             await self.focus_profile_window(next_focus)
-        if not preserve_lease:
+        if not preserve_lease and clear_handoff:
             await self._sync_handoff_x11(focus_head=bool(next_focus))
 
-    async def restart_profile(self, env_id: str, from_agent: bool = False, preserve_lease: bool = False) -> dict:
+    async def restart_profile(
+        self,
+        env_id: str,
+        from_agent: bool = False,
+        preserve_lease: bool = False,
+        *,
+        clear_handoff: bool = True,
+        pre_stop_validator=None,
+        preserve_lease_from_validator: bool = False,
+    ) -> dict:
         lock = self._get_profile_lock(env_id)
         async with lock:
-            next_focus = await self._stop_profile_locked(env_id, preserve_lease=preserve_lease)
+            next_focus = await self._stop_profile_locked(
+                env_id,
+                preserve_lease=preserve_lease,
+                clear_handoff=clear_handoff,
+                pre_stop_validator=pre_stop_validator,
+                preserve_lease_from_validator=preserve_lease_from_validator,
+            )
             started = await self._start_profile_locked(env_id, focus_window=False, from_agent=from_agent)
         if next_focus:
             await self.focus_profile_window(next_focus)
-        if not preserve_lease:
+        if not preserve_lease and clear_handoff:
             await self._sync_handoff_x11(focus_head=bool(next_focus))
         await self._post_start_focus(env_id, focus_window=(not from_agent), from_agent=from_agent)
         return started
 
     async def open_panel_window(self) -> bool:
-        def _run():
-            subprocess.Popen(["/usr/local/bin/open-fp-panel"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return True
+        proc = await asyncio.create_subprocess_exec(
+            "/usr/local/bin/open-fp-panel",
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+            env=_scrubbed_child_env(),
+        )
 
-        return await asyncio.to_thread(_run)
+        async def _reap() -> None:
+            try:
+                await proc.wait()
+            except Exception:
+                pass
+
+        asyncio.create_task(_reap())
+        return True
 
     @staticmethod
     def _compute_proxy_runtime_status(prof: dict, rt: ProfileRuntime | None, running: bool) -> tuple[str, bool, str, str]:
@@ -3443,7 +3657,7 @@ class FingerprintManager:
         if not isinstance(payload, dict):
             raise ValueError("请求体必须为 JSON 对象")
         raw_id = (payload.get("id") or "").strip().lower()
-        if raw_id and not ENV_ID_RE.match(raw_id):
+        if raw_id and not ENV_ID_RE.fullmatch(raw_id):
             raise ValueError("工作区 ID 仅允许小写字母、数字、连字符和下划线（1-32 位）")
 
         seed_raw = payload.get("seed")
@@ -3488,7 +3702,7 @@ class FingerprintManager:
 
         async with self.state_lock:
             env_id = raw_id or self._next_env_id()
-            if not ENV_ID_RE.match(env_id):
+            if not ENV_ID_RE.fullmatch(env_id):
                 raise ValueError("工作区 ID 仅允许小写字母、数字、连字符和下划线（1-32 位）")
             if self.find_profile(env_id):
                 raise ValueError(f"工作区 ID '{env_id}' 已存在")
@@ -3639,19 +3853,7 @@ class FingerprintManager:
                 staged["proxy"] = new_proxy
 
             next_focus: str | None = None
-            rt_peek = self.runtimes.get(env_id)
-            need_runtime_lock = bool(
-                want_immediate_restart
-                or (
-                    "proxy" in staged
-                    and staged["proxy"] != ""
-                    and rt_peek is not None
-                    and rt_peek.proc.returncode is None
-                    and rt_peek.relay is not None
-                    and rt_peek.launched_proxy
-                    and (staged["proxy"] != rt_peek.launched_proxy or not rt_peek.relay.is_alive())
-                )
-            )
+            need_runtime_lock = bool(want_immediate_restart or ("proxy" in staged))
 
             if need_runtime_lock:
                 prof_lock = self._get_profile_lock(env_id)
@@ -3719,12 +3921,21 @@ class FingerprintManager:
                             and (staged["proxy"] != rt.launched_proxy or not rt.relay.is_alive())
                         ):
                             prev_launched = rt.launched_proxy
-                            await rt.relay.switch_upstream_with_rollback(
-                                staged["proxy"],
-                                fallback_proxy_url=prev_launched,
-                            )
-                            rt.launched_proxy = staged["proxy"]
-                            log(f"工作区 {env_id} 代理节点已平滑热切换 ({mask_proxy_url(staged['proxy'])})")
+                            try:
+                                await rt.relay.switch_upstream_with_rollback(
+                                    staged["proxy"],
+                                    fallback_proxy_url=prev_launched,
+                                )
+                            except RuntimeError:
+                                if rt.proc.returncode is None:
+                                    raise
+                            else:
+                                if rt.proc.returncode is None:
+                                    rt.launched_proxy = staged["proxy"]
+                                    log(f"工作区 {env_id} 代理节点已平滑热切换 ({mask_proxy_url(staged['proxy'])})")
+                            finally:
+                                if rt.proc.returncode is not None:
+                                    await rt.relay.stop()
 
                         async with self.state_lock:
                             prof = self.find_profile(env_id)
@@ -3804,56 +4015,101 @@ class FingerprintManager:
             prof = self.find_profile(env_id)
             if not prof:
                 raise KeyError(f"工作区 '{env_id}' 不存在")
-            if not prof.get("agent_enabled", False):
-                if allow_auto_grant:
-                    prof["agent_enabled"] = True
-                else:
-                    raise PermissionError(f"工作区 '{env_id}' 未开启 Agent 控制权限")
+            if not prof.get("agent_enabled", False) and not allow_auto_grant:
+                raise PermissionError(f"工作区 '{env_id}' 未开启 Agent 控制权限")
             if not allow_auto_grant:
                 if self.handoffs.get(env_id, {}).get("state") == "pending":
-                    raise LockedError(f"工作区 '{env_id}' 正等待人工处理，无法切换为默认路由", "ENV_HANDOFF_PENDING", {"env_id": env_id})
+                    raise LockedError(
+                        f"工作区 '{env_id}' 正等待人工处理，无法切换为默认路由",
+                        "ENV_HANDOFF_PENDING",
+                        {"env_id": env_id},
+                    )
                 ex = self.exclusive_leases.get(env_id)
                 ro_map = self.readonly_leases.get(env_id) or {}
                 if req_lid:
-                    if not (ex and secrets.compare_digest(req_lid, ex["lease_id"])) and req_lid not in ro_map:
+                    if not (ex and secrets.compare_digest(req_lid, ex["lease_id"])):
+                        if req_lid in ro_map:
+                            raise LockedError(
+                                f"工作区 '{env_id}' 只读巡检租约无权切换默认路由",
+                                "READONLY_LEASE",
+                                {"env_id": env_id},
+                            )
                         raise LockedError("提供的租约已过期或无效，请重新申领", "LEASE_EXPIRED", {"env_id": env_id})
-                if ex and not (req_lid and secrets.compare_digest(req_lid, ex["lease_id"])):
-                    raise LockedError(f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定", "ENV_LEASED", {"env_id": env_id, "owner": ex["owner"]})
-                if ro_map and not ex:
-                    raise LockedError(f"工作区 '{env_id}' 正在执行只读巡检", "ENV_VERIFYING", {"env_id": env_id})
-            self.state["agent_active_id"] = env_id
-            self.save_state_sync()
+                else:
+                    if ex is not None:
+                        raise LockedError(
+                            f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定",
+                            "ENV_LEASED",
+                            {"env_id": env_id, "owner": ex["owner"]},
+                        )
+                    if ro_map:
+                        raise LockedError(f"工作区 '{env_id}' 正在执行只读巡检", "ENV_VERIFYING", {"env_id": env_id})
+                    if (
+                        env_id in self.implicit_ws_slots
+                        or self._compute_availability_locked(env_id, now_mono) == "busy_implicit"
+                    ):
+                        raise LockedError(
+                            f"工作区 '{env_id}' 存在活跃直连连接",
+                            "ENV_BUSY_IMPLICIT",
+                            {"env_id": env_id},
+                        )
             snap_epoch = self.state_epochs.get(env_id, 0)
+
         if auto_start:
             await self.start_profile(env_id, focus_window=False, from_agent=(not allow_auto_grant))
-            if not allow_auto_grant:
-                async with self.state_lock:
-                    self._require_agent_profile_locked(env_id)
-                    if self.handoffs.get(env_id, {}).get("state") == "pending":
-                        raise LockedError(f"工作区 '{env_id}' 正等待人工处理", "ENV_HANDOFF_PENDING", {"env_id": env_id})
-                    if not req_lid and self.state_epochs.get(env_id, 0) != snap_epoch:
-                        if self.exclusive_leases.get(env_id):
-                            raise LockedError(f"工作区 '{env_id}' 已被独占锁定", "ENV_LEASED", {"env_id": env_id})
+
+        async with self.state_lock:
+            now_after = time.monotonic()
+            self._sweep_expired_locked(now_after)
+            prof = self.find_profile(env_id)
+            if not prof:
+                raise KeyError(f"工作区 '{env_id}' 不存在")
+            if allow_auto_grant:
+                prof["agent_enabled"] = True
+            else:
+                self._require_agent_profile_locked(env_id)
+                if self.handoffs.get(env_id, {}).get("state") == "pending":
+                    raise LockedError(f"工作区 '{env_id}' 正等待人工处理", "ENV_HANDOFF_PENDING", {"env_id": env_id})
+                ex_after = self.exclusive_leases.get(env_id)
+                ro_after = self.readonly_leases.get(env_id) or {}
+                if req_lid:
+                    if not (ex_after and secrets.compare_digest(req_lid, ex_after["lease_id"])):
+                        raise LockedError("提供的租约在切换期间已失效，请重新申领", "LEASE_EXPIRED", {"env_id": env_id})
+                else:
+                    if ex_after is not None:
+                        raise LockedError(
+                            f"工作区 '{env_id}' 已被 '{ex_after['owner']}' 独占锁定",
+                            "ENV_LEASED",
+                            {"env_id": env_id, "owner": ex_after["owner"]},
+                        )
+                    if ro_after:
+                        raise LockedError(f"工作区 '{env_id}' 正在执行只读巡检", "ENV_VERIFYING", {"env_id": env_id})
+                    if (
+                        env_id in self.implicit_ws_slots
+                        or self._compute_availability_locked(env_id, now_after) == "busy_implicit"
+                    ):
+                        raise LockedError(
+                            f"工作区 '{env_id}' 存在活跃直连连接",
+                            "ENV_BUSY_IMPLICIT",
+                            {"env_id": env_id},
+                        )
+                    if self.state_epochs.get(env_id, 0) != snap_epoch:
+                        raise LockedError(
+                            f"工作区 '{env_id}' 状态已变更，请重试切换默认路由",
+                            "ENV_LOCKED",
+                            {"env_id": env_id},
+                        )
+            self.state["agent_active_id"] = env_id
+            self.save_state_sync()
+            prof_snap = dict(prof)
+
         return {
             "ok": True,
             "agent_active_id": env_id,
-            "cdp_port": prof["cdp_port"],
-            "name": prof["name"],
-            "seed": prof["seed"],
+            "cdp_port": prof_snap["cdp_port"],
+            "name": prof_snap["name"],
+            "seed": prof_snap["seed"],
         }
-
-    async def ensure_active(self) -> dict:
-        async with self.state_lock:
-            self._reconcile_agent_active()
-            active_id = self.state.get("agent_active_id") or ""
-        if not active_id:
-            raise PermissionError("当前没有已开启 Agent 控制权限的浏览器工作区")
-        prof = await self.start_profile(active_id, focus_window=False)
-        return {"ok": True, "env_id": active_id, "cdp_port": prof["cdp_port"]}
-
-    async def ensure_running(self, env_id: str) -> dict:
-        prof = await self.start_profile(env_id, focus_window=False)
-        return {"ok": True, "env_id": env_id, "cdp_port": prof["cdp_port"]}
 
     async def agent_authorize_cdp(
         self,
@@ -4191,12 +4447,6 @@ class FingerprintManager:
                 released = True
         return {"ok": True, "env_id": eid, "conn_id": cid, "released": released}
 
-    async def agent_ensure_active(self, req_lease_id: str | None = None) -> dict:
-        return await self.agent_authorize_cdp(None, req_lease_id=req_lease_id)
-
-    async def agent_ensure_running(self, env_id: str, req_lease_id: str | None = None) -> dict:
-        return await self.agent_authorize_cdp(env_id, req_lease_id=req_lease_id)
-
     async def agent_claim_profile(
         self,
         env_id: str | None,
@@ -4210,10 +4460,16 @@ class FingerprintManager:
         owner = str(payload.get("owner") or role).strip()[:48] or role
         purpose = str(payload.get("purpose") or "").strip()[:80]
         default_ttl = 60 if mode == "readonly" else 120
-        try:
-            ttl_sec = int(payload.get("ttl_sec") or default_ttl)
-        except Exception as exc:
-            raise ValueError("ttl_sec 必须为整数") from exc
+        raw_ttl = payload.get("ttl_sec")
+        if raw_ttl in (None, ""):
+            ttl_sec = default_ttl
+        elif isinstance(raw_ttl, bool):
+            raise ValueError("ttl_sec 必须为整数")
+        else:
+            try:
+                ttl_sec = int(raw_ttl)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("ttl_sec 必须为整数") from exc
         ttl_sec = max(15, min(1800, ttl_sec))
         req_lid = str(payload.get("lease_id") or "").strip()
 
@@ -4482,7 +4738,14 @@ class FingerprintManager:
                 raise LockedError("租约不存在或已过期，请重新申领", "LEASE_EXPIRED", {"env_id": env_id})
 
             if payload.get("ttl_sec") is not None:
-                target_ls["ttl_sec"] = max(15, min(1800, int(payload["ttl_sec"])))
+                raw_ttl = payload["ttl_sec"]
+                if isinstance(raw_ttl, bool):
+                    raise ValueError("ttl_sec 必须为整数")
+                try:
+                    ttl_int = int(raw_ttl)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("ttl_sec 必须为整数") from exc
+                target_ls["ttl_sec"] = max(15, min(1800, ttl_int))
             target_ls["expires_mono"] = now_mono + target_ls["ttl_sec"]
             rem_sec = target_ls["ttl_sec"]
             active_id = self.state.get("agent_active_id") or ""
@@ -4538,7 +4801,7 @@ class FingerprintManager:
         require_agent_perm: bool,
     ) -> dict:
         raw_reason = str(payload.get("reason") or "manual_assist").strip().lower()
-        reason = raw_reason if REASON_KEY_RE.match(raw_reason) else "manual_assist"
+        reason = raw_reason if REASON_KEY_RE.fullmatch(raw_reason) else "manual_assist"
         reason_label = HANDOFF_REASON_LABELS.get(reason, "人工协助")
         message = str(payload.get("message") or f"请人工处理：{reason_label}").strip()[:80]
         lease_action = str(payload.get("lease_action") or "pause").strip().lower()
@@ -4753,9 +5016,15 @@ class FingerprintManager:
 
         async with self.state_lock:
             if boot_id and seq_val is not None:
+                if boot_id in self.retired_ws_boot_ids:
+                    return {"ok": True, "ignored_stale": True, "directives": {}}
                 if boot_id != self.last_ws_boot_id:
                     if seq_val <= 0:
                         return {"ok": True, "ignored_stale": True, "directives": {}}
+                    if self.last_ws_boot_id:
+                        self.retired_ws_boot_ids.append(self.last_ws_boot_id)
+                        if len(self.retired_ws_boot_ids) > 64:
+                            self.retired_ws_boot_ids = self.retired_ws_boot_ids[-64:]
                     self.last_ws_boot_id = boot_id
                     self.last_ws_seq = seq_val
                 elif seq_val <= self.last_ws_seq:
@@ -4802,8 +5071,10 @@ class FingerprintManager:
                 }
 
                 cur_slot = self.implicit_ws_slots.get(eid)
+                slot_matched = False
                 if cur_slot is not None:
                     if cur_slot["conn_id"] in imp_cids:
+                        slot_matched = True
                         cur_slot["phase"] = "active"
                         cur_slot["last_seen_mono"] = now_mono
                         cur_slot["last_renew_mono"] = now_mono
@@ -4818,12 +5089,14 @@ class FingerprintManager:
                                 self.implicit_ws_slots.pop(eid, None)
                                 cur_slot = None
 
-                if imp_ws > 0:
+                if imp_ws > 0 and slot_matched:
                     self.implicit_presence[eid] = {
                         "active_ws": imp_ws,
                         "grace_until": now_mono + 3.0,
                         "last_activity_at": now_iso,
                     }
+                elif cur_slot is None:
+                    self.implicit_presence.pop(eid, None)
                 elif eid in self.implicit_presence and self.implicit_presence[eid].get("active_ws", 0) > 0:
                     self.implicit_presence[eid]["active_ws"] = 0
                     self.implicit_presence[eid]["grace_until"] = now_mono + 3.0
@@ -4858,6 +5131,56 @@ class FingerprintManager:
 
         return {"ok": True, "directives": directives}
 
+    def _validate_agent_mutating_action_locked(
+        self,
+        env_id: str,
+        action: str,
+        req_lid: str,
+        now_mono: float,
+    ) -> bool:
+        self._sweep_expired_locked(now_mono)
+        self._require_agent_profile_locked(env_id)
+        if self.handoffs.get(env_id, {}).get("state") == "pending":
+            raise LockedError(
+                f"工作区 '{env_id}' 正等待人工处理，禁止执行 {action} 操作",
+                "ENV_HANDOFF_PENDING",
+                {"env_id": env_id},
+            )
+        ex = self.exclusive_leases.get(env_id)
+        ro_map = self.readonly_leases.get(env_id) or {}
+        if req_lid:
+            if not (ex and secrets.compare_digest(req_lid, ex["lease_id"])):
+                if req_lid in ro_map:
+                    raise LockedError(
+                        f"工作区 '{env_id}' 只读巡检租约无权执行 {action} 操作",
+                        "READONLY_LEASE",
+                        {"env_id": env_id},
+                    )
+                raise LockedError("提供的租约已过期或无效，请重新申领", "LEASE_EXPIRED", {"env_id": env_id})
+            return True
+        if ex is not None:
+            raise LockedError(
+                f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定",
+                "ENV_LEASED",
+                {"env_id": env_id, "owner": ex["owner"]},
+            )
+        if ro_map:
+            raise LockedError(
+                f"工作区 '{env_id}' 正在执行只读巡检",
+                "ENV_VERIFYING",
+                {"env_id": env_id},
+            )
+        if action in ("stop", "restart", "focus") and (
+            env_id in self.implicit_ws_slots
+            or self._compute_availability_locked(env_id, now_mono) == "busy_implicit"
+        ):
+            raise LockedError(
+                f"工作区 '{env_id}' 存在活跃直连连接",
+                "ENV_BUSY_IMPLICIT",
+                {"env_id": env_id},
+            )
+        return False
+
     async def agent_profile_action(
         self,
         env_id: str,
@@ -4883,50 +5206,83 @@ class FingerprintManager:
             return await self.agent_release_lease(env_id, body)
         if action == "handoff":
             return await self._trigger_handoff_internal(env_id, body, req_lid or None, require_agent_perm=True)
-        if action == "resume":
-            return await self._resume_handoff_internal(env_id, require_agent_perm=True)
         if action == "activate":
             return await self.activate_for_agent(env_id, auto_start=True, allow_auto_grant=False, req_lease_id=req_lid or None)
 
-        async with self.state_lock:
-            now_mono = time.monotonic()
-            self._sweep_expired_locked(now_mono)
-            is_pending = (self.handoffs.get(env_id, {}).get("state") == "pending")
-            ex = self.exclusive_leases.get(env_id)
-            ro_map = self.readonly_leases.get(env_id) or {}
-            head_handoff = self.handoff_queue[0] if self.handoff_queue else None
-
-            if action in ("start", "stop", "restart"):
-                if is_pending:
-                    raise LockedError(f"工作区 '{env_id}' 正等待人工处理，禁止启停操作", "ENV_HANDOFF_PENDING", {"env_id": env_id})
-                if req_lid:
-                    if not (ex and secrets.compare_digest(req_lid, ex["lease_id"])):
-                        if req_lid in ro_map:
-                            raise LockedError(f"工作区 '{env_id}' 只读巡检租约无权执行启停操作", "READONLY_LEASE", {"env_id": env_id})
-                        raise LockedError("提供的租约已过期或无效，请重新申领", "LEASE_EXPIRED", {"env_id": env_id})
-                else:
-                    if ex is not None:
-                        raise LockedError(f"工作区 '{env_id}' 已被 '{ex['owner']}' 独占锁定", "ENV_LEASED", {"env_id": env_id, "owner": ex["owner"]})
-                    if ro_map:
-                        raise LockedError(f"工作区 '{env_id}' 正在执行只读巡检", "ENV_VERIFYING", {"env_id": env_id})
-                    if env_id in self.implicit_ws_slots and action in ("stop", "restart"):
-                        raise LockedError(f"工作区 '{env_id}' 存在活跃直连连接", "ENV_BUSY_IMPLICIT", {"env_id": env_id})
-                preserve_own = bool(ex and req_lid and secrets.compare_digest(req_lid, ex["lease_id"]))
-
         if action == "start":
+            async with self.state_lock:
+                self._validate_agent_mutating_action_locked(env_id, "start", req_lid, time.monotonic())
             await self.start_profile(env_id, focus_window=False, from_agent=True)
             async with self.state_lock:
+                now_after = time.monotonic()
+                self._sweep_expired_locked(now_after)
                 self._require_agent_profile_locked(env_id)
                 if self.handoffs.get(env_id, {}).get("state") == "pending":
                     raise LockedError(f"工作区 '{env_id}' 正等待人工处理", "ENV_HANDOFF_PENDING", {"env_id": env_id})
+                ex_after = self.exclusive_leases.get(env_id)
+                if req_lid:
+                    if not (ex_after and secrets.compare_digest(req_lid, ex_after["lease_id"])):
+                        raise LockedError("租约在启动期间已失效，请重新申领", "LEASE_EXPIRED", {"env_id": env_id})
+                else:
+                    if ex_after is not None:
+                        raise LockedError(
+                            f"工作区 '{env_id}' 在启动期间已被 '{ex_after['owner']}' 独占锁定",
+                            "ENV_LEASED",
+                            {"env_id": env_id, "owner": ex_after["owner"]},
+                        )
+                    if self.readonly_leases.get(env_id):
+                        raise LockedError(f"工作区 '{env_id}' 正在执行只读巡检", "ENV_VERIFYING", {"env_id": env_id})
             return {"ok": True, "env_id": env_id, "running": True}
+
         if action == "stop":
-            await self.stop_profile(env_id, preserve_lease=False)
+            def _pre_stop() -> bool:
+                return self._validate_agent_mutating_action_locked(env_id, "stop", req_lid, time.monotonic())
+
+            await self.stop_profile(
+                env_id,
+                preserve_lease=False,
+                clear_handoff=False,
+                pre_stop_validator=_pre_stop,
+            )
             return {"ok": True, "env_id": env_id, "running": False}
+
         if action == "restart":
-            await self.restart_profile(env_id, from_agent=True, preserve_lease=preserve_own)
+            def _pre_restart() -> bool:
+                return self._validate_agent_mutating_action_locked(env_id, "restart", req_lid, time.monotonic())
+
+            await self.restart_profile(
+                env_id,
+                from_agent=True,
+                preserve_lease=False,
+                clear_handoff=False,
+                pre_stop_validator=_pre_restart,
+                preserve_lease_from_validator=True,
+            )
+            async with self.state_lock:
+                now_after = time.monotonic()
+                self._sweep_expired_locked(now_after)
+                self._require_agent_profile_locked(env_id)
+                if self.handoffs.get(env_id, {}).get("state") == "pending":
+                    raise LockedError(f"工作区 '{env_id}' 正等待人工处理", "ENV_HANDOFF_PENDING", {"env_id": env_id})
+                ex_after = self.exclusive_leases.get(env_id)
+                if req_lid:
+                    if not (ex_after and secrets.compare_digest(req_lid, ex_after["lease_id"])):
+                        raise LockedError("租约在重启期间已失效，请重新申领", "LEASE_EXPIRED", {"env_id": env_id})
+                else:
+                    if ex_after is not None:
+                        raise LockedError(
+                            f"工作区 '{env_id}' 在重启期间已被 '{ex_after['owner']}' 独占锁定",
+                            "ENV_LEASED",
+                            {"env_id": env_id, "owner": ex_after["owner"]},
+                        )
+                    if self.readonly_leases.get(env_id):
+                        raise LockedError(f"工作区 '{env_id}' 正在执行只读巡检", "ENV_VERIFYING", {"env_id": env_id})
             return {"ok": True, "env_id": env_id, "running": True}
+
         if action == "focus":
+            async with self.state_lock:
+                self._validate_agent_mutating_action_locked(env_id, "focus", req_lid, time.monotonic())
+                head_handoff = self.handoff_queue[0] if self.handoff_queue else None
             if head_handoff and head_handoff != env_id:
                 return {
                     "ok": True,
@@ -4936,6 +5292,7 @@ class FingerprintManager:
                 }
             focused = await self.focus_profile_window(env_id)
             return {"ok": focused, "env_id": env_id, "focused": focused}
+
         raise KeyError(f"未知动作: {action}")
 
     async def run_decor_loop(self) -> None:
@@ -4946,11 +5303,10 @@ class FingerprintManager:
                 self.decor_proc = await asyncio.create_subprocess_exec(
                     sys.executable,
                     DECOR_BIN,
-                    env={
-                        **os.environ,
+                    env=_scrubbed_child_env({
                         "DISPLAY": ":99",
                         "MANAGER_INTERNAL_TOKEN": self.internal_token,
-                    },
+                    }),
                 )
                 code = await self.decor_proc.wait()
                 if not self.shutting_down:
@@ -7008,7 +7364,7 @@ const ENDPOINTS = [
   { m: 'CDP', p: '/l/<lease_id>/p/<env_id>/json/version', d: '绑定租约直连指定环境 CDP（防并发互踩，支持只读巡检沙箱）' },
   { m: 'CDP', p: '/p/<env_id>/json/version', d: '按环境 ID 独立直连 CDP（单客户端兼容，空闲态自动放行）' },
   { m: 'POST', p: '/profiles/<env_id>/handoff', d: '挂起当前环境转人工协同处理（自动置顶红框提醒并冻结 CDP）' },
-  { m: 'POST', p: '/profiles/<env_id>/resume', d: '人工处理完成后恢复环境访问（另有 GET /wait-resume 长轮询）' },
+  { m: 'GET', p: '/profiles/<env_id>/wait-resume', d: '长轮询等待人工在管理员 Web 控制台完成接管恢复（resume 仅限管理员控制台触发）' },
   { m: 'POST', p: '/profiles/<env_id>/start', d: '启动指定已授权环境（另有 /stop、/restart、/focus、/activate）' }
 ];
 
@@ -7458,6 +7814,8 @@ function render() {
       tags.push('<span class="tag-plain tag-lease" title="独占租约: ' + esc(p.lease.owner) + '">AI · ' + esc(p.lease.owner) + '</span>');
     } else if (p.availability === 'verifying') {
       tags.push('<span class="tag-plain tag-lease">巡检中</span>');
+    } else if (p.availability === 'busy_implicit') {
+      tags.push('<span class="tag-plain tag-lease" title="单客户端无租约直连活跃会话">AI · 直连</span>');
     }
 
     const statusHtml = p.running
@@ -7653,7 +8011,7 @@ function openRowMenu(ev, id) {
   if (p.handoff && p.handoff.state === 'pending') {
     items.push('<button class="ctx-item" onclick="doAct(\'' + esc(id) + '\', \'resume\')"><span>完成人工接管</span></button>');
   }
-  if (p.lease || p.availability === 'verifying') {
+  if (p.lease || p.availability === 'verifying' || p.availability === 'busy_implicit') {
     items.push('<button class="ctx-item" onclick="doAct(\'' + esc(id) + '\', \'force-release\')"><span>强制释放租约</span></button>');
   }
   if (p.running) {
@@ -8138,7 +8496,7 @@ async function checkProxy() {
   fb.className = 'proxy-feedback show';
   fb.textContent = '正在检测代理连通性...';
   try {
-    const reqBody = (editingId && !proxyDirty) ? { env_id: editingId } : { proxy: raw };
+    const reqBody = editingId ? (proxyDirty ? { env_id: editingId, proxy: raw } : { env_id: editingId }) : { proxy: raw };
     const r = await api('api/test-proxy', { method: 'POST', body: JSON.stringify(reqBody) });
     if (r.ok) {
       fb.className = 'proxy-feedback show ok';
@@ -8414,12 +8772,23 @@ FP_CHECK_HTML = r"""<!DOCTYPE html>
 
   let rtcCands = [];
   try {
-    const pc = new RTCPeerConnection({ iceServers: [] });
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
     pc.createDataChannel('chk');
-    pc.onicecandidate = e => { if (e.candidate && e.candidate.candidate) rtcCands.push(e.candidate.candidate); };
+    const gatherDone = new Promise(resolve => {
+      pc.onicecandidate = e => {
+        if (e.candidate && e.candidate.candidate) {
+          rtcCands.push(e.candidate.candidate);
+        } else if (!e.candidate) {
+          resolve();
+        }
+      };
+      pc.onicegatheringstatechange = () => {
+        if (pc.iceGatheringState === 'complete') resolve();
+      };
+    });
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    await new Promise(r => setTimeout(r, 450));
+    await Promise.race([gatherDone, new Promise(r => setTimeout(r, 700))]);
     pc.close();
   } catch (_) {}
 
@@ -8428,6 +8797,13 @@ FP_CHECK_HTML = r"""<!DOCTYPE html>
   document.getElementById('stTxt').textContent = wd ? 'webdriver = true (异常)' : 'webdriver = false (正常)';
 
   const dtOpt = Intl.DateTimeFormat().resolvedOptions();
+  const nowDate = new Date();
+  const rtcHasHost = rtcCands.some(c => /\btyp\s+host\b/i.test(c));
+  const rtcHasSrflx = rtcCands.some(c => /\btyp\s+srflx\b/i.test(c));
+  const rtcKinds = [rtcHasHost ? 'host' : '', rtcHasSrflx ? 'srflx' : ''].filter(Boolean).join('/');
+  const rtcSummary = rtcCands.length
+    ? rtcCands.length + ' (' + (rtcKinds ? rtcKinds + ' ' : '') + '请核查)'
+    : '0 (未泄露非代理 UDP/局域网候选)';
   const rows = [
     ['环境标识', envParam],
     ['navigator.webdriver', String(navigator.webdriver)],
@@ -8435,7 +8811,7 @@ FP_CHECK_HTML = r"""<!DOCTYPE html>
     ['navigator.userAgent', navigator.userAgent],
     ['硬件并发 / 内存', navigator.hardwareConcurrency + ' Cores / ' + (navigator.deviceMemory || '?') + ' GB'],
     ['语言与区域', navigator.language + ' · ' + JSON.stringify(navigator.languages) + ' · Intl=' + dtOpt.locale],
-    ['时区与本地时间', dtOpt.timeZone + ' · ' + new Date().toISOString()],
+    ['时区与本地时间', dtOpt.timeZone + ' · 本地 ' + nowDate.toLocaleString() + ' · UTC ' + nowDate.toISOString()],
     ['屏幕与窗口', '屏幕 ' + screen.width + 'x' + screen.height + ' (可用 ' + screen.availWidth + 'x' + screen.availHeight + ') · 窗口 ' + innerWidth + 'x' + innerHeight + ' · DPR=' + devicePixelRatio],
     ['色彩偏好', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'],
     ['WebGL 渲染器', vendor + ' | ' + renderer],
@@ -8443,7 +8819,7 @@ FP_CHECK_HTML = r"""<!DOCTYPE html>
     ['Audio 摘要', audioHash],
     ['命中字体样本', detectedFonts.length ? detectedFonts.join(', ') : '(无)'],
     ['媒体外设', mediaInfo],
-    ['WebRTC 候选数', rtcCands.length + (rtcCands.length ? ' (请核查)' : ' (未泄露局域网候选)')]
+    ['WebRTC 候选数', rtcSummary]
   ];
   const tbl = document.getElementById('tbl');
   const frag = document.createDocumentFragment();
@@ -8484,6 +8860,7 @@ class AsyncHTTPServer:
             409: "Conflict",
             423: "Locked",
             429: "Too Many Requests",
+            431: "Request Header Fields Too Large",
             500: "Internal Server Error",
         }.get(status, "OK")
 
@@ -8626,9 +9003,11 @@ class AsyncHTTPServer:
         location: str,
         extra_headers: list[tuple[str, str]] | None = None,
     ) -> None:
+        clean_loc = str(location or "/").replace("\r", "").replace("\n", "")
+        safe_loc = urllib.parse.quote(clean_loc, safe="/?:@&=+$,;~-_.!*'()#%")
         hdr_lines = [
             "HTTP/1.1 302 Found",
-            f"Location: {location}",
+            f"Location: {safe_loc}",
             "Content-Length: 0",
             "Cache-Control: no-store",
         ]
@@ -8706,6 +9085,18 @@ class AsyncHTTPServer:
                 raw_head += chunk
             sep = raw_head.find(b"\r\n\r\n")
             if sep == -1:
+                if len(raw_head) >= 65536:
+                    await self._send_json(
+                        writer,
+                        431,
+                        {"ok": False, "error": "Request Header Fields Too Large", "error_code": "HEADERS_TOO_LARGE"},
+                    )
+                else:
+                    await self._send_json(
+                        writer,
+                        400,
+                        {"ok": False, "error": "Malformed HTTP request", "error_code": "BAD_REQUEST"},
+                    )
                 return
             head_txt = raw_head[:sep].decode("latin-1")
             body_buf = raw_head[sep + 4 :]
@@ -8724,11 +9115,16 @@ class AsyncHTTPServer:
                         headers[kl] = headers[kl] + "; " + vs
                     else:
                         headers[kl] = vs
-            try:
-                clen = int(headers.get("content-length", "0") or "0")
-            except ValueError:
+            raw_clen = headers.get("content-length")
+            if raw_clen is not None and raw_clen.strip() != "":
+                try:
+                    clen = int(raw_clen.strip())
+                except ValueError:
+                    await self._send_json(writer, 400, {"ok": False, "error": "Invalid Content-Length", "error_code": "BAD_REQUEST"})
+                    return
+            else:
                 clen = 0
-            if clen > 1048576:
+            if clen < 0 or clen > 1048576:
                 await self._send_json(writer, 400, {"ok": False, "error": "Payload Too Large", "error_code": "BAD_REQUEST"})
                 return
             while len(body_buf) < clen:
@@ -8826,6 +9222,8 @@ class AsyncHTTPServer:
                 return
 
             if method == "GET" and path == "/api/auth/verify":
+                # Do NOT call _maybe_slide_cookie_headers here: Caddy forward_auth drops Set-Cookie
+                # on 200 OK by default, which would poison cookie_refreshed_mono before /api/auth/session.
                 sess = self._find_session_from_headers(headers, slide=True)
                 if sess is not None:
                     await self._send_json(writer, 200, {"ok": True})
@@ -8873,8 +9271,6 @@ class AsyncHTTPServer:
                 or path == "/api/internal"
                 or path.startswith("/api/agent/")
                 or path == "/api/agent"
-                or path == "/api/ensure-active"
-                or path.startswith("/api/ensure-running/")
             ):
                 self._require_internal(headers)
 
@@ -8898,23 +9294,24 @@ class AsyncHTTPServer:
                 elif method == "POST" and path == "/api/internal/ws-sync":
                     payload = self._parse_json_body(raw_body)
                     await self._send_json(writer, 200, await self.mgr.sync_ws_presence(payload))
-                elif method == "GET" and path == "/api/ensure-active":
-                    await self._send_json(writer, 200, await self.mgr.ensure_active())
-                elif method == "GET" and path.startswith("/api/ensure-running/"):
-                    eid = urllib.parse.unquote(path[len("/api/ensure-running/") :].strip("/"))
-                    await self._send_json(writer, 200, await self.mgr.ensure_running(eid))
                 elif method == "POST" and path == "/api/agent/authorize-cdp":
                     payload = self._parse_json_body(raw_body)
+                    eid_in = payload.get("env_id") or None
+                    if eid_in is not None and (not isinstance(eid_in, str) or not ENV_ID_RE.fullmatch(eid_in)):
+                        raise ValueError("工作区 ID 格式无效")
                     res = await self.mgr.agent_authorize_cdp(
-                        payload.get("env_id") or None,
+                        eid_in,
                         payload.get("lease_id") or headers.get("x-lease-id") or None,
                         write_intent=bool(payload.get("write_intent", False)),
                     )
                     await self._send_json(writer, 200, res)
                 elif method == "POST" and path == "/api/agent/ws-acquire":
                     payload = self._parse_json_body(raw_body)
+                    eid_in = payload.get("env_id") or None
+                    if eid_in is not None and (not isinstance(eid_in, str) or not ENV_ID_RE.fullmatch(eid_in)):
+                        raise ValueError("工作区 ID 格式无效")
                     res = await self.mgr.agent_ws_acquire(
-                        payload.get("env_id") or None,
+                        eid_in,
                         payload.get("lease_id") or headers.get("x-lease-id") or None,
                         payload.get("conn_id") or None,
                         payload.get("kind") or None,
@@ -8922,8 +9319,11 @@ class AsyncHTTPServer:
                     await self._send_json(writer, 200, res)
                 elif method == "POST" and path == "/api/agent/ws-release":
                     payload = self._parse_json_body(raw_body)
+                    eid_raw = payload.get("env_id")
+                    if eid_raw not in (None, "") and (not isinstance(eid_raw, str) or not ENV_ID_RE.fullmatch(eid_raw)):
+                        raise ValueError("工作区 ID 格式无效")
                     res = await self.mgr.agent_ws_release(
-                        str(payload.get("env_id") or ""),
+                        str(eid_raw or ""),
                         str(payload.get("conn_id") or ""),
                     )
                     await self._send_json(writer, 200, res)
@@ -8944,32 +9344,36 @@ class AsyncHTTPServer:
                             idempotency_key=headers.get("idempotency-key"),
                         ),
                     )
-                elif method == "GET" and path == "/api/agent/ensure-active":
-                    await self._send_json(writer, 200, await self.mgr.agent_ensure_active(headers.get("x-lease-id")))
-                elif method == "GET" and path.startswith("/api/agent/ensure-running/"):
-                    eid = urllib.parse.unquote(path[len("/api/agent/ensure-running/") :].strip("/"))
-                    await self._send_json(writer, 200, await self.mgr.agent_ensure_running(eid, headers.get("x-lease-id")))
                 elif path.startswith("/api/agent/profiles/"):
-                    rest = [urllib.parse.unquote(s) for s in path[len("/api/agent/profiles/") :].strip("/").split("/") if s]
-                    if len(rest) == 1 and method == "GET":
-                        await self._send_json(writer, 200, await self.mgr.agent_get_profile(rest[0]))
-                    elif len(rest) == 2 and method == "GET" and rest[1] == "wait-resume":
-                        qmap = urllib.parse.parse_qs(parsed.query)
-                        seq_val = int((qmap.get("seq") or ["0"])[0] or 0)
-                        tmo_val = float((qmap.get("timeout") or ["25"])[0] or 25.0)
-                        await self._send_json(writer, 200, await self.mgr.agent_wait_resume(rest[0], seq=seq_val, timeout_sec=tmo_val))
-                    elif len(rest) == 2 and method == "POST":
-                        payload = self._parse_json_body(raw_body)
-                        res = await self.mgr.agent_profile_action(
-                            rest[0],
-                            rest[1],
-                            payload,
-                            headers.get("x-lease-id"),
-                            idempotency_key=headers.get("idempotency-key"),
-                        )
-                        await self._send_json(writer, 200, res)
-                    else:
+                    raw_segs = path[len("/api/agent/profiles/") :].rstrip("/").split("/")
+                    if any(not s for s in raw_segs):
                         await self._send_json(writer, 404, {"ok": False, "error": "路由不存在", "error_code": "NOT_FOUND"})
+                    else:
+                        rest = [urllib.parse.unquote(s) for s in raw_segs]
+                        if not ENV_ID_RE.fullmatch(rest[0]):
+                            raise ValueError("工作区 ID 格式无效")
+                        if len(rest) == 1 and method == "GET":
+                            await self._send_json(writer, 200, await self.mgr.agent_get_profile(rest[0]))
+                        elif len(rest) == 2 and method == "GET" and rest[1] == "wait-resume":
+                            qmap = urllib.parse.parse_qs(parsed.query)
+                            try:
+                                seq_val = int((qmap.get("seq") or ["0"])[0] or 0)
+                                tmo_val = float((qmap.get("timeout") or ["25"])[0] or 25.0)
+                            except ValueError as exc:
+                                raise ValueError("seq 或 timeout 参数格式无效") from exc
+                            await self._send_json(writer, 200, await self.mgr.agent_wait_resume(rest[0], seq=seq_val, timeout_sec=tmo_val))
+                        elif len(rest) == 2 and method == "POST":
+                            payload = self._parse_json_body(raw_body)
+                            res = await self.mgr.agent_profile_action(
+                                rest[0],
+                                rest[1],
+                                payload,
+                                headers.get("x-lease-id"),
+                                idempotency_key=headers.get("idempotency-key"),
+                            )
+                            await self._send_json(writer, 200, res)
+                        else:
+                            await self._send_json(writer, 404, {"ok": False, "error": "路由不存在", "error_code": "NOT_FOUND"})
                 else:
                     await self._send_json(writer, 404, {"ok": False, "error": "路由不存在", "error_code": "NOT_FOUND"})
                 return

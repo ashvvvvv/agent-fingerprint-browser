@@ -1,4 +1,6 @@
 import asyncio
+from collections import OrderedDict
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -16,6 +18,32 @@ CDP_UPSTREAM = os.environ.get("CDP_UPSTREAM", "http://127.0.0.1:19201").rstrip("
 PORT = int(os.environ.get("PORT", "9224"))
 CDP_TOKEN = os.environ.get("CDP_TOKEN", "").strip()
 INTERNAL_TOKEN_FILE = Path(os.environ.get("FP_INTERNAL_TOKEN_FILE", "/run/fp-internal.token"))
+ENV_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,31}\Z")
+
+_IPV4_ZERO_NET = ipaddress.IPv4Network("0.0.0.0/8")
+_MAX_TARGET_MSG_DEPTH = 8
+_READONLY_LARGE_FRAME_BYTES = 512 * 1024
+_READONLY_MAX_INFLIGHT = 2048
+_READONLY_INFLIGHT_STALE_SEC = 120.0
+_READONLY_MAX_SENSITIVE_NODES = 10000
+_READONLY_SENSITIVE_FRAME_KEYWORDS = (
+    '"documents"',
+    '"root"',
+    '"node"',
+    '"nodes"',
+    "childNodeInserted",
+    "setChildNodes",
+    "attributeModified",
+    "receivedMessageFromTarget",
+)
+_READONLY_FAST_ID_RE = re.compile(r'"id"\s*:\s*(-?\d+|"(?:[^"\\]|\\.)*")')
+_READONLY_FAST_SID_RE = re.compile(r'"sessionId"\s*:\s*"((?:[^"\\]|\\.)*)"')
+_WS_NAV_FAST_MARKERS = (
+    "Page.navigate",
+    "Target.createTarget",
+    "Target.sendMessageToTarget",
+    "\\u",
+)
 
 
 def resolve_cdp_token(explicit_token: str | None = None) -> str:
@@ -48,12 +76,36 @@ def resolve_internal_token(explicit_token: str | None = None) -> str:
     )
 
 
-def _resolve_public_ws_base() -> str:
-    raw_base = (
-        os.environ.get("PUBLIC_WS_BASE", "").strip()
-        or os.environ.get("PUBLIC_GATEWAY_URL", "").strip()
-        or "https://your-cdp-domain.example.com"
-    ).rstrip("/")
+def _is_valid_configured_public_url(raw: str) -> bool:
+    val = (raw or "").strip()
+    if not val:
+        return False
+    return "example.com" not in val.lower()
+
+
+def _resolve_public_ws_base(request: web.Request | None = None) -> str:
+    env_ws = os.environ.get("PUBLIC_WS_BASE", "").strip()
+    env_gw = os.environ.get("PUBLIC_GATEWAY_URL", "").strip()
+
+    if _is_valid_configured_public_url(env_ws):
+        raw_base = env_ws.rstrip("/")
+    elif _is_valid_configured_public_url(env_gw):
+        raw_base = env_gw.rstrip("/")
+    elif request is not None:
+        fwd_proto = (request.headers.get("X-Forwarded-Proto") or "").split(",", 1)[0].strip().lower()
+        req_scheme = (
+            fwd_proto
+            if fwd_proto in ("http", "https", "ws", "wss")
+            else str(getattr(request, "scheme", "") or "http").lower()
+        )
+        ws_scheme = "wss" if req_scheme in ("https", "wss") else "ws"
+        raw_host = str(getattr(request, "host", "") or "").strip()
+        if not raw_host or any(c in raw_host for c in "\r\n\t /\\@#?"):
+            raw_host = f"127.0.0.1:{PORT}"
+        raw_base = f"{ws_scheme}://{raw_host}".rstrip("/")
+    else:
+        raw_base = f"ws://127.0.0.1:{PORT}"
+
     if raw_base.startswith("https://"):
         ws_base = "wss://" + raw_base[8:]
     elif raw_base.startswith("http://"):
@@ -63,9 +115,14 @@ def _resolve_public_ws_base() -> str:
     else:
         ws_base = "wss://" + raw_base
 
-    if CDP_TOKEN:
-        q_tok = urllib.parse.quote(CDP_TOKEN, safe="")
-        if not ws_base.endswith(f"/{CDP_TOKEN}") and not ws_base.endswith(f"/{q_tok}"):
+    if request is not None:
+        tok = _expected_cdp_token_for_request(request)
+    else:
+        tok = os.environ.get("CDP_TOKEN", "").strip() or CDP_TOKEN
+
+    if tok:
+        q_tok = urllib.parse.quote(tok, safe="")
+        if not ws_base.endswith(f"/{tok}") and not ws_base.endswith(f"/{q_tok}"):
             ws_base = f"{ws_base}/{q_tok}"
     return ws_base
 
@@ -97,7 +154,6 @@ ALLOWED_PROFILE_ACTIONS = frozenset({
     "renew",
     "release",
     "handoff",
-    "resume",
 })
 
 READONLY_HTTP_JSON_PATHS = frozenset({
@@ -109,6 +165,7 @@ READONLY_HTTP_JSON_PATHS = frozenset({
 
 # Strict C++ native read-only CDP allowlist for Swarm Verifier (mode="readonly").
 # Explicitly forbids Input.*, Runtime.*, Debugger.*, Page.navigate/reload/addScript*,
+# Page.getNavigationHistory/getResourceTree, DOM.getOuterHTML, DOMSnapshot.getSnapshot,
 # Target.activateTarget/createTarget/closeTarget, Emulation.*, Network.getCookies/set*, Storage.*.
 READONLY_WS_ALLOWED_METHODS = frozenset({
     "Browser.getVersion",
@@ -124,16 +181,13 @@ READONLY_WS_ALLOWED_METHODS = frozenset({
     "Page.disable",
     "Page.getLayoutMetrics",
     "Page.captureScreenshot",
-    "Page.getNavigationHistory",
     "Page.getFrameTree",
-    "Page.getResourceTree",
     "DOM.enable",
     "DOM.disable",
     "DOM.getDocument",
     "DOM.describeNode",
     "DOM.getBoxModel",
     "DOM.getContentQuads",
-    "DOM.getOuterHTML",
     "DOM.querySelector",
     "DOM.querySelectorAll",
     "DOM.getNodeForLocation",
@@ -141,7 +195,6 @@ READONLY_WS_ALLOWED_METHODS = frozenset({
     "DOMSnapshot.enable",
     "DOMSnapshot.disable",
     "DOMSnapshot.captureSnapshot",
-    "DOMSnapshot.getSnapshot",
     "Accessibility.enable",
     "Accessibility.disable",
     "Accessibility.getFullAXTree",
@@ -190,21 +243,273 @@ def _mgr_headers(app: web.Application, extra: dict[str, str] | None = None) -> d
     return hdrs
 
 
-def public_http_base() -> str:
-    if PUBLIC_WS_BASE.startswith("wss://"):
-        return "https://" + PUBLIC_WS_BASE[6:]
-    if PUBLIC_WS_BASE.startswith("ws://"):
-        return "http://" + PUBLIC_WS_BASE[5:]
-    return PUBLIC_WS_BASE
+def public_http_base(request: web.Request | None = None) -> str:
+    ws_base = _resolve_public_ws_base(request)
+    if ws_base.startswith("wss://"):
+        return "https://" + ws_base[6:]
+    if ws_base.startswith("ws://"):
+        return "http://" + ws_base[5:]
+    return ws_base
 
 
-def build_leased_urls(env_id: str, lease_id: str) -> tuple[str, str]:
-    q_eid = urllib.parse.quote(env_id)
-    q_lid = urllib.parse.quote(lease_id)
+def build_leased_urls(
+    env_id: str,
+    lease_id: str,
+    request: web.Request | None = None,
+) -> tuple[str, str]:
+    q_eid = urllib.parse.quote(env_id, safe="")
+    q_lid = urllib.parse.quote(lease_id, safe="")
+    ws_base = _resolve_public_ws_base(request)
+    http_base = public_http_base(request)
     return (
-        f"{public_http_base()}/l/{q_lid}/p/{q_eid}",
-        f"{PUBLIC_WS_BASE}/l/{q_lid}/p/{q_eid}",
+        f"{http_base}/l/{q_lid}/p/{q_eid}",
+        f"{ws_base}/l/{q_lid}/p/{q_eid}",
     )
+
+
+def validate_env_id(env_id: str) -> str:
+    if not isinstance(env_id, str) or not ENV_ID_RE.fullmatch(env_id):
+        raise web.HTTPBadRequest(
+            text=json.dumps(
+                {"ok": False, "error": "Invalid env_id", "error_code": "INVALID_ENV_ID"},
+                ensure_ascii=False,
+            ),
+            content_type="application/json",
+        )
+    return env_id
+
+
+def validate_cdp_rest(raw_rest: str | None, *, is_ws: bool) -> str:
+    if raw_rest is None or raw_rest == "":
+        rest = "json/version"
+    else:
+        if raw_rest.startswith("/"):
+            raise web.HTTPNotFound(
+                text=json.dumps({"ok": False, "error": "Not Found", "error_code": "NOT_FOUND"}, ensure_ascii=False),
+                content_type="application/json",
+            )
+        rest = raw_rest
+
+    for candidate in (rest, urllib.parse.unquote(rest)):
+        if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in candidate):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"ok": False, "error": "Invalid CDP path", "error_code": "INVALID_CDP_PATH"}, ensure_ascii=False),
+                content_type="application/json",
+            )
+        if "#" in candidate or "\\" in candidate or "?" in candidate:
+            raise web.HTTPBadRequest(
+                text=json.dumps({"ok": False, "error": "Invalid CDP path", "error_code": "INVALID_CDP_PATH"}, ensure_ascii=False),
+                content_type="application/json",
+            )
+        segs = candidate.split("/")
+        if any(seg in ("..", ".") for seg in segs):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"ok": False, "error": "Path traversal is forbidden", "error_code": "INVALID_CDP_PATH"}, ensure_ascii=False),
+                content_type="application/json",
+            )
+
+    if "//" in rest or rest.endswith("/"):
+        raise web.HTTPNotFound(
+            text=json.dumps({"ok": False, "error": "Unsupported CDP path", "error_code": "NOT_FOUND"}, ensure_ascii=False),
+            content_type="application/json",
+        )
+
+    if is_ws:
+        if not rest.startswith("devtools/") or len(rest) <= len("devtools/"):
+            raise web.HTTPNotFound(
+                text=json.dumps({"ok": False, "error": "Unsupported CDP WebSocket path", "error_code": "NOT_FOUND"}, ensure_ascii=False),
+                content_type="application/json",
+            )
+    else:
+        if not (rest == "json" or rest.startswith("json/") or rest.startswith("devtools/")):
+            raise web.HTTPNotFound(
+                text=json.dumps({"ok": False, "error": "Unsupported CDP path", "error_code": "NOT_FOUND"}, ensure_ascii=False),
+                content_type="application/json",
+            )
+    return rest
+
+
+def _parse_ipv4_lenient(host: str) -> ipaddress.IPv4Address | None:
+    if not host or any(c not in "0123456789abcdefABCDEFxX." for c in host):
+        return None
+    parts = host.split(".")
+    if not (1 <= len(parts) <= 4) or any(not p for p in parts):
+        return None
+    nums: list[int] = []
+    for p in parts:
+        try:
+            if p.startswith(("0x", "0X")):
+                val = int(p, 16)
+            elif len(p) > 1 and p.startswith("0"):
+                val = int(p, 8)
+            else:
+                val = int(p, 10)
+        except ValueError:
+            return None
+        if val < 0:
+            return None
+        nums.append(val)
+    if len(nums) == 1:
+        if nums[0] > 0xFFFFFFFF:
+            return None
+        addr_int = nums[0]
+    elif len(nums) == 2:
+        if nums[0] > 0xFF or nums[1] > 0xFFFFFF:
+            return None
+        addr_int = (nums[0] << 24) | nums[1]
+    elif len(nums) == 3:
+        if nums[0] > 0xFF or nums[1] > 0xFF or nums[2] > 0xFFFF:
+            return None
+        addr_int = (nums[0] << 24) | (nums[1] << 16) | nums[2]
+    else:
+        if any(n > 0xFF for n in nums):
+            return None
+        addr_int = (nums[0] << 24) | (nums[1] << 16) | (nums[2] << 8) | nums[3]
+    return ipaddress.IPv4Address(addr_int)
+
+
+def _is_loopback_or_unspecified_host(host: str | None) -> bool:
+    if not host:
+        return False
+    h = host.strip().lower()
+    if h.startswith("[") and h.endswith("]"):
+        h = h[1:-1]
+    if "%" in h:
+        h = h.split("%", 1)[0]
+    h_nodot = h.rstrip(".")
+    if not h_nodot:
+        return False
+    if h_nodot == "localhost" or h_nodot.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(h_nodot)
+    except ValueError:
+        ip = _parse_ipv4_lenient(h_nodot)
+    if ip is None:
+        return False
+    if ip.is_loopback or ip.is_unspecified:
+        return True
+    if isinstance(ip, ipaddress.IPv4Address) and ip in _IPV4_ZERO_NET:
+        return True
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        mapped = ip.ipv4_mapped
+        if mapped.is_loopback or mapped.is_unspecified or mapped in _IPV4_ZERO_NET:
+            return True
+    return False
+
+
+def _check_navigation_url(raw_url: str) -> tuple[bool, str]:
+    if not isinstance(raw_url, str):
+        return False, "Invalid URL type"
+    # Strip ASCII control characters & whitespace (WHATWG URL parser strips \t\r\n and leading/trailing C0)
+    cleaned = "".join(ch for ch in raw_url if ord(ch) >= 0x20 and ord(ch) != 0x7F).strip()
+    if not cleaned:
+        return True, ""
+
+    wrapped = False
+    cur = cleaned
+    for _ in range(8):
+        low = cur.lower()
+        if low.startswith("view-source:"):
+            wrapped = True
+            cur = cur[len("view-source:") :].strip()
+            continue
+        if low.startswith("blob:"):
+            wrapped = True
+            cur = cur[len("blob:") :].strip()
+            continue
+        break
+    else:
+        return False, "Nested URL wrapper scheme is forbidden"
+
+    if not cur:
+        return True, ""
+
+    low_cur = cur.lower()
+    if low_cur.startswith("file:") or low_cur.startswith("filesystem:"):
+        scheme_name = "filesystem" if low_cur.startswith("filesystem:") else "file"
+        return False, f"URL scheme '{scheme_name}' is forbidden"
+
+    # Normalize backslashes for network schemes where Chromium treats '\' as '/'
+    colon_idx = cur.find(":")
+    if colon_idx > 0:
+        cand_scheme = cur[:colon_idx].lower()
+        if cand_scheme in ("http", "https", "ws", "wss", "ftp"):
+            rest_after = cur[colon_idx + 1 :].replace("\\", "/")
+            if not rest_after.startswith("//"):
+                rest_after = "//" + rest_after.lstrip("/")
+            cur = f"{cand_scheme}:{rest_after}"
+        elif cand_scheme == "localhost":
+            return False, "Loopback navigation target is forbidden"
+    elif cur.startswith("\\\\"):
+        cur = "//" + cur[2:].replace("\\", "/")
+
+    try:
+        parts = urllib.parse.urlsplit(cur)
+    except ValueError:
+        return False, "Malformed URL is forbidden"
+
+    scheme = (parts.scheme or "").lower()
+    if scheme in ("file", "filesystem"):
+        return False, f"URL scheme '{scheme}' is forbidden"
+
+    # Handle schemeless host:port (e.g. "127.0.0.1:19201/json/list") that Chrome may auto-prefix with http://
+    if not scheme and not parts.netloc:
+        try:
+            probe = urllib.parse.urlsplit("http://" + cur.replace("\\", "/"))
+            if _is_loopback_or_unspecified_host(probe.hostname):
+                return False, "Loopback navigation target is forbidden"
+        except ValueError:
+            return False, "Malformed URL is forbidden"
+        return True, ""
+
+    try:
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return False, "Malformed URL port is forbidden"
+
+    if _is_loopback_or_unspecified_host(host):
+        # Sole explicit loopback exception: http://127.0.0.1:9300/fp-check (with optional query)
+        if (
+            not wrapped
+            and scheme == "http"
+            and (host or "").lower() == "127.0.0.1"
+            and port == 9300
+            and parts.path == "/fp-check"
+            and not parts.username
+            and not parts.password
+        ):
+            return True, ""
+        return False, "Loopback navigation target is forbidden"
+
+    return True, ""
+
+
+def _check_cdp_ws_navigation_url(payload: object, depth: int = 0) -> tuple[bool, str]:
+    if depth > _MAX_TARGET_MSG_DEPTH:
+        return False, "Maximum Target.sendMessageToTarget nesting depth exceeded"
+    if not isinstance(payload, dict):
+        return True, ""
+    method = str(payload.get("method") or "")
+    raw_params = payload.get("params")
+    params = raw_params if isinstance(raw_params, dict) else {}
+    if method in ("Page.navigate", "Target.createTarget"):
+        target_url = params.get("url")
+        if target_url is not None:
+            if not isinstance(target_url, str):
+                return False, "Invalid URL parameter"
+            return _check_navigation_url(target_url)
+        return True, ""
+    if method == "Target.sendMessageToTarget":
+        raw_inner = params.get("message")
+        if isinstance(raw_inner, str):
+            try:
+                inner = json.loads(raw_inner)
+            except Exception:
+                return False, "Malformed inner JSON in Target.sendMessageToTarget"
+            return _check_cdp_ws_navigation_url(inner, depth=depth + 1)
+    return True, ""
 
 
 def _expected_cdp_token_for_request(request: web.Request) -> str:
@@ -293,6 +598,23 @@ async def authorize_cdp_target(
     ) as resp:
         raw = await resp.text()
         if resp.status >= 400:
+            if write_intent and resp.status in (403, 423):
+                try:
+                    err_obj = json.loads(raw) if raw else {}
+                except Exception:
+                    err_obj = {}
+                if isinstance(err_obj, dict):
+                    err_code = str(err_obj.get("error_code") or "")
+                    err_msg = str(err_obj.get("error") or "")
+                    if err_code == "READONLY_LEASE" or (
+                        resp.status == 403 and ("只读" in err_msg or "readonly" in err_msg.lower())
+                    ):
+                        err_obj["ok"] = False
+                        err_obj["error_code"] = "READONLY_LEASE"
+                        raise web.HTTPForbidden(
+                            text=json.dumps(err_obj, ensure_ascii=False),
+                            content_type="application/json",
+                        )
             _raise_for_manager_error(resp.status, raw)
         data = json.loads(raw)
         return (
@@ -360,13 +682,20 @@ async def ws_release_target(
         pass
 
 
-def rewrite_cdp_json(text: str, env_id: str, lease_id: str | None = None) -> str:
-    q_eid = urllib.parse.quote(env_id)
+def rewrite_cdp_json(
+    text: str,
+    env_id: str,
+    lease_id: str | None = None,
+    request: web.Request | None = None,
+) -> str:
+    ws_root = _resolve_public_ws_base(request)
+    q_eid = urllib.parse.quote(env_id, safe="")
     if lease_id:
-        q_lid = urllib.parse.quote(lease_id)
-        base_ws = f"{PUBLIC_WS_BASE}/l/{q_lid}/p/{q_eid}"
+        q_lid = urllib.parse.quote(lease_id, safe="")
+        base_ws = f"{ws_root}/l/{q_lid}/p/{q_eid}"
     else:
-        base_ws = f"{PUBLIC_WS_BASE}/p/{q_eid}"
+        base_ws = f"{ws_root}/p/{q_eid}"
+    parsed_base = urllib.parse.urlsplit(base_ws)
     text = re.sub(
         r"wss?://[^/\"'\s]+(/[^\s\"']*)",
         lambda m: f"{base_ws}{m.group(1)}",
@@ -374,20 +703,33 @@ def rewrite_cdp_json(text: str, env_id: str, lease_id: str | None = None) -> str
     )
     text = re.sub(
         r"(ws=)[^&\"'\s]+(/[^\s\"'&]*)",
-        lambda m: f"{m.group(1)}{urllib.parse.urlsplit(base_ws).netloc}{urllib.parse.urlsplit(base_ws).path}{m.group(2)}",
+        lambda m: f"{m.group(1)}{parsed_base.netloc}{parsed_base.path}{m.group(2)}",
         text,
     )
     return text
 
 
-def _check_readonly_cdp_payload(payload: object) -> tuple[bool, str]:
+def _check_readonly_cdp_payload(payload: object, depth: int = 0) -> tuple[bool, str]:
+    if depth > _MAX_TARGET_MSG_DEPTH:
+        return False, "Maximum Target.sendMessageToTarget nesting depth exceeded in readonly lease"
     if not isinstance(payload, dict):
         return False, "Invalid JSON-RPC message in readonly lease"
     method = str(payload.get("method") or "")
-    params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    raw_params = payload.get("params")
+    if raw_params is not None and not isinstance(raw_params, dict):
+        return False, "Invalid CDP params in readonly lease"
+    params = raw_params if isinstance(raw_params, dict) else {}
     if method == "Target.setAutoAttach":
         if params.get("waitForDebuggerOnStart"):
             return False, "Target.setAutoAttach(waitForDebuggerOnStart=true) is forbidden in readonly lease"
+        return True, ""
+    if method in ("DOM.getDocument", "DOM.describeNode"):
+        if params.get("pierce"):
+            return False, f"{method}(pierce=true) is forbidden in readonly lease"
+        return True, ""
+    if method == "DOM.getNodeForLocation":
+        if params.get("includeUserAgentShadowDOM"):
+            return False, "DOM.getNodeForLocation(includeUserAgentShadowDOM=true) is forbidden in readonly lease"
         return True, ""
     if method == "Target.sendMessageToTarget":
         raw_inner = params.get("message")
@@ -397,10 +739,511 @@ def _check_readonly_cdp_payload(payload: object) -> tuple[bool, str]:
             inner = json.loads(raw_inner)
         except Exception:
             return False, "Malformed inner JSON in Target.sendMessageToTarget"
-        return _check_readonly_cdp_payload(inner)
+        return _check_readonly_cdp_payload(inner, depth=depth + 1)
     if method not in READONLY_WS_ALLOWED_METHODS:
         return False, f"Method '{method}' is forbidden in readonly lease"
     return True, ""
+
+
+def _extract_readonly_inflight_keys(
+    payload: object,
+    default_sid: str = "",
+    depth: int = 0,
+) -> tuple[bool, list[tuple[str, int | str]], str]:
+    if depth > _MAX_TARGET_MSG_DEPTH:
+        return False, [], "Maximum Target.sendMessageToTarget nesting depth exceeded"
+    if not isinstance(payload, dict):
+        return False, [], "Invalid JSON-RPC message in readonly lease"
+    keys: list[tuple[str, int | str]] = []
+    sid = str(payload.get("sessionId") or default_sid or "")
+    ns_sid = sid if depth == 0 else f"msg:{depth}:{sid}"
+    if "id" in payload and payload["id"] is not None:
+        req_id = payload["id"]
+        if not isinstance(req_id, (int, str)) or isinstance(req_id, bool):
+            return False, [], "Invalid JSON-RPC request id in readonly lease"
+        keys.append((ns_sid, req_id))
+    method = str(payload.get("method") or "")
+    params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    if method == "Target.sendMessageToTarget":
+        raw_inner = params.get("message")
+        if not isinstance(raw_inner, str):
+            return False, [], "Invalid Target.sendMessageToTarget payload"
+        try:
+            inner = json.loads(raw_inner)
+        except Exception:
+            return False, [], "Malformed inner JSON in Target.sendMessageToTarget"
+        inner_sid = str(params.get("sessionId") or params.get("targetId") or sid or "")
+        ok_in, inner_keys, err_in = _extract_readonly_inflight_keys(
+            inner,
+            default_sid=inner_sid,
+            depth=depth + 1,
+        )
+        if not ok_in:
+            return False, [], err_in
+        keys.extend(inner_keys)
+    return True, keys, ""
+
+
+def _pop_fastpath_inflight_ids(raw_str: str, inflight_ids: OrderedDict[tuple[str, int | str], float]) -> None:
+    if not inflight_ids:
+        return
+    if len(raw_str) <= 1024:
+        window = raw_str
+    else:
+        window = raw_str[:512] + " " + raw_str[-512:]
+    if '"result"' not in window and '"error"' not in window:
+        return
+    id_matches = _READONLY_FAST_ID_RE.findall(window)
+    if not id_matches:
+        return
+    sid_candidates: list[str] = [""]
+    for raw_sid in _READONLY_FAST_SID_RE.findall(window):
+        try:
+            decoded_sid = json.loads(f'"{raw_sid}"')
+        except Exception:
+            decoded_sid = raw_sid
+        if decoded_sid not in sid_candidates:
+            sid_candidates.append(decoded_sid)
+    for raw_id in id_matches:
+        try:
+            parsed_id: int | str = json.loads(raw_id)
+        except Exception:
+            continue
+        if isinstance(parsed_id, bool) or not isinstance(parsed_id, (int, str)):
+            continue
+        for sid_cand in sid_candidates:
+            key = (sid_cand, parsed_id)
+            if key in inflight_ids:
+                inflight_ids.pop(key, None)
+
+
+def _scrub_dom_snapshot_result(result: dict) -> bool:
+    docs = result.get("documents")
+    strings = result.get("strings")
+    if not isinstance(docs, list) or not isinstance(strings, list):
+        return False
+
+    str_len = len(strings)
+    empty_idx = -1
+    for idx, val in enumerate(strings):
+        if val == "":
+            empty_idx = idx
+            break
+
+    def _get_str(idx: object) -> str:
+        if isinstance(idx, int) and not isinstance(idx, bool) and 0 <= idx < str_len:
+            val = strings[idx]
+            if isinstance(val, str):
+                return val
+        return ""
+
+    def _ensure_empty_idx() -> int:
+        nonlocal empty_idx, str_len
+        if empty_idx == -1:
+            empty_idx = len(strings)
+            strings.append("")
+            str_len = len(strings)
+        return empty_idx
+
+    replaced_str_indices: set[int] = set()
+    changed = False
+
+    for doc in docs:
+        if not isinstance(doc, dict):
+            continue
+        nodes = doc.get("nodes")
+        if not isinstance(nodes, dict):
+            continue
+        node_names = nodes.get("nodeName")
+        attrs_list = nodes.get("attributes")
+        if not isinstance(node_names, list):
+            continue
+
+        sensitive_nodes: set[int] = set()
+        for i, name_idx in enumerate(node_names):
+            if _get_str(name_idx).lower() != "input":
+                continue
+            attrs = attrs_list[i] if (isinstance(attrs_list, list) and i < len(attrs_list)) else None
+            if not isinstance(attrs, list):
+                continue
+            is_sensitive = False
+            for j in range(0, len(attrs) - 1, 2):
+                if _get_str(attrs[j]).lower() == "type":
+                    t_val = _get_str(attrs[j + 1]).strip().lower()
+                    if t_val in ("password", "hidden"):
+                        is_sensitive = True
+                        break
+            if not is_sensitive:
+                continue
+            sensitive_nodes.add(i)
+            for j in range(0, len(attrs) - 1, 2):
+                if _get_str(attrs[j]).lower() == "value":
+                    old_idx = attrs[j + 1]
+                    if isinstance(old_idx, int) and not isinstance(old_idx, bool) and 0 <= old_idx < str_len:
+                        e_idx = _ensure_empty_idx()
+                        if old_idx != e_idx:
+                            replaced_str_indices.add(old_idx)
+                            attrs[j + 1] = e_idx
+                            changed = True
+
+        if not sensitive_nodes:
+            continue
+
+        # Also catch any UA shadow descendants of sensitive <input> via parentIndex
+        sensitive_tree = set(sensitive_nodes)
+        parent_indices = nodes.get("parentIndex")
+        if isinstance(parent_indices, list):
+            for i in range(len(parent_indices)):
+                if i in sensitive_tree:
+                    continue
+                cur = parent_indices[i]
+                steps = 0
+                while isinstance(cur, int) and not isinstance(cur, bool) and 0 <= cur < len(parent_indices) and steps < 64:
+                    if cur in sensitive_tree:
+                        sensitive_tree.add(i)
+                        break
+                    nxt = parent_indices[cur]
+                    if nxt == cur:
+                        break
+                    cur = nxt
+                    steps += 1
+
+        node_values = nodes.get("nodeValue")
+        if isinstance(node_values, list):
+            for ni in sensitive_tree:
+                if ni < len(node_values):
+                    old_idx = node_values[ni]
+                    if isinstance(old_idx, int) and not isinstance(old_idx, bool) and 0 <= old_idx < str_len:
+                        e_idx = _ensure_empty_idx()
+                        if old_idx != e_idx:
+                            replaced_str_indices.add(old_idx)
+                            node_values[ni] = e_idx
+                            changed = True
+
+        for rare_field in ("inputValue", "textValue"):
+            rare = nodes.get(rare_field)
+            if not isinstance(rare, dict):
+                continue
+            r_indices = rare.get("index")
+            r_values = rare.get("value")
+            if not isinstance(r_indices, list) or not isinstance(r_values, list):
+                continue
+            for k in range(min(len(r_indices), len(r_values))):
+                if r_indices[k] in sensitive_tree:
+                    old_idx = r_values[k]
+                    if isinstance(old_idx, int) and not isinstance(old_idx, bool) and 0 <= old_idx < str_len:
+                        e_idx = _ensure_empty_idx()
+                        if old_idx != e_idx:
+                            replaced_str_indices.add(old_idx)
+                            r_values[k] = e_idx
+                            changed = True
+
+        layout = doc.get("layout")
+        if isinstance(layout, dict):
+            l_nodes = layout.get("nodeIndex")
+            l_text = layout.get("text")
+            if isinstance(l_nodes, list) and isinstance(l_text, list):
+                for k in range(min(len(l_nodes), len(l_text))):
+                    if l_nodes[k] in sensitive_tree:
+                        old_idx = l_text[k]
+                        if isinstance(old_idx, int) and not isinstance(old_idx, bool) and 0 <= old_idx < str_len:
+                            e_idx = _ensure_empty_idx()
+                            if old_idx != e_idx:
+                                replaced_str_indices.add(old_idx)
+                                l_text[k] = e_idx
+                                changed = True
+
+    if replaced_str_indices:
+        # Single O(N+S) pass scanning ONLY valid StringIndex fields (never backendNodeId/bounds)
+        still_referenced: set[int] = set()
+
+        def _mark(val: object) -> None:
+            if isinstance(val, int) and not isinstance(val, bool) and val in replaced_str_indices:
+                still_referenced.add(val)
+
+        for doc in docs:
+            if not isinstance(doc, dict):
+                continue
+            for doc_field in (
+                "documentURL",
+                "title",
+                "baseURL",
+                "contentLanguage",
+                "encodingName",
+                "publicId",
+                "systemId",
+                "frameId",
+            ):
+                _mark(doc.get(doc_field))
+
+            nodes = doc.get("nodes")
+            if isinstance(nodes, dict):
+                for list_field in ("nodeName", "nodeValue"):
+                    arr = nodes.get(list_field)
+                    if isinstance(arr, list):
+                        for item in arr:
+                            _mark(item)
+                attrs_list = nodes.get("attributes")
+                if isinstance(attrs_list, list):
+                    for attrs in attrs_list:
+                        if isinstance(attrs, list):
+                            for item in attrs:
+                                _mark(item)
+                for rare_field in (
+                    "inputValue",
+                    "textValue",
+                    "currentSourceURL",
+                    "originURL",
+                    "shadowRootType",
+                    "pseudoType",
+                    "pseudoIdentifier",
+                ):
+                    rare = nodes.get(rare_field)
+                    if isinstance(rare, dict):
+                        vals = rare.get("value")
+                        if isinstance(vals, list):
+                            for item in vals:
+                                _mark(item)
+
+            layout = doc.get("layout")
+            if isinstance(layout, dict):
+                l_styles = layout.get("styles")
+                if isinstance(l_styles, list):
+                    for style_row in l_styles:
+                        if isinstance(style_row, list):
+                            for item in style_row:
+                                _mark(item)
+                for layout_list_field in ("text", "blendedBackgroundColors"):
+                    arr = layout.get(layout_list_field)
+                    if isinstance(arr, list):
+                        for item in arr:
+                            _mark(item)
+
+        for old_idx in replaced_str_indices:
+            if old_idx not in still_referenced and 0 <= old_idx < len(strings):
+                if strings[old_idx] != "":
+                    strings[old_idx] = ""
+                    changed = True
+
+    return changed
+
+
+def _scrub_dom_node(
+    node: dict,
+    sid: str,
+    sensitive_nodes: set[tuple[str, int]],
+    depth: int = 0,
+) -> bool:
+    if not isinstance(node, dict) or depth > 256:
+        return False
+    changed = False
+    nname = str(node.get("nodeName") or node.get("localName") or "").lower()
+    nid = node.get("nodeId")
+    nid_is_int = isinstance(nid, int) and not isinstance(nid, bool)
+
+    if nname == "input" or (nid_is_int and (sid, nid) in sensitive_nodes):
+        attrs = node.get("attributes")
+        is_sensitive = nid_is_int and (sid, nid) in sensitive_nodes
+        if nname == "input" and isinstance(attrs, list):
+            for j in range(0, len(attrs) - 1, 2):
+                if isinstance(attrs[j], str) and attrs[j].lower() == "type":
+                    t_val = str(attrs[j + 1] or "").strip().lower()
+                    if t_val in ("password", "hidden"):
+                        is_sensitive = True
+                        break
+        if is_sensitive:
+            if nid_is_int and len(sensitive_nodes) < _READONLY_MAX_SENSITIVE_NODES:
+                sensitive_nodes.add((sid, nid))
+            if isinstance(attrs, list):
+                for j in range(0, len(attrs) - 1, 2):
+                    if isinstance(attrs[j], str) and attrs[j].lower() == "value":
+                        if attrs[j + 1] != "":
+                            attrs[j + 1] = ""
+                            changed = True
+            if "shadowRoots" in node:
+                node.pop("shadowRoots", None)
+                changed = True
+            if isinstance(node.get("nodeValue"), str) and node["nodeValue"] != "":
+                node["nodeValue"] = ""
+                changed = True
+
+    for single_key in ("contentDocument", "templateContent", "importedDocument"):
+        child = node.get(single_key)
+        if isinstance(child, dict):
+            if _scrub_dom_node(child, sid, sensitive_nodes, depth + 1):
+                changed = True
+
+    for list_key in ("children", "shadowRoots", "pseudoElements"):
+        items = node.get(list_key)
+        if isinstance(items, list):
+            for item in items:
+                if isinstance(item, dict):
+                    if _scrub_dom_node(item, sid, sensitive_nodes, depth + 1):
+                        changed = True
+
+    return changed
+
+
+def _scrub_readonly_message(
+    data: dict,
+    sensitive_nodes: set[tuple[str, int]],
+    completed_ids: list[tuple[str, int | str]],
+    *,
+    outer_sid: str = "",
+    depth: int = 0,
+) -> bool:
+    if not isinstance(data, dict) or depth > _MAX_TARGET_MSG_DEPTH:
+        return False
+
+    sid = str(data.get("sessionId") or outer_sid or "")
+    ns_sid = sid if depth == 0 else f"msg:{depth}:{sid}"
+    req_id = data.get("id")
+    if (
+        isinstance(req_id, (int, str))
+        and not isinstance(req_id, bool)
+        and ("result" in data or "error" in data)
+    ):
+        completed_ids.append((ns_sid, req_id))
+        if depth > 0:
+            completed_ids.append((sid, req_id))
+
+    changed = False
+    method = data.get("method")
+    params = data.get("params")
+
+    if method == "Target.receivedMessageFromTarget" and isinstance(params, dict):
+        raw_inner = params.get("message")
+        if isinstance(raw_inner, str):
+            if depth >= _MAX_TARGET_MSG_DEPTH:
+                params["message"] = "{}"
+                return True
+            inner_sid = str(params.get("sessionId") or params.get("targetId") or sid or "")
+            try:
+                inner_obj = json.loads(raw_inner)
+            except Exception:
+                inner_obj = None
+            if isinstance(inner_obj, dict):
+                before_len = len(completed_ids)
+                inner_changed = _scrub_readonly_message(
+                    inner_obj,
+                    sensitive_nodes,
+                    completed_ids,
+                    outer_sid=inner_sid,
+                    depth=depth + 1,
+                )
+                # Also pop by targetId if both sessionId and targetId were present
+                alt_tid = str(params.get("targetId") or "")
+                if alt_tid and alt_tid != inner_sid and len(completed_ids) > before_len:
+                    inner_id = inner_obj.get("id")
+                    if isinstance(inner_id, (int, str)) and not isinstance(inner_id, bool):
+                        completed_ids.append((f"msg:{depth + 1}:{alt_tid}", inner_id))
+                if inner_changed:
+                    params["message"] = json.dumps(inner_obj, ensure_ascii=False, separators=(",", ":"))
+                    changed = True
+
+    if method == "DOM.attributeModified" and isinstance(params, dict):
+        attr_name = str(params.get("name") or "").lower()
+        nid = params.get("nodeId")
+        nid_is_int = isinstance(nid, int) and not isinstance(nid, bool)
+        if attr_name == "type":
+            t_val = str(params.get("value") or "").strip().lower()
+            if nid_is_int:
+                if t_val in ("password", "hidden"):
+                    if len(sensitive_nodes) < _READONLY_MAX_SENSITIVE_NODES:
+                        sensitive_nodes.add((sid, nid))
+                else:
+                    sensitive_nodes.discard((sid, nid))
+        elif attr_name == "value":
+            if params.get("value") != "":
+                params["value"] = ""
+                changed = True
+
+    result = data.get("result")
+    if isinstance(result, dict):
+        if "documents" in result and "strings" in result:
+            if _scrub_dom_snapshot_result(result):
+                changed = True
+        if isinstance(result.get("root"), dict):
+            if _scrub_dom_node(result["root"], sid, sensitive_nodes):
+                changed = True
+        if isinstance(result.get("node"), dict):
+            if _scrub_dom_node(result["node"], sid, sensitive_nodes):
+                changed = True
+        if isinstance(result.get("nodes"), list):
+            for item in result["nodes"]:
+                if isinstance(item, dict):
+                    if _scrub_dom_node(item, sid, sensitive_nodes):
+                        changed = True
+
+    if isinstance(params, dict):
+        if isinstance(params.get("root"), dict):
+            if _scrub_dom_node(params["root"], sid, sensitive_nodes):
+                changed = True
+        if isinstance(params.get("node"), dict):
+            if _scrub_dom_node(params["node"], sid, sensitive_nodes):
+                changed = True
+        if isinstance(params.get("nodes"), list):
+            for item in params["nodes"]:
+                if isinstance(item, dict):
+                    if _scrub_dom_node(item, sid, sensitive_nodes):
+                        changed = True
+
+    return changed
+
+
+def _scrub_readonly_frame_sync(
+    raw_str: str,
+    sensitive_nodes: set[tuple[str, int]],
+) -> tuple[str, list[tuple[str, int | str]]]:
+    completed_ids: list[tuple[str, int | str]] = []
+    try:
+        data = json.loads(raw_str)
+    except Exception:
+        return raw_str, completed_ids
+    if not isinstance(data, dict):
+        return raw_str, completed_ids
+    changed = _scrub_readonly_message(data, sensitive_nodes, completed_ids)
+    if not changed:
+        return raw_str, completed_ids
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")), completed_ids
+
+
+def _extract_viewport_dpr(res: dict) -> float:
+    vis_vp = res.get("visualViewport") or {}
+    css_vp = res.get("cssVisualViewport") or res.get("cssLayoutViewport") or {}
+    content_sz = res.get("contentSize") or {}
+    css_content_sz = res.get("cssContentSize") or {}
+
+    try:
+        zoom = float(vis_vp.get("zoom") or 0.0)
+    except (TypeError, ValueError):
+        zoom = 0.0
+    if zoom > 0.0 and abs(zoom - 1.0) > 1e-6:
+        return round(zoom, 2)
+
+    try:
+        c_w = float(content_sz.get("width") or 0.0)
+        cc_w = float(css_content_sz.get("width") or 0.0)
+    except (TypeError, ValueError):
+        c_w, cc_w = 0.0, 0.0
+    if c_w > 0.0 and cc_w > 0.0 and abs((c_w / cc_w) - 1.0) > 1e-6:
+        return round(c_w / cc_w, 2)
+
+    try:
+        vw = float(vis_vp.get("clientWidth") or 0.0)
+        cw = float(css_vp.get("clientWidth") or 0.0)
+    except (TypeError, ValueError):
+        vw, cw = 0.0, 0.0
+    if vw > 0.0 and cw > 0.0 and abs((vw / cw) - 1.0) > 1e-6:
+        return round(vw / cw, 2)
+
+    if zoom > 0.0:
+        return round(zoom, 2)
+    if c_w > 0.0 and cc_w > 0.0:
+        return round(c_w / cc_w, 2)
+    if vw > 0.0 and cw > 0.0:
+        return round(vw / cw, 2)
+    return 1.0
 
 
 async def probe_viewport_for_profile(app: web.Application, prof: dict) -> tuple[dict | None, dict | None]:
@@ -456,12 +1299,16 @@ async def probe_viewport_for_profile(app: web.Application, prof: dict) -> tuple[
 
         viewport = None
         window_bounds = None
-        async with session.ws_connect(
-            browser_ws,
-            headers=host_hdr,
+        ws = await asyncio.wait_for(
+            session.ws_connect(
+                browser_ws,
+                headers=host_hdr,
+                timeout=aiohttp.ClientWSTimeout(ws_close=2.0),
+                heartbeat=15.0,
+            ),
             timeout=1.5,
-            heartbeat=15.0,
-        ) as ws:
+        )
+        try:
             await ws.send_json({"id": 1, "method": "Browser.getWindowForTarget", "params": {"targetId": target_id}})
             await ws.send_json({"id": 2, "method": "Target.attachToTarget", "params": {"targetId": target_id, "flatten": True}})
 
@@ -490,11 +1337,9 @@ async def probe_viewport_for_profile(app: web.Application, prof: dict) -> tuple[
                 elif mid == 3 and "result" in data:
                     res = data["result"]
                     css_vp = res.get("cssVisualViewport") or res.get("cssLayoutViewport") or {}
-                    vis_vp = res.get("visualViewport") or {}
                     cw = int(round(float(css_vp.get("clientWidth") or 0)))
                     ch = int(round(float(css_vp.get("clientHeight") or 0)))
-                    vw = float(vis_vp.get("clientWidth") or cw)
-                    dpr = round(vw / cw, 2) if cw > 0 and vw > 0 else 1.0
+                    dpr = _extract_viewport_dpr(res)
                     if cw > 0 and ch > 0:
                         viewport = {
                             "width": cw,
@@ -505,6 +1350,11 @@ async def probe_viewport_for_profile(app: web.Application, prof: dict) -> tuple[
                     if sid:
                         await ws.send_json({"id": 4, "method": "Target.detachFromTarget", "params": {"sessionId": sid}})
                     break
+        finally:
+            try:
+                await ws.close()
+            except Exception:
+                pass
 
         if viewport or window_bounds:
             cache[eid] = {
@@ -522,10 +1372,11 @@ def sanitize_profile_for_agent(
     prof: dict,
     viewport: dict | None = None,
     window_bounds: dict | None = None,
+    request: web.Request | None = None,
 ) -> dict:
-    http_base = public_http_base()
+    http_base = public_http_base(request)
     eid = prof["id"]
-    q_eid = urllib.parse.quote(eid)
+    q_eid = urllib.parse.quote(eid, safe="")
     pinned = f"{http_base}/p/{q_eid}"
     out = {
         "id": eid,
@@ -563,7 +1414,6 @@ def sanitize_profile_for_agent(
             "renew": f"{http_base}/profiles/{q_eid}/renew",
             "release": f"{http_base}/profiles/{q_eid}/release",
             "handoff": f"{http_base}/profiles/{q_eid}/handoff",
-            "resume": f"{http_base}/profiles/{q_eid}/resume",
             "wait_resume": f"{http_base}/profiles/{q_eid}/wait-resume",
             "activate": f"{http_base}/profiles/{q_eid}/activate",
             "start": f"{http_base}/profiles/{q_eid}/start",
@@ -718,6 +1568,11 @@ async def healthz(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+async def api_health(request: web.Request) -> web.Response:
+    check_token(request)
+    return web.json_response({"ok": True})
+
+
 async def api_profiles(request: web.Request) -> web.Response:
     check_token(request)
     session: aiohttp.ClientSession = request.app["session"]
@@ -741,8 +1596,8 @@ async def api_profiles(request: web.Request) -> web.Response:
             cached = vp_cache.get(eid) if eid else None
             vp = cached.get("viewport") if (cached and cached.get("pid") == p.get("pid") and p.get("running")) else None
             wb = cached.get("window_bounds") if (cached and cached.get("pid") == p.get("pid") and p.get("running")) else None
-            profs.append(sanitize_profile_for_agent(p, viewport=vp, window_bounds=wb))
-        http_base = public_http_base()
+            profs.append(sanitize_profile_for_agent(p, viewport=vp, window_bounds=wb, request=request))
+        http_base = public_http_base(request)
         return web.json_response({
             "ok": True,
             "agent_active_id": data.get("agent_active_id"),
@@ -787,22 +1642,22 @@ async def api_pool_claim(request: web.Request) -> web.Response:
         data = json.loads(raw)
         eid = data["env_id"]
         lid = data["lease_id"]
-        leased_http, leased_ws = build_leased_urls(eid, lid)
+        leased_http, leased_ws = build_leased_urls(eid, lid, request=request)
         prof_raw = data.get("profile")
         vp, wb = (await probe_viewport_for_profile(request.app, prof_raw)) if isinstance(prof_raw, dict) else (None, None)
         data["leased_cdp_url"] = leased_http
         data["leased_ws_url"] = leased_ws
-        data["pinned_cdp_url"] = f"{public_http_base()}/p/{urllib.parse.quote(eid)}"
+        data["pinned_cdp_url"] = f"{public_http_base(request)}/p/{urllib.parse.quote(eid, safe='')}"
         if isinstance(prof_raw, dict):
-            data["profile"] = sanitize_profile_for_agent(prof_raw, viewport=vp, window_bounds=wb)
+            data["profile"] = sanitize_profile_for_agent(prof_raw, viewport=vp, window_bounds=wb, request=request)
         return web.json_response(data, status=resp.status)
 
 
 async def api_profile_detail(request: web.Request) -> web.Response:
     check_token(request)
-    env_id = request.match_info["env_id"]
+    env_id = validate_env_id(request.match_info["env_id"])
     session: aiohttp.ClientSession = request.app["session"]
-    url = f"{_mgr_base(request.app)}/api/agent/profiles/{urllib.parse.quote(env_id)}"
+    url = f"{_mgr_base(request.app)}/api/agent/profiles/{urllib.parse.quote(env_id, safe='')}"
     async with session.get(
         url,
         headers=_mgr_headers(request.app),
@@ -815,18 +1670,18 @@ async def api_profile_detail(request: web.Request) -> web.Response:
         vp, wb = await probe_viewport_for_profile(request.app, data)
         return web.json_response({
             "ok": True,
-            "profile": sanitize_profile_for_agent(data, viewport=vp, window_bounds=wb),
+            "profile": sanitize_profile_for_agent(data, viewport=vp, window_bounds=wb, request=request),
         }, status=200)
 
 
 async def api_wait_resume(request: web.Request) -> web.Response:
     check_token(request)
-    env_id = request.match_info["env_id"]
+    env_id = validate_env_id(request.match_info["env_id"])
     seq = request.query.get("seq", "0")
     timeout_s = request.query.get("timeout", "25")
     session: aiohttp.ClientSession = request.app["session"]
     qs = urllib.parse.urlencode({"seq": seq, "timeout": timeout_s})
-    url = f"{_mgr_base(request.app)}/api/agent/profiles/{urllib.parse.quote(env_id)}/wait-resume?{qs}"
+    url = f"{_mgr_base(request.app)}/api/agent/profiles/{urllib.parse.quote(env_id, safe='')}/wait-resume?{qs}"
     async with session.get(
         url,
         headers=_mgr_headers(request.app),
@@ -838,13 +1693,13 @@ async def api_wait_resume(request: web.Request) -> web.Response:
         data = json.loads(raw)
         if isinstance(data.get("profile"), dict):
             vp, wb = await probe_viewport_for_profile(request.app, data["profile"])
-            data["profile"] = sanitize_profile_for_agent(data["profile"], viewport=vp, window_bounds=wb)
+            data["profile"] = sanitize_profile_for_agent(data["profile"], viewport=vp, window_bounds=wb, request=request)
         return web.json_response(data, status=200)
 
 
 async def api_profile_action(request: web.Request) -> web.Response:
     check_token(request)
-    env_id = request.match_info["env_id"]
+    env_id = validate_env_id(request.match_info["env_id"])
     action = request.match_info["action"]
     if action not in ALLOWED_PROFILE_ACTIONS:
         raise web.HTTPNotFound(
@@ -863,15 +1718,16 @@ async def api_profile_action(request: web.Request) -> web.Response:
         )
 
     lid_in = extract_lease_id(request, body_in)
-    if lid_in and "lease_id" not in body_in:
-        body_in["lease_id"] = lid_in
+    effective_lid = str(body_in.get("lease_id") or lid_in).strip()
+    if effective_lid:
+        body_in["lease_id"] = effective_lid
     idem_hdr = (request.headers.get("Idempotency-Key") or "").strip()
     extra_hdrs = {"Idempotency-Key": idem_hdr} if idem_hdr else None
     if idem_hdr and action == "claim" and "request_id" not in body_in:
         body_in["request_id"] = idem_hdr
 
     session: aiohttp.ClientSession = request.app["session"]
-    url = f"{_mgr_base(request.app)}/api/agent/profiles/{urllib.parse.quote(env_id)}/{action}"
+    url = f"{_mgr_base(request.app)}/api/agent/profiles/{urllib.parse.quote(env_id, safe='')}/{action}"
     async with session.post(
         url,
         json=body_in,
@@ -889,40 +1745,59 @@ async def api_profile_action(request: web.Request) -> web.Response:
     elif action in ("stop", "restart"):
         await close_env_websockets(request.app, env_id, code=1001, reason="ENV_STOPPED")
         request.app["viewport_cache"].pop(env_id, None)
-    elif action == "release" and lid_in:
-        await close_env_websockets(request.app, env_id, code=1000, reason="LEASE_RELEASED", only_lease_id=lid_in)
+    elif action == "release" and effective_lid:
+        await close_env_websockets(request.app, env_id, code=1000, reason="LEASE_RELEASED", only_lease_id=effective_lid)
 
     if isinstance(data, dict):
-        http_base = public_http_base()
+        http_base = public_http_base(request)
         data["default_cdp_url"] = http_base
-        data["pinned_cdp_url"] = f"{http_base}/p/{urllib.parse.quote(env_id)}"
+        data["pinned_cdp_url"] = f"{http_base}/p/{urllib.parse.quote(env_id, safe='')}"
         out_lid = data.get("lease_id")
         if out_lid:
-            leased_http, leased_ws = build_leased_urls(env_id, str(out_lid))
+            leased_http, leased_ws = build_leased_urls(env_id, str(out_lid), request=request)
             data["leased_cdp_url"] = leased_http
             data["leased_ws_url"] = leased_ws
         if isinstance(data.get("profile"), dict):
             vp, wb = await probe_viewport_for_profile(request.app, data["profile"])
-            data["profile"] = sanitize_profile_for_agent(data["profile"], viewport=vp, window_bounds=wb)
+            data["profile"] = sanitize_profile_for_agent(data["profile"], viewport=vp, window_bounds=wb, request=request)
     return web.json_response(data, status=resp.status)
 
 
 async def proxy_cdp(request: web.Request) -> web.StreamResponse:
     check_token(request)
     pinned_env = request.match_info.get("env_id")
+    if pinned_env is not None:
+        pinned_env = validate_env_id(pinned_env)
     req_lease_id = extract_lease_id(request)
-    rest = request.match_info.get("rest", "").lstrip("/")
-    if not rest:
-        rest = "json/version"
+    is_ws = request.headers.get("Upgrade", "").lower() == "websocket"
+    rest = validate_cdp_rest(request.match_info.get("rest"), is_ws=is_ws)
 
     session: aiohttp.ClientSession = request.app["session"]
-    is_ws = request.headers.get("Upgrade", "").lower() == "websocket"
 
     qs = request.query_string
     if qs and not rest.startswith("json/new"):
         q_pairs = urllib.parse.parse_qsl(qs, keep_blank_values=True)
         q_filtered = [(k, v) for k, v in q_pairs if k not in ("lease", "lease_id")]
         qs = urllib.parse.urlencode(q_filtered)
+
+    if not is_ws and (rest == "json/new" or rest.startswith("json/new/")):
+        url_candidates: list[str] = []
+        if rest.startswith("json/new/"):
+            tail_u = rest[len("json/new/") :]
+            if tail_u:
+                url_candidates.extend((tail_u, urllib.parse.unquote(tail_u)))
+        if qs:
+            url_candidates.extend((qs, urllib.parse.unquote(qs)))
+        for cand_u in url_candidates:
+            ok_u, reason_u = _check_navigation_url(cand_u)
+            if not ok_u:
+                raise web.HTTPForbidden(
+                    text=json.dumps(
+                        {"ok": False, "error": reason_u, "error_code": "FORBIDDEN_URL"},
+                        ensure_ascii=False,
+                    ),
+                    content_type="application/json",
+                )
 
     if is_ws:
         conn_id = "wsc_" + secrets.token_hex(12)
@@ -938,16 +1813,24 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
             request.app["active_ws"].setdefault(env_id, set()).add(conn_entry)
             asyncio.create_task(sync_ws_presence_once(request.app))
 
-            async with session.ws_connect(
-                upstream_ws,
-                headers={"Host": f"127.0.0.1:{cdp_port}"},
-                max_msg_size=0,
-                heartbeat=30.0,
-            ) as ws_up:
+            ws_up = await asyncio.wait_for(
+                session.ws_connect(
+                    upstream_ws,
+                    headers={"Host": f"127.0.0.1:{cdp_port}"},
+                    max_msg_size=0,
+                    timeout=aiohttp.ClientWSTimeout(ws_close=2.0),
+                    heartbeat=30.0,
+                ),
+                timeout=10.0,
+            )
+            try:
+                inflight_ids: OrderedDict[tuple[str, int | str], float] = OrderedDict()
+                sensitive_nodes: set[tuple[str, int]] = set()
 
                 async def c2u():
                     async for msg in ws_client:
-                        conn_entry.last_activity_mono = time.monotonic()
+                        now_mono = time.monotonic()
+                        conn_entry.last_activity_mono = now_mono
                         if msg.type == aiohttp.WSMsgType.TEXT:
                             if effective_mode == "readonly":
                                 try:
@@ -964,6 +1847,70 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
                                         err_pkt["sessionId"] = parsed_msg["sessionId"]
                                     await ws_client.send_str(json.dumps(err_pkt, ensure_ascii=False))
                                     continue
+
+                                ok_keys, req_keys, key_err = _extract_readonly_inflight_keys(parsed_msg)
+                                if not ok_keys:
+                                    err_pkt = {
+                                        "id": parsed_msg.get("id") if isinstance(parsed_msg, dict) else None,
+                                        "error": {"code": -32001, "message": key_err},
+                                    }
+                                    if isinstance(parsed_msg, dict) and "sessionId" in parsed_msg:
+                                        err_pkt["sessionId"] = parsed_msg["sessionId"]
+                                    await ws_client.send_str(json.dumps(err_pkt, ensure_ascii=False))
+                                    continue
+
+                                if req_keys:
+                                    if len(inflight_ids) >= _READONLY_MAX_INFLIGHT:
+                                        cutoff = now_mono - _READONLY_INFLIGHT_STALE_SEC
+                                        while inflight_ids:
+                                            oldest_k, oldest_ts = next(iter(inflight_ids.items()))
+                                            if oldest_ts < cutoff:
+                                                inflight_ids.pop(oldest_k, None)
+                                            else:
+                                                break
+                                    if len(set(req_keys)) != len(req_keys) or any(k in inflight_ids for k in req_keys):
+                                        err_pkt = {
+                                            "id": parsed_msg.get("id") if isinstance(parsed_msg, dict) else None,
+                                            "error": {
+                                                "code": -32001,
+                                                "message": "Duplicate in-flight CDP request id in readonly lease",
+                                            },
+                                        }
+                                        if isinstance(parsed_msg, dict) and "sessionId" in parsed_msg:
+                                            err_pkt["sessionId"] = parsed_msg["sessionId"]
+                                        await ws_client.send_str(json.dumps(err_pkt, ensure_ascii=False))
+                                        continue
+                                    if len(inflight_ids) + len(req_keys) > _READONLY_MAX_INFLIGHT:
+                                        err_pkt = {
+                                            "id": parsed_msg.get("id") if isinstance(parsed_msg, dict) else None,
+                                            "error": {
+                                                "code": -32001,
+                                                "message": "Too many in-flight CDP requests in readonly lease",
+                                            },
+                                        }
+                                        if isinstance(parsed_msg, dict) and "sessionId" in parsed_msg:
+                                            err_pkt["sessionId"] = parsed_msg["sessionId"]
+                                        await ws_client.send_str(json.dumps(err_pkt, ensure_ascii=False))
+                                        continue
+                                    for k in req_keys:
+                                        inflight_ids[k] = now_mono
+                            else:
+                                if any(m in msg.data for m in _WS_NAV_FAST_MARKERS):
+                                    try:
+                                        parsed_nav = json.loads(msg.data)
+                                    except Exception:
+                                        parsed_nav = None
+                                    if parsed_nav is not None:
+                                        ok_nav, nav_reason = _check_cdp_ws_navigation_url(parsed_nav)
+                                        if not ok_nav:
+                                            err_pkt = {
+                                                "id": parsed_nav.get("id") if isinstance(parsed_nav, dict) else None,
+                                                "error": {"code": -32003, "message": f"FORBIDDEN_URL: {nav_reason}"},
+                                            }
+                                            if isinstance(parsed_nav, dict) and "sessionId" in parsed_nav:
+                                                err_pkt["sessionId"] = parsed_nav["sessionId"]
+                                            await ws_client.send_str(json.dumps(err_pkt, ensure_ascii=False))
+                                            continue
                             await ws_up.send_str(msg.data)
                         elif msg.type == aiohttp.WSMsgType.BINARY:
                             if effective_mode == "readonly":
@@ -975,8 +1922,31 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
                 async def u2c():
                     async for msg in ws_up:
                         if msg.type == aiohttp.WSMsgType.TEXT:
-                            await ws_client.send_str(msg.data)
+                            raw_data = msg.data
+                            if effective_mode == "readonly":
+                                if not any(kw in raw_data for kw in _READONLY_SENSITIVE_FRAME_KEYWORDS):
+                                    _pop_fastpath_inflight_ids(raw_data, inflight_ids)
+                                    await ws_client.send_str(raw_data)
+                                    continue
+                                if len(raw_data) > _READONLY_LARGE_FRAME_BYTES:
+                                    out_data, completed_ids = await asyncio.to_thread(
+                                        _scrub_readonly_frame_sync,
+                                        raw_data,
+                                        sensitive_nodes,
+                                    )
+                                else:
+                                    out_data, completed_ids = _scrub_readonly_frame_sync(
+                                        raw_data,
+                                        sensitive_nodes,
+                                    )
+                                for ckey in completed_ids:
+                                    inflight_ids.pop(ckey, None)
+                                await ws_client.send_str(out_data)
+                            else:
+                                await ws_client.send_str(raw_data)
                         elif msg.type == aiohttp.WSMsgType.BINARY:
+                            if effective_mode == "readonly":
+                                continue
                             await ws_client.send_bytes(msg.data)
                         elif msg.type == aiohttp.WSMsgType.CLOSE:
                             await ws_client.close()
@@ -985,6 +1955,12 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
                 done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for t in pending:
                     t.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+            finally:
+                try:
+                    await ws_up.close()
+                except Exception:
+                    pass
         except Exception:
             if ws_client.prepared and not ws_client.closed:
                 try:
@@ -1022,7 +1998,7 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
             request.app,
             pinned_env,
             req_lease_id,
-            write_intent=False,
+            write_intent=is_http_write,
         )
 
     try:
@@ -1065,7 +2041,7 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
             ctype = resp.headers.get("Content-Type", "")
             if "json" in ctype.lower() or rest.startswith("json"):
                 text = await resp.text(errors="replace")
-                text = rewrite_cdp_json(text, env_id, req_lease_id or None)
+                text = rewrite_cdp_json(text, env_id, req_lease_id or None, request=request)
                 json_headers = {k: v for k, v in resp_headers.items() if k.lower() != "content-type"}
                 return web.Response(status=resp.status, text=text, headers=json_headers, content_type="application/json")
             raw = await resp.read()
@@ -1090,6 +2066,12 @@ async def on_startup(app: web.Application) -> None:
     app["ws_sync_task"] = asyncio.create_task(ws_sync_loop(app))
 
 
+async def on_shutdown(app: web.Application) -> None:
+    active_map: dict[str, set[ActiveWSConn]] = app.get("active_ws") or {}
+    for eid in list(active_map.keys()):
+        await close_env_websockets(app, eid, code=1001, reason="GATEWAY_SHUTDOWN")
+
+
 async def on_cleanup(app: web.Application) -> None:
     sync_task = app.get("ws_sync_task")
     if sync_task:
@@ -1098,9 +2080,12 @@ async def on_cleanup(app: web.Application) -> None:
             await sync_task
         except Exception:
             pass
-    for eid in list(app["active_ws"].keys()):
+    active_map: dict[str, set[ActiveWSConn]] = app.get("active_ws") or {}
+    for eid in list(active_map.keys()):
         await close_env_websockets(app, eid, code=1001, reason="GATEWAY_SHUTDOWN")
-    await app["session"].close()
+    session: aiohttp.ClientSession | None = app.get("session")
+    if session is not None and not session.closed:
+        await session.close()
 
 
 def create_app(
@@ -1121,8 +2106,10 @@ def create_app(
     if manager_base:
         app["manager_base"] = manager_base.rstrip("/")
     app.on_startup.append(on_startup)
+    app.on_shutdown.append(on_shutdown)
     app.on_cleanup.append(on_cleanup)
     app.router.add_get("/healthz", healthz)
+    app.router.add_get("/{token}/health", api_health)
     app.router.add_get("/{token}/profiles", api_profiles)
     app.router.add_post("/{token}/profiles/claim", api_pool_claim)
     app.router.add_get("/{token}/profiles/{env_id}", api_profile_detail)

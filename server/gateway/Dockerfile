@@ -3,4 +3,4 @@ RUN pip install --no-cache-dir aiohttp
 COPY app.py /app/app.py
 ENV PORT=9224
 EXPOSE 9224
-CMD ["python", "/app/app.py"]
+CMD ["python", "-u", "/app/app.py"]

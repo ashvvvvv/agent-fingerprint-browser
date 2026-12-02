@@ -6,6 +6,8 @@ services:
     image: fp-browser:latest
     container_name: fp-browser
     restart: unless-stopped
+    init: true
+    stop_grace_period: 25s
     shm_size: 1g
     environment:
       FP_SEED: "${FP_SEED:-10042001}"
@@ -59,11 +61,19 @@ services:
         condition: service_healthy
     security_opt:
       - no-new-privileges:true
+    ulimits:
+      core: 0
     logging:
       driver: "json-file"
       options:
         max-size: "200m"
         max-file: "5"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:9224/' + os.environ['CDP_TOKEN'] + '/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     environment:
       MANAGER_BASE: "http://127.0.0.1:9300"
       CDP_UPSTREAM: "http://127.0.0.1:19201"

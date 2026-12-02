@@ -60,7 +60,7 @@ RUN mkdir -p /opt/fp-chromium && cd /opt/fp-chromium \
     && rm fp.tar.xz
 
 COPY --from=xrdp-builder /tmp/xrdp-install/ /
-RUN ldconfig
+RUN rm -f /etc/xrdp/cert.pem /etc/xrdp/key.pem && ldconfig
 
 ARG SING_BOX_VERSION=1.14.4
 ARG SING_BOX_SHA256=699a1b510aa4396b2176d32d1181920399ebf1e267835da6f3b598d0f7c24968

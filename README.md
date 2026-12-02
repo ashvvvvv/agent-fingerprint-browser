@@ -146,11 +146,18 @@ docker compose up -d --build
 <summary>Caddyfile 反向代理参考（一次登录，同时保护管理台和网页桌面）</summary>
 
 ```caddyfile
+{
+    admin localhost:2019
+}
+
 browser.example.com {
     encode zstd gzip
     redir /panel /panel/ 308
     handle_path /panel/* {
-        reverse_proxy 127.0.0.1:9300
+        reverse_proxy 127.0.0.1:9300 {
+            header_up X-Real-IP {client_ip}
+            header_up X-Forwarded-For {client_ip}
+        }
     }
     handle {
         forward_auth 127.0.0.1:9300 {
@@ -180,6 +187,7 @@ browser.example.com {
             }
         }
         handle {
+            header Cache-Control "no-store"
             reverse_proxy 127.0.0.1:6081 {
                 flush_interval -1
                 transport http {
@@ -220,7 +228,7 @@ cdp.example.com {
 
 **运行中修改代理的行为**：
 - **代理 A 换到代理 B**：先在临时端口验证代理 B 可用，再热切换到当前环境的固定端口；如果失败会自动拉回代理 A。
-- **直连与代理互切**：运行中的浏览器由于启动参数已固定，保存后会保持当前网络不断线并提示“重启环境后生效”；勾选立即应用会重启该浏览器窗口（如果当时有活跃 AI 租约会先拦截提示，防止误杀）。
+- **直连与代理互切**：运行中的浏览器由于启动参数已固定，在 Web 管理台保存后会保持当前网络不断线并标记“配置待重启生效”，需要时手动点击“重启浏览器进程”即可切换；如需一步生效，可通过管理 API `PATCH /api/profiles/<env_id>` 传入 `apply_immediately: true` 自动重启该窗口（若存在活跃 AI 租约、直连会话或待人工接管状态，默认返回 `409` 拦截防误杀，除非显式传 `force: true`）。
 
 ---
 
@@ -309,7 +317,7 @@ Windows 下将 `command` 替换为 `C:\\Users\\your-user\\.fp-browser-venv\\Scri
 <details>
 <summary>受控 CDP 网关 HTTP / WebSocket 接口参考</summary>
 
-除 `/healthz` 外，所有接口均以 `/<CDP_TOKEN>` 为前缀（无 Token 或错误 Token 返回 `404`）：
+除 `/healthz` 外，所有接口均以 `/<CDP_TOKEN>` 为前缀（无 Token 或错误 Token 返回 `403`）：
 
 | 方法与路径 | 说明 |
 | :--- | :--- |
@@ -321,8 +329,7 @@ Windows 下将 `command` 替换为 `C:\\Users\\your-user\\.fp-browser-venv\\Scri
 | `POST /<CDP_TOKEN>/profiles/<env_id>/renew` | 续期租约（默认 120s，上限 1800s） |
 | `POST /<CDP_TOKEN>/profiles/<env_id>/release` | 释放租约 |
 | `POST /<CDP_TOKEN>/profiles/<env_id>/handoff` | 触发人工接管挂起并断开自动化 WS（`4423`） |
-| `GET /<CDP_TOKEN>/profiles/<env_id>/wait-resume` | 长轮询等待人工处理完毕 |
-| `POST /<CDP_TOKEN>/profiles/<env_id>/resume` | 解除挂起恢复访问 |
+| `GET /<CDP_TOKEN>/profiles/<env_id>/wait-resume` | 长轮询等待人工在 Web 管理台点击“完成接管”恢复（网关不提供 Agent 侧 `resume` 接口，仅限人类操作解除挂起） |
 | `WSS /<CDP_TOKEN>/l/<lease_id>/p/<env_id>/devtools/browser/...` | 带租约约束的 CDP WebSocket 入口 |
 
 常见状态码：`403 / 4403` 未开启授权或被撤权，`409 / 4409` 环境已被占用，`423 / 4423` 正在人工接管、租约过期或存在隐式写连接占用；`readonly` 模式下调用任何非白名单写方法会被网关直接拒绝。

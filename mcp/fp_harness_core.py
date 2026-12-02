@@ -149,9 +149,7 @@ READONLY_WS_ALLOWED_METHODS: frozenset[str] = frozenset({
     "Page.disable",
     "Page.getLayoutMetrics",
     "Page.captureScreenshot",
-    "Page.getNavigationHistory",
     "Page.getFrameTree",
-    "Page.getResourceTree",
     "DOM.enable",
     "DOM.disable",
     "DOM.getDocument",
@@ -163,7 +161,6 @@ READONLY_WS_ALLOWED_METHODS: frozenset[str] = frozenset({
     "DOMSnapshot.enable",
     "DOMSnapshot.disable",
     "DOMSnapshot.captureSnapshot",
-    "DOMSnapshot.getSnapshot",
     "Accessibility.enable",
     "Accessibility.disable",
     "Accessibility.getFullAXTree",
@@ -176,7 +173,15 @@ COLOR_BUTTON = (220, 38, 38)    # #DC2626
 COLOR_INPUT = (5, 150, 105)     # #059669
 COLOR_LINK = (37, 99, 235)      # #2563EB
 
+ENV_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,31}\Z")
+_TAG_SPLIT_RE = re.compile(r"[,，\n]+")
 _LEASE_ID_RE = re.compile(r"\bls_[0-9a-fA-F]{12,48}\b")
+_GATEWAY_URL_TOKEN_RE = re.compile(
+    r"((?:https?|wss?)://[^/\s\"']+/)([A-Za-z0-9_.~%-]+)(/(?:profiles|l|p|devtools|json)(?:/|\?|$|[\s\"'#):,;]))"
+)
+_BARE_SINGLE_SEG_TOKEN_RE = re.compile(
+    r"((?:https?|wss?)://[^/\s\"']+/)([A-Za-z0-9_.~%-]{16,})(/?(?=[\s\"'?#):,;]|$))"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -314,15 +319,77 @@ def load_gateway_config() -> GatewayEndpointConfig:
     )
 
 
+def _validate_env_id(env_id: Any, *, allow_auto: bool = False) -> str:
+    if env_id is None:
+        if allow_auto:
+            return ""
+        raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+    raw = str(env_id)
+    if "\n" in raw or "\r" in raw:
+        raise HarnessError("Invalid 'env_id' format.", "BAD_REQUEST", 400)
+    clean = raw.strip()
+    if not clean:
+        if allow_auto:
+            return ""
+        raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+    if allow_auto and clean.lower() == "auto":
+        return ""
+    if not ENV_ID_RE.fullmatch(clean):
+        raise HarnessError("Invalid 'env_id' format.", "BAD_REQUEST", 400)
+    return clean
+
+
+def normalize_tags(raw: Any) -> list[str]:
+    """Normalize string or list of tags: split on [,，\\n]+, strip whitespace & leading '#'."""
+    if raw is None:
+        return []
+    items = raw if isinstance(raw, (list, tuple, set)) else [raw]
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        if item is None:
+            continue
+        for piece in _TAG_SPLIT_RE.split(str(item)):
+            cleaned = piece.strip().lstrip("#").strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                out.append(cleaned)
+    return out
+
+
 def redact_secrets(text: Any, gw: GatewayEndpointConfig | None = None) -> str:
     s = str(text or "")
     if not s:
         return s
-    if gw and gw.token and len(gw.token) >= 6:
-        s = s.replace(gw.token, "***")
+    if gw and gw.token:
+        tok_variants = {
+            t
+            for t in (
+                gw.token,
+                urllib.parse.quote(gw.token, safe=""),
+                urllib.parse.unquote(gw.token),
+            )
+            if t
+        }
+        sorted_toks = sorted(tok_variants, key=len, reverse=True)
+        # Exact origin + first path segment replacement catches even short (<4) gateway tokens
+        if sorted_toks:
+            tok_alt = "|".join(re.escape(t) for t in sorted_toks)
+            for origin in {gw.origin_http, gw.origin_ws}:
+                if origin:
+                    s = re.sub(
+                        re.escape(origin) + r"/(?:" + tok_alt + r")(?=/|\?|#|$|[\s\"'):,;])",
+                        lambda _m, _o=origin: f"{_o}/***",
+                        s,
+                    )
+        # Plain/encoded/decoded token replacement everywhere when len >= 4
+        for tok in sorted_toks:
+            if len(tok) >= 4:
+                s = s.replace(tok, "***")
     s = _LEASE_ID_RE.sub("ls_***", s)
-    s = re.sub(r"(https?://[^/\s\"']+/)([A-Za-z0-9_-]{16,})(/|\b)", r"\1***\3", s)
-    s = re.sub(r"(wss?://[^/\s\"']+/)([A-Za-z0-9_-]{16,})(/|\b)", r"\1***\3", s)
+    s = _GATEWAY_URL_TOKEN_RE.sub(r"\1***\3", s)
+    if gw is None:
+        s = _BARE_SINGLE_SEG_TOKEN_RE.sub(r"\1***\3", s)
     return s
 
 
@@ -477,6 +544,7 @@ class InteractiveRef:
     states: list[str] = field(default_factory=list)
     is_new: bool = False
     frame_offset: tuple[float, float] = (0.0, 0.0)
+    in_subframe: bool = False
 
     def signature(self) -> tuple[str, str, str]:
         return (self.role, self.tag, self.name[:60])
@@ -534,12 +602,26 @@ class NativeCDPSession:
         self.css_w: int = 1280
         self.css_h: int = 860
         self.dpr: float = 1.0
+        self.shot_css_w: float = 1280.0
+        self.shot_css_h: float = 860.0
         self.sent_img_w: int = 1280
         self.sent_img_h: int = 860
         self.last_mouse_xy: tuple[int | float, int | float] = (640, 430)
         self.ref_table: dict[int, InteractiveRef] = {}
         self._prev_url_for_delta: str = ""
         self._prev_signatures: set[tuple[str, str, str]] = set()
+
+        # Persisted passive compliance gate / AX text signal (cleared on URL change/navigation)
+        self.last_compliance_gate: str = "clear"
+        self.last_compliance_reason: str = ""
+        self.last_ax_texts: list[str] = []
+        self._last_compliance_url: str = ""
+
+    def clear_compliance_state(self) -> None:
+        self.last_compliance_gate = "clear"
+        self.last_compliance_reason = ""
+        self.last_ax_texts = []
+        self._last_compliance_url = ""
 
     @property
     def is_open(self) -> bool:
@@ -572,16 +654,74 @@ class NativeCDPSession:
             )
         except Exception as exc:
             msg = redact_secrets(exc, self.gw)
-            if "403" in msg:
-                raise HarnessError(f"Workspace '{self.env_id}' access denied (403 Forbidden).", "FORBIDDEN", 403) from None
-            if "423" in msg:
+            resp = getattr(exc, "response", None)
+            status_code = getattr(resp, "status_code", None)
+            if status_code is None:
+                status_code = getattr(exc, "status_code", None)
+
+            body_data: dict[str, Any] = {}
+            raw_body = getattr(resp, "body", None)
+            if raw_body:
+                try:
+                    body_text = (
+                        raw_body.decode("utf-8", errors="replace")
+                        if isinstance(raw_body, (bytes, bytearray))
+                        else str(raw_body)
+                    )
+                    parsed = json.loads(body_text)
+                    if isinstance(parsed, dict):
+                        body_data = parsed
+                except Exception:
+                    pass
+
+            err_code = str(body_data.get("error_code") or "").strip()
+            err_msg = redact_secrets(body_data.get("error") or "", self.gw) if body_data.get("error") else ""
+            clean_details = sanitize_public_dict(body_data, self.gw) if body_data else None
+
+            if status_code is None:
+                m_st = re.search(r"\bHTTP\s+(400|403|404|409|423)\b", msg)
+                if m_st:
+                    status_code = int(m_st.group(1))
+                elif "403" in msg:
+                    status_code = 403
+                elif "423" in msg:
+                    status_code = 423
+                elif "409" in msg:
+                    status_code = 409
+
+            if status_code == 403:
                 raise HarnessError(
-                    f"Workspace '{self.env_id}' is locked or awaiting human handoff (423).",
-                    "ENV_LOCKED",
-                    423,
+                    err_msg or f"Workspace '{self.env_id}' access denied (403 Forbidden).",
+                    err_code or "FORBIDDEN",
+                    403,
+                    clean_details,
                 ) from None
-            if "409" in msg:
-                raise HarnessError(f"Workspace '{self.env_id}' lease conflict (409).", "LEASE_CONFLICT", 409) from None
+            if status_code == 423:
+                raise HarnessError(
+                    err_msg or f"Workspace '{self.env_id}' is locked or awaiting human handoff (423).",
+                    err_code or "ENV_LOCKED",
+                    423,
+                    clean_details,
+                ) from None
+            if status_code == 409:
+                raise HarnessError(
+                    err_msg or f"Workspace '{self.env_id}' lease conflict (409).",
+                    err_code or "LEASE_CONFLICT",
+                    409,
+                    clean_details,
+                ) from None
+            if isinstance(status_code, int) and status_code >= 400:
+                default_code = (
+                    "BAD_REQUEST"
+                    if status_code == 400
+                    else ("NOT_FOUND" if status_code == 404 else f"HTTP_{status_code}")
+                )
+                raise HarnessError(
+                    err_msg or f"CDP WebSocket handshake rejected (HTTP {status_code}): {msg}",
+                    err_code or default_code,
+                    status_code,
+                    clean_details,
+                ) from None
             raise ConnectionError(f"CDP WebSocket connect failed: {msg}") from None
 
         self._reader_task = asyncio.create_task(self._reader_loop())
@@ -628,17 +768,29 @@ class NativeCDPSession:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            code = getattr(exc, "code", None)
-            reason = getattr(exc, "reason", "") or str(exc)
+            code: int | None = None
+            reason = ""
+            rcvd = getattr(exc, "rcvd", None)
+            if rcvd is not None:
+                code = getattr(rcvd, "code", None)
+                reason = getattr(rcvd, "reason", "") or ""
+            else:
+                if not (ws_exc is not None and isinstance(exc, getattr(ws_exc, "ConnectionClosed", ()))):
+                    code = getattr(exc, "code", None)
+                    reason = getattr(exc, "reason", "") or ""
             if code is None and getattr(self._ws, "close_code", None) is not None:
                 code = self._ws.close_code
                 reason = getattr(self._ws, "close_reason", "") or reason
+            if not reason:
+                reason = str(exc)
             self._closed_code = int(code) if isinstance(code, int) else None
             self._closed_reason = redact_secrets(reason, self.gw)
         finally:
             if self._ws is not None and getattr(self._ws, "close_code", None) is not None:
-                self._closed_code = self._ws.close_code
-                self._closed_reason = redact_secrets(getattr(self._ws, "close_reason", ""), self.gw)
+                if self._closed_code is None:
+                    self._closed_code = self._ws.close_code
+                if not self._closed_reason:
+                    self._closed_reason = redact_secrets(getattr(self._ws, "close_reason", ""), self.gw)
             err = self._build_disconnect_error()
             for fut in list(self._pending.values()):
                 if not fut.done():
@@ -682,8 +834,13 @@ class NativeCDPSession:
                     is_new = tid not in self.known_pages
                     self.known_pages[tid] = tinfo
                     if tid == self.active_target_id:
-                        self.active_url = url or self.active_url
+                        prev_u_base = (self.active_url or "").split("#", 1)[0]
+                        next_u = url or self.active_url
+                        next_u_base = (next_u or "").split("#", 1)[0]
+                        self.active_url = next_u
                         self.active_title = str(tinfo.get("title") or self.active_title)
+                        if prev_u_base and next_u_base and next_u_base != prev_u_base:
+                            self.clear_compliance_state()
                     if method == "Target.targetCreated" and is_new and self.active_target_id:
                         opener = str(tinfo.get("openerId") or "")
                         in_window = now <= self._action_window_until_mono
@@ -699,6 +856,16 @@ class NativeCDPSession:
             old_sid = self._target_to_session.pop(tid, "")
             if old_sid:
                 self._session_to_target.pop(old_sid, None)
+            if tid and tid == self.active_target_id:
+                self.active_target_id = ""
+                if not old_sid or old_sid == self.active_session_id:
+                    self.active_session_id = ""
+                self.active_url = ""
+                self.active_title = ""
+                self.active_loader_id = ""
+                self.inflight_requests.clear()
+                self.open_dialogs.clear()
+                self.clear_compliance_state()
 
         elif method == "Target.attachedToTarget":
             asid = str(params.get("sessionId") or "")
@@ -713,6 +880,14 @@ class NativeCDPSession:
             tid = self._session_to_target.pop(dsid, "")
             if tid and self._target_to_session.get(tid) == dsid:
                 self._target_to_session.pop(tid, None)
+            # Only clear active page handles if the detached session is the active top-level page session (ignore OOPIF child detach)
+            if dsid and dsid == self.active_session_id:
+                self.active_session_id = ""
+                if not tid or tid == self.active_target_id:
+                    self.active_target_id = ""
+                self.inflight_requests.clear()
+                self.open_dialogs.clear()
+                self.clear_compliance_state()
 
         elif sid and sid == self.active_session_id:
             if method == "Network.requestWillBeSent":
@@ -735,6 +910,7 @@ class NativeCDPSession:
                     self.active_url = str(frame.get("url") or self.active_url)
                     self.active_loader_id = str(frame.get("loaderId") or self.active_loader_id)
                     self.last_nav_mono = now
+                    self.clear_compliance_state()
             elif method == "Page.loadEventFired":
                 self.last_load_fired_mono = now
             elif method == "Page.javascriptDialogOpening":
@@ -845,6 +1021,7 @@ class NativeCDPSession:
 
     async def attach_page(self, target_id: str, *, auto_followed_from_idx: int | None = None) -> None:
         """Switch active CDP sessionId to target_id WITHOUT calling Target.activateTarget."""
+        prev_sid = self.active_session_id
         att = await self.send(
             "Target.attachToTarget",
             {"targetId": target_id, "flatten": True},
@@ -861,6 +1038,19 @@ class NativeCDPSession:
         self.auto_followed_from = auto_followed_from_idx
         self.inflight_requests.clear()
         self.open_dialogs.clear()
+        self.clear_compliance_state()
+        self.shot_css_w = float(self.css_w)
+        self.shot_css_h = float(self.css_h)
+
+        # Detach previous session ONLY after updating active_session_id and only when prev_sid != sid
+        if prev_sid and prev_sid != sid:
+            old_tid = self._session_to_target.pop(prev_sid, "")
+            if old_tid and self._target_to_session.get(old_tid) == prev_sid:
+                self._target_to_session.pop(old_tid, None)
+            try:
+                await self.send("Target.detachFromTarget", {"sessionId": prev_sid}, timeout=3.0)
+            except Exception:
+                pass
 
         tinfo = self.known_pages.get(target_id) or {}
         self.active_url = str(tinfo.get("url") or "")
@@ -907,8 +1097,7 @@ class NativeCDPSession:
                 if tid and ttype == "page" and not url.startswith("devtools://"):
                     fresh_pages[tid] = t
                     ordered.append(t)
-            if fresh_pages:
-                self.known_pages = fresh_pages
+            self.known_pages = fresh_pages
             active_idx = 1
             for idx, p in enumerate(ordered, start=1):
                 if p.get("targetId") == self.active_target_id:
@@ -920,6 +1109,42 @@ class NativeCDPSession:
         except Exception:
             pages = list(self.known_pages.values())
             return pages, 1
+
+    async def ensure_active_page(self) -> None:
+        """Ensure active_target_id and active_session_id refer to a live page target."""
+        tabs, _ = await self.refresh_tab_list()
+        if (
+            self.active_target_id
+            and self.active_session_id
+            and self.active_target_id in self.known_pages
+        ):
+            return
+        usable = [
+            p
+            for p in tabs
+            if p.get("targetId")
+            and not str(p.get("url") or "").startswith("devtools://")
+            and "127.0.0.1:9300" not in str(p.get("url") or "")
+        ]
+        if not usable:
+            usable = [p for p in tabs if p.get("targetId")]
+        if usable:
+            chosen = usable[0]
+            for p in usable:
+                u = str(p.get("url") or "")
+                if u and u not in ("about:blank", "chrome://newtab/"):
+                    chosen = p
+                    break
+            await self.attach_page(str(chosen["targetId"]))
+            return
+        if self.mode == "exclusive":
+            created = await self.send("Target.createTarget", {"url": "about:blank"}, timeout=8.0)
+            new_tid = str(created.get("targetId") or "")
+            if new_tid:
+                self.known_pages[new_tid] = {"targetId": new_tid, "type": "page", "url": "about:blank", "title": ""}
+                await self.attach_page(new_tid)
+                return
+        raise HarnessError(f"No inspectable page targets found in workspace '{self.env_id}'.", "NO_PAGE_TARGET")
 
     async def check_and_follow_popup(self) -> bool:
         """If a click/Enter spawned a new page target, follow its sessionId without stealing X11 focus."""
@@ -996,6 +1221,110 @@ def quantize_coord(val: float, limit: int, dpr: float) -> int | float:
     return round(snapped, 4)
 
 
+def compute_shot_css_size(
+    raw_w: int,
+    raw_h: int,
+    css_w: int,
+    css_h: int,
+    dpr: float,
+) -> tuple[float, float]:
+    """
+    Derive the CSS pixel span covered by the full screenshot surface (including classic scrollbars).
+    When 0 <= raw / dpr - css <= 28 (works even with dual scrollbars), return raw / dpr so SoM,
+    image_px, and norm_1000 all map cleanly without right/bottom scrollbar drift.
+    """
+    d = float(dpr) if dpr and dpr > 0.0 else 1.0
+    est_w = (raw_w / d) if raw_w > 0 else float(css_w)
+    est_h = (raw_h / d) if raw_h > 0 else float(css_h)
+    shot_css_w = est_w if (css_w > 0 and 0.0 <= (est_w - float(css_w)) <= 28.0) else float(css_w)
+    shot_css_h = est_h if (css_h > 0 and 0.0 <= (est_h - float(css_h)) <= 28.0) else float(css_h)
+    return shot_css_w, shot_css_h
+
+
+def _derive_dpr(
+    metrics_res: dict[str, Any],
+    *,
+    cw: int,
+    ch: int,
+    raw_png_w: int = 0,
+    raw_png_h: int = 0,
+) -> float:
+    """
+    Derive effective device pixel ratio / page zoom accurately in Blink.
+    Avoids visualViewport.clientWidth / cssVisualViewport.clientWidth (which is always 1.0 in Blink):
+    prefers visualViewport.zoom (> 0 and != 1.0), combined with contentSize/cssContentSize and
+    raw screenshot pixel ratios, falling back to vw/cw or 1.0.
+    """
+    vis_vp = metrics_res.get("visualViewport") if isinstance(metrics_res.get("visualViewport"), dict) else {}
+    css_vp = (
+        metrics_res.get("cssVisualViewport")
+        or metrics_res.get("cssLayoutViewport")
+        or {}
+    )
+    if not isinstance(css_vp, dict):
+        css_vp = {}
+
+    dpr: float = 0.0
+    zoom_raw = vis_vp.get("zoom")
+    if zoom_raw is None:
+        zoom_raw = css_vp.get("zoom")
+    try:
+        zoom_val = float(zoom_raw) if zoom_raw is not None else 0.0
+    except (TypeError, ValueError):
+        zoom_val = 0.0
+    if zoom_val > 0.0 and abs(zoom_val - 1.0) > 1e-3:
+        dpr = round(zoom_val, 4)
+
+    content_sz = metrics_res.get("contentSize") if isinstance(metrics_res.get("contentSize"), dict) else {}
+    css_content_sz = metrics_res.get("cssContentSize") if isinstance(metrics_res.get("cssContentSize"), dict) else {}
+    c_w = float(content_sz.get("width") or 0.0)
+    cc_w = float(css_content_sz.get("width") or 0.0)
+    c_h = float(content_sz.get("height") or 0.0)
+    cc_h = float(css_content_sz.get("height") or 0.0)
+    metrics_ratio = 0.0
+    if c_w > 0.0 and cc_w > 0.0:
+        metrics_ratio = c_w / cc_w
+    elif c_h > 0.0 and cc_h > 0.0:
+        metrics_ratio = c_h / cc_h
+
+    if dpr <= 0.0 and metrics_ratio > 0.0 and abs(metrics_ratio - 1.0) > 0.02:
+        dpr = round(metrics_ratio, 2)
+
+    if raw_png_w > 0 and raw_png_h > 0 and cw > 0 and ch > 0:
+        if dpr <= 0.0:
+            if not (-2.0 <= (raw_png_w - cw) <= 28.0 and -2.0 <= (raw_png_h - ch) <= 28.0):
+                matched_std = 0.0
+                for std_d in (1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0):
+                    sdx = (raw_png_w / std_d) - cw
+                    sdy = (raw_png_h / std_d) - ch
+                    if -2.0 <= sdx <= 28.0 and -2.0 <= sdy <= 28.0:
+                        matched_std = std_d
+                        break
+                if matched_std > 0.0:
+                    dpr = matched_std
+                else:
+                    dpr = round(min(raw_png_w / float(cw), raw_png_h / float(ch)), 2)
+        elif raw_png_w > cw * dpr * 1.15 and raw_png_h > ch * dpr * 1.15:
+            # Handle combined browser zoom + Retina deviceScaleFactor (e.g. zoom=1.25 & DSF=2 -> 2.5)
+            matched_std = 0.0
+            for std_d in (1.5, 1.75, 2.0, 2.25, 2.5, 3.0, 3.5, 4.0):
+                sdx = (raw_png_w / std_d) - cw
+                sdy = (raw_png_h / std_d) - ch
+                if -2.0 <= sdx <= 28.0 and -2.0 <= sdy <= 28.0:
+                    matched_std = std_d
+                    break
+            dpr = matched_std if matched_std > 0.0 else round(min(raw_png_w / float(cw), raw_png_h / float(ch)), 2)
+
+    if dpr <= 0.0:
+        vw = float(vis_vp.get("clientWidth") or cw)
+        if cw > 0 and vw > 0 and abs((vw / cw) - 1.0) > 1e-3:
+            dpr = round(vw / cw, 2)
+        else:
+            dpr = 1.0
+
+    return round(dpr, 4) if dpr > 0.0 else 1.0
+
+
 def convert_tier3_coords(
     x: float,
     y: float,
@@ -1006,6 +1335,8 @@ def convert_tier3_coords(
     sent_img_w: int,
     sent_img_h: int,
     dpr: float,
+    shot_css_w: float | None = None,
+    shot_css_h: float | None = None,
 ) -> tuple[int | float, int | float]:
     cs = str(coord_space or "").strip().lower()
     if cs not in VALID_COORD_SPACES:
@@ -1023,11 +1354,14 @@ def convert_tier3_coords(
     if not (math.isfinite(fx) and math.isfinite(fy)):
         raise CoordValidationError("Coordinates x, y must be finite numbers.")
 
+    eff_shot_w = float(shot_css_w) if shot_css_w and shot_css_w > 0.0 else float(css_w)
+    eff_shot_h = float(shot_css_h) if shot_css_h and shot_css_h > 0.0 else float(css_h)
+
     if cs == "norm_1000":
         if not (0.0 <= fx <= 1000.0 and 0.0 <= fy <= 1000.0):
             raise CoordValidationError(f"norm_1000 coordinates ({fx}, {fy}) must be within [0, 1000].")
-        raw_x = (fx / 1000.0) * css_w
-        raw_y = (fy / 1000.0) * css_h
+        raw_x = (fx / 1000.0) * eff_shot_w
+        raw_y = (fy / 1000.0) * eff_shot_h
     elif cs == "image_px":
         iw = max(1, sent_img_w)
         ih = max(1, sent_img_h)
@@ -1035,8 +1369,8 @@ def convert_tier3_coords(
             raise CoordValidationError(
                 f"image_px coordinates ({fx}, {fy}) exceed last screenshot dimensions ({iw}x{ih})."
             )
-        raw_x = fx * (css_w / float(iw))
-        raw_y = fy * (css_h / float(ih))
+        raw_x = fx * (eff_shot_w / float(iw))
+        raw_y = fy * (eff_shot_h / float(ih))
     else:  # viewport_css
         if not (0.0 <= fx <= css_w + 2 and 0.0 <= fy <= css_h + 2):
             raise CoordValidationError(
@@ -1405,6 +1739,7 @@ def _extract_candidates_from_snapshot(
     page_scroll_x: float,
     page_scroll_y: float,
     dpr: float,
+    layout_metrics: dict[str, Any] | None = None,
 ) -> tuple[list[InteractiveRef], dict[int, int], int]:
     """
     Extract visible interactive elements from DOMSnapshot + AXTree.
@@ -1416,21 +1751,56 @@ def _extract_candidates_from_snapshot(
         return [], {}, 0
 
     parent_backend_map: dict[int, int] = {}
+    vp_clip = (0.0, 0.0, float(css_w), float(css_h))
     doc_offsets: dict[int, tuple[float, float]] = {0: (0.0, 0.0)}
+    doc_clips: dict[int, tuple[float, float, float, float]] = {0: vp_clip}
     total_dom_nodes = 0
     raw_items: list[dict[str, Any]] = []
 
-    # Pre-pass: determine if DOMSnapshot bounds are in physical (DPR-scaled) or CSS pixels
+    # Pre-pass: determine if DOMSnapshot bounds are in physical (metrics_scale/DPR) or CSS pixels
+    lm = layout_metrics if isinstance(layout_metrics, dict) else {}
+    content_sz = lm.get("contentSize") if isinstance(lm.get("contentSize"), dict) else {}
+    css_content_sz = lm.get("cssContentSize") if isinstance(lm.get("cssContentSize"), dict) else {}
+    c_w = float(content_sz.get("width") or 0.0)
+    cc_w = float(css_content_sz.get("width") or 0.0)
+    c_h = float(content_sz.get("height") or 0.0)
+    cc_h = float(css_content_sz.get("height") or 0.0)
+
+    if c_w > 0.0 and cc_w > 0.0:
+        metrics_scale = c_w / cc_w
+    elif c_h > 0.0 and cc_h > 0.0:
+        metrics_scale = c_h / cc_h
+    else:
+        metrics_scale = float(dpr) if dpr and dpr > 0.0 else 1.0
+
+    css_cw = cc_w if cc_w > 0.0 else float(css_w)
     doc0 = docs[0] if isinstance(docs[0], dict) else {}
     doc0_cw = float(doc0.get("contentWidth") or 0.0)
+    doc0_ch = float(doc0.get("contentHeight") or 0.0)
     snap_scale = 1.0
-    if dpr > 1.05 and doc0_cw > 0 and css_w > 0:
-        if abs(doc0_cw - css_w * dpr) < abs(doc0_cw - css_w) * 0.5:
-            snap_scale = dpr
+    if metrics_scale > 0.0 and abs(metrics_scale - 1.0) > 0.02:
+        if doc0_cw > 0.0 and css_cw > 0.0:
+            if abs(doc0_cw - css_cw * metrics_scale) < abs(doc0_cw - css_cw):
+                snap_scale = metrics_scale
+        elif doc0_ch > 0.0 and (cc_h > 0.0 or css_h > 0):
+            ref_ch = cc_h if cc_h > 0.0 else float(css_h)
+            if abs(doc0_ch - ref_ch * metrics_scale) < abs(doc0_ch - ref_ch):
+                snap_scale = metrics_scale
+    # Snap within 2% of dpr to eliminate Blink AdjustInt fractional rounding drift & reflow anomalies
+    if dpr > 0.0 and abs(snap_scale - 1.0) > 0.02 and abs(snap_scale - dpr) / max(dpr, 1e-6) <= 0.02:
+        snap_scale = float(dpr)
 
     for doc_idx, doc in enumerate(docs):
         if not isinstance(doc, dict):
             continue
+        # Skip hidden / display:none / unseeded subdocuments (never default absent subdoc to (0, 0))
+        if doc_idx > 0 and doc_idx not in doc_offsets:
+            continue
+        frame_ox, frame_oy = doc_offsets[doc_idx]
+        clip_x1, clip_y1, clip_x2, clip_y2 = doc_clips.get(doc_idx, vp_clip)
+        if (clip_x2 - clip_x1) < 6.0 or (clip_y2 - clip_y1) < 6.0:
+            continue
+
         nodes = doc.get("nodes") if isinstance(doc.get("nodes"), dict) else {}
         layout = doc.get("layout") if isinstance(doc.get("layout"), dict) else {}
 
@@ -1456,9 +1826,16 @@ def _extract_candidates_from_snapshot(
                     if isinstance(p_bnid, int) and p_bnid > 0:
                         parent_backend_map[bnid] = p_bnid
 
-        scroll_x = float(doc.get("scrollOffsetX") if doc.get("scrollOffsetX") is not None else (page_scroll_x if doc_idx == 0 else 0.0)) / snap_scale
-        scroll_y = float(doc.get("scrollOffsetY") if doc.get("scrollOffsetY") is not None else (page_scroll_y if doc_idx == 0 else 0.0)) / snap_scale
-        frame_ox, frame_oy = doc_offsets.get(doc_idx, (0.0, 0.0))
+        raw_sx = doc.get("scrollOffsetX")
+        raw_sy = doc.get("scrollOffsetY")
+        if raw_sx is not None:
+            scroll_x = float(raw_sx) / snap_scale
+        else:
+            scroll_x = float(page_scroll_x) if doc_idx == 0 else 0.0
+        if raw_sy is not None:
+            scroll_y = float(raw_sy) / snap_scale
+        else:
+            scroll_y = float(page_scroll_y) if doc_idx == 0 else 0.0
 
         l_node_indices = layout.get("nodeIndex") if isinstance(layout.get("nodeIndex"), list) else []
         l_bounds = layout.get("bounds") if isinstance(layout.get("bounds"), list) else []
@@ -1486,20 +1863,6 @@ def _extract_candidates_from_snapshot(
             vx = frame_ox + (bx - scroll_x)
             vy = frame_oy + (by - scroll_y)
 
-            # Propagate iframe viewport origin to child document
-            if n_idx in iframe_node_to_subdoc:
-                sub_idx = iframe_node_to_subdoc[n_idx]
-                if isinstance(sub_idx, int):
-                    doc_offsets[sub_idx] = (vx, vy)
-
-            bnid = backend_ids[n_idx]
-            if not isinstance(bnid, int) or bnid <= 0:
-                continue
-
-            tag = _s_get(strings, node_names[n_idx] if n_idx < len(node_names) else -1).upper()
-            if tag in ("#TEXT", "#COMMENT", "HTML", "BODY", "HEAD", "SCRIPT", "STYLE", "NOSCRIPT"):
-                continue
-
             styles_row = l_styles[l_i] if l_i < len(l_styles) and isinstance(l_styles[l_i], list) else []
             display = _s_get(strings, styles_row[0] if len(styles_row) > 0 else -1).lower()
             visibility = _s_get(strings, styles_row[1] if len(styles_row) > 1 else -1).lower()
@@ -1515,14 +1878,30 @@ def _extract_candidates_from_snapshot(
             except ValueError:
                 pass
 
-            # Viewport intersection check (>= 6px)
-            ix1 = max(0.0, vx)
-            iy1 = max(0.0, vy)
-            ix2 = min(float(css_w), vx + bw)
-            iy2 = min(float(css_h), vy + bh)
+            # Clip element box against enclosing document/iframe clip rect (intersected with viewport)
+            ix1 = max(clip_x1, vx)
+            iy1 = max(clip_y1, vy)
+            ix2 = min(clip_x2, vx + bw)
+            iy2 = min(clip_y2, vy + bh)
             iw = ix2 - ix1
             ih = iy2 - iy1
+
+            # Seed child iframe origin & clip ONLY after host iframe visibility & non-zero size checks
+            if n_idx in iframe_node_to_subdoc:
+                sub_idx = iframe_node_to_subdoc[n_idx]
+                if isinstance(sub_idx, int) and sub_idx > 0 and bw > 0.0 and bh > 0.0 and iw >= 6.0 and ih >= 6.0:
+                    doc_offsets[sub_idx] = (vx, vy)
+                    doc_clips[sub_idx] = (ix1, iy1, ix2, iy2)
+
             if iw < 6.0 or ih < 6.0:
+                continue
+
+            bnid = backend_ids[n_idx]
+            if not isinstance(bnid, int) or bnid <= 0:
+                continue
+
+            tag = _s_get(strings, node_names[n_idx] if n_idx < len(node_names) else -1).upper()
+            if not tag or tag.startswith("#") or tag in ("HTML", "BODY", "HEAD", "SCRIPT", "STYLE", "NOSCRIPT"):
                 continue
 
             # Parse DOM attributes for fallback role/label/type
@@ -1602,6 +1981,7 @@ def _extract_candidates_from_snapshot(
                 "bbox": (round(ix1, 1), round(iy1, 1), round(iw, 1), round(ih, 1)),
                 "center": (round(ix1 + iw / 2.0, 1), round(iy1 + ih / 2.0, 1)),
                 "frame_offset": (frame_ox, frame_oy),
+                "in_subframe": doc_idx > 0,
             })
 
     # Deduplicate same backendNodeId or tight wrapper child/parent duplicates
@@ -1654,6 +2034,7 @@ def _extract_candidates_from_snapshot(
                 center_css=it["center"],
                 states=it["states"],
                 frame_offset=it["frame_offset"],
+                in_subframe=it["in_subframe"],
             )
         )
     return refs, parent_backend_map, total_dom_nodes
@@ -1663,19 +2044,23 @@ def _is_related_in_dom(a_bnid: int, b_bnid: int, parent_map: dict[int, int]) -> 
     if a_bnid == b_bnid:
         return True
     cur = a_bnid
-    for _ in range(12):
+    seen: set[int] = {cur}
+    for _ in range(64):
         cur = parent_map.get(cur, 0)
-        if not cur:
+        if not cur or cur in seen:
             break
         if cur == b_bnid:
             return True
+        seen.add(cur)
     cur = b_bnid
-    for _ in range(12):
+    seen = {cur}
+    for _ in range(64):
         cur = parent_map.get(cur, 0)
-        if not cur:
+        if not cur or cur in seen:
             break
         if cur == a_bnid:
             return True
+        seen.add(cur)
     return False
 
 
@@ -1685,6 +2070,8 @@ async def cull_occluded_refs(
     parent_map: dict[int, int],
     *,
     max_candidates: int = 80,
+    page_scroll_x: float = 0.0,
+    page_scroll_y: float = 0.0,
 ) -> list[InteractiveRef]:
     """
     Zero-JS C++ Blink hit-test occlusion culling via DOM.getNodeForLocation.
@@ -1696,10 +2083,12 @@ async def cull_occluded_refs(
 
     async def _probe(r: InteractiveRef) -> bool:
         # Skip hit-testing sub-frame elements where top-level DOM.getNodeForLocation returns the <iframe> owner
-        if r.frame_offset != (0.0, 0.0):
+        if r.in_subframe or r.frame_offset != (0.0, 0.0):
             return True
-        cx = int(round(max(1.0, min(cdp.css_w - 1.0, r.center_css[0]))))
-        cy = int(round(max(1.0, min(cdp.css_h - 1.0, r.center_css[1]))))
+        vx = max(1.0, min(max(1.0, cdp.css_w - 1.0), r.center_css[0]))
+        vy = max(1.0, min(max(1.0, cdp.css_h - 1.0), r.center_css[1]))
+        cx = int(round(vx + float(page_scroll_x)))
+        cy = int(round(vy + float(page_scroll_y)))
         try:
             res = await cdp.send(
                 "DOM.getNodeForLocation",
@@ -1819,6 +2208,7 @@ def render_out_of_band_som_png(
     *,
     css_w: int,
     css_h: int,
+    dpr: float = 1.0,
     annotate: bool = True,
     max_dim: int = 1344,
 ) -> tuple[bytes, int, int]:
@@ -1832,8 +2222,9 @@ def render_out_of_band_som_png(
 
     raw_w, raw_h = base.size
     if annotate and refs and css_w > 0 and css_h > 0:
-        sx = raw_w / float(css_w)
-        sy = raw_h / float(css_h)
+        shot_css_w, shot_css_h = compute_shot_css_size(raw_w, raw_h, css_w, css_h, dpr)
+        sx = raw_w / float(shot_css_w)
+        sy = raw_h / float(shot_css_h)
         overlay = Image.new("RGBA", (raw_w, raw_h), (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
         font = _load_som_font(size=max(10, int(round(11 * min(sx, sy)))))
@@ -1965,24 +2356,23 @@ class BrowserHarnessCore:
 
     def _build_leased_bases(self, env_id: str, lease_id: str) -> tuple[str, str]:
         gw = self._get_gw()
-        q_eid = urllib.parse.quote(env_id)
-        q_lid = urllib.parse.quote(lease_id)
+        q_eid = urllib.parse.quote(env_id, safe="")
+        q_lid = urllib.parse.quote(lease_id, safe="")
         return (
             f"{gw.http_base}/l/{q_lid}/p/{q_eid}",
             f"{gw.ws_base}/l/{q_lid}/p/{q_eid}",
         )
 
     def _normalize_ws_debugger_url(self, raw_ws: str, lease: LeaseRecord) -> str:
-        """Ensure webSocketDebuggerUrl routes through the token+lease gateway path."""
-        gw = self._get_gw()
+        """Always rewrite webSocketDebuggerUrl onto the client-configured lease.leased_ws_base."""
         sp = urllib.parse.urlsplit(raw_ws)
         path = sp.path or ""
         # Extract /devtools/browser/... suffix
         dev_idx = path.find("/devtools/")
         suffix = path[dev_idx:] if dev_idx >= 0 else path
+        if suffix and not suffix.startswith("/"):
+            suffix = "/" + suffix
         query = f"?{sp.query}" if sp.query else ""
-        if gw.token and f"/{gw.token}/" in path and f"/l/{lease.lease_id}/" in path:
-            return raw_ws
         return f"{lease.leased_ws_base}{suffix}{query}"
 
     def _raise_gateway_http_error(self, status: int, data: dict, env_id: str = "") -> None:
@@ -2003,12 +2393,12 @@ class BrowserHarnessCore:
 
     # ------------------------- Public Tool Operations -------------------------
 
-    async def list_envs(self, *, tag: str | None = None) -> dict[str, Any]:
+    async def list_envs(self, *, tag: str | list[str] | None = None) -> dict[str, Any]:
         gw = self._get_gw()
         url = f"{gw.http_base}/profiles"
-        clean_tag = str(tag or "").strip()
-        if clean_tag:
-            url += "?" + urllib.parse.urlencode({"tag": clean_tag})
+        norm_tags = normalize_tags(tag)
+        if norm_tags:
+            url += "?" + urllib.parse.urlencode({"tag": ",".join(norm_tags)})
         status, data = await self._http.request_json("GET", url, gw=gw, retries=2)
         if status >= 400:
             self._raise_gateway_http_error(status, data)
@@ -2033,16 +2423,14 @@ class BrowserHarnessCore:
         mode: str = "exclusive",
         ephemeral: bool = False,
         request_id: str | None = None,
-        tags: list[str] | None = None,
+        tags: list[str] | str | None = None,
     ) -> tuple[LeaseRecord, dict[str, Any]]:
         gw = self._get_gw()
         eff_mode = "readonly" if mode == "readonly" else "exclusive"
         eff_owner = (owner or ("verifier" if eff_mode == "readonly" else self.default_owner)).strip()[:48]
         eff_ttl = max(30, min(1800, int(ttl_sec)))
 
-        clean_eid = str(env_id or "").strip()
-        if clean_eid.lower() == "auto":
-            clean_eid = ""
+        clean_eid = _validate_env_id(env_id, allow_auto=True)
 
         # Generate a fixed idempotency key ONCE before entering HTTP retry loop
         req_id = str(request_id or "").strip() or ("req_" + secrets.token_hex(12))
@@ -2055,10 +2443,9 @@ class BrowserHarnessCore:
             "ttl_sec": eff_ttl,
             "request_id": req_id,
         }
-        if tags:
-            clean_tags = [str(t).strip() for t in tags if str(t).strip()]
-            if clean_tags:
-                payload["tags"] = clean_tags
+        clean_tags = normalize_tags(tags)
+        if clean_tags:
+            payload["tags"] = clean_tags
         headers: dict[str, str] = {
             "Idempotency-Key": req_id,
         }
@@ -2076,7 +2463,7 @@ class BrowserHarnessCore:
                 headers["X-Lease-Id"] = sent_lease_id
 
         url = (
-            f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid)}/claim"
+            f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid, safe='')}/claim"
             if clean_eid
             else f"{gw.http_base}/profiles/claim"
         )
@@ -2084,6 +2471,7 @@ class BrowserHarnessCore:
             "POST", url, json_body=payload, headers=headers, timeout=28.0, gw=gw, retries=2
         )
         if status >= 400:
+            err_code_resp = str(data.get("error_code") or "")
             if (
                 not ephemeral
                 and eff_mode == "exclusive"
@@ -2093,7 +2481,10 @@ class BrowserHarnessCore:
             ):
                 cur = self._leases.get((clean_eid, "exclusive"))
                 if cur is not None and cur.lease_id == sent_lease_id:
-                    self._leases.pop((clean_eid, "exclusive"), None)
+                    if status == 423 and err_code_resp == "ENV_HANDOFF_PENDING":
+                        cur.paused_by_handoff = True
+                    else:
+                        self._leases.pop((clean_eid, "exclusive"), None)
             self._raise_gateway_http_error(status, data, clean_eid)
 
         claimed_eid = str(data.get("env_id") or clean_eid)
@@ -2151,19 +2542,33 @@ class BrowserHarnessCore:
         mode: str = "exclusive",
         ephemeral: bool = False,
         request_id: str | None = None,
-        tags: list[str] | None = None,
+        tags: list[str] | str | None = None,
     ) -> dict[str, Any]:
         gw = self._get_gw()
-        _, raw_data = await self._claim_lease_record(
-            env_id,
-            owner=owner,
-            purpose=purpose,
-            ttl_sec=ttl_sec,
-            mode=mode,
-            ephemeral=ephemeral,
-            request_id=request_id,
-            tags=tags,
-        )
+        clean_eid = _validate_env_id(env_id, allow_auto=True)
+        if clean_eid:
+            async with self._op_lock_for(clean_eid):
+                _, raw_data = await self._claim_lease_record(
+                    clean_eid,
+                    owner=owner,
+                    purpose=purpose,
+                    ttl_sec=ttl_sec,
+                    mode=mode,
+                    ephemeral=ephemeral,
+                    request_id=request_id,
+                    tags=tags,
+                )
+        else:
+            _, raw_data = await self._claim_lease_record(
+                None,
+                owner=owner,
+                purpose=purpose,
+                ttl_sec=ttl_sec,
+                mode=mode,
+                ephemeral=ephemeral,
+                request_id=request_id,
+                tags=tags,
+            )
         return sanitize_public_dict(raw_data, gw)
 
     async def _ensure_exclusive_lease(self, env_id: str) -> LeaseRecord:
@@ -2174,7 +2579,7 @@ class BrowserHarnessCore:
             if rec.paused_by_handoff:
                 # Probe profile status to see if human already resumed it!
                 st, pdata = await self._http.request_json(
-                    "GET", f"{gw.http_base}/profiles/{urllib.parse.quote(env_id)}", gw=gw, retries=1
+                    "GET", f"{gw.http_base}/profiles/{urllib.parse.quote(env_id, safe='')}", gw=gw, retries=1
                 )
                 if st == 200:
                     prof = pdata.get("profile") or {}
@@ -2192,7 +2597,7 @@ class BrowserHarnessCore:
             # Renew existing lease
             st, rdata = await self._http.request_json(
                 "POST",
-                f"{gw.http_base}/profiles/{urllib.parse.quote(env_id)}/renew",
+                f"{gw.http_base}/profiles/{urllib.parse.quote(env_id, safe='')}/renew",
                 json_body={"ttl_sec": rec.ttl_sec},
                 headers={"X-Lease-Id": rec.lease_id},
                 gw=gw,
@@ -2208,6 +2613,19 @@ class BrowserHarnessCore:
                     )
                 rec.expires_mono = time.monotonic() + float(rdata.get("expires_in_sec") or rec.ttl_sec)
                 return rec
+            if st == 423 and str(rdata.get("error_code") or "") == "ENV_HANDOFF_PENDING":
+                rec.paused_by_handoff = True
+                old_s = self._sessions.pop(env_id, None)
+                if old_s:
+                    await old_s.close()
+                raise HarnessError(
+                    redact_secrets(
+                        rdata.get("error") or f"Workspace '{env_id}' is currently paused for human handoff.",
+                        gw,
+                    ),
+                    error_code="ENV_HANDOFF_PENDING",
+                    status=423,
+                )
             # Expired or lost: drop local record & session and re-claim below
             self._leases.pop((env_id, "exclusive"), None)
             old_s = self._sessions.pop(env_id, None)
@@ -2249,7 +2667,15 @@ class BrowserHarnessCore:
                 if he.error_code == "LEASE_EXPIRED":
                     self._leases.pop((env_id, "exclusive"), None)
                     lease = await self._ensure_exclusive_lease(env_id)
-                elif he.status in (403, 423) or he.error_code in ("FORBIDDEN", "ENV_HANDOFF_PENDING"):
+                elif he.error_code == "ENV_HANDOFF_PENDING":
+                    rec = self._leases.get((env_id, "exclusive"))
+                    if rec is not None:
+                        rec.paused_by_handoff = True
+                    raise
+                elif he.status == 403 or he.error_code == "FORBIDDEN":
+                    self._leases.pop((env_id, "exclusive"), None)
+                    raise
+                elif he.status == 423 or he.error_code == "ENV_LOCKED":
                     raise
             except Exception:
                 await sess.close()
@@ -2261,19 +2687,25 @@ class BrowserHarnessCore:
         try:
             sess = await self._connect_cdp_for_lease(lease)
         except HarnessError as he:
-            if he.status == 409 or he.error_code == "LEASE_EXPIRED":
+            if he.error_code == "LEASE_EXPIRED" or he.status == 409:
                 self._leases.pop((env_id, "exclusive"), None)
                 lease = await self._ensure_exclusive_lease(env_id)
                 sess = await self._connect_cdp_for_lease(lease)
+            elif he.error_code == "ENV_HANDOFF_PENDING":
+                rec = self._leases.get((env_id, "exclusive"))
+                if rec is not None:
+                    rec.paused_by_handoff = True
+                raise
+            elif he.status == 403 or he.error_code == "FORBIDDEN":
+                self._leases.pop((env_id, "exclusive"), None)
+                raise
             else:
                 raise
         self._sessions[env_id] = sess
         return sess, lease
 
     async def release_env(self, env_id: str) -> dict[str, Any]:
-        clean_eid = str(env_id or "").strip()
-        if not clean_eid:
-            raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+        clean_eid = _validate_env_id(env_id, allow_auto=False)
         gw = self._get_gw()
         async with self._op_lock_for(clean_eid):
             sess = self._sessions.pop(clean_eid, None)
@@ -2284,7 +2716,7 @@ class BrowserHarnessCore:
                 return {"ok": True, "env_id": clean_eid, "released": False, "note": "No active local lease held."}
             status, data = await self._http.request_json(
                 "POST",
-                f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid)}/release",
+                f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid, safe='')}/release",
                 json_body={"lease_id": rec.lease_id},
                 headers={"X-Lease-Id": rec.lease_id},
                 gw=gw,
@@ -2303,9 +2735,7 @@ class BrowserHarnessCore:
         wait_for_resume: bool = False,
         wait_timeout_sec: int = 25,
     ) -> dict[str, Any]:
-        clean_eid = str(env_id or "").strip()
-        if not clean_eid:
-            raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+        clean_eid = _validate_env_id(env_id, allow_auto=False)
         gw = self._get_gw()
         r_key = str(reason or "manual_assist").strip().lower()
         if r_key not in VALID_HANDOFF_REASONS:
@@ -2332,7 +2762,7 @@ class BrowserHarnessCore:
 
             status, data = await self._http.request_json(
                 "POST",
-                f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid)}/handoff",
+                f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid, safe='')}/handoff",
                 json_body=payload,
                 headers=headers,
                 gw=gw,
@@ -2355,7 +2785,7 @@ class BrowserHarnessCore:
                 qs = urllib.parse.urlencode({"seq": str(seq), "timeout": str(chunk_wait)})
                 wst, wdata = await self._http.request_json(
                     "GET",
-                    f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid)}/wait-resume?{qs}",
+                    f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid, safe='')}/wait-resume?{qs}",
                     timeout=chunk_wait + 8.0,
                     gw=gw,
                     retries=1,
@@ -2397,6 +2827,8 @@ class BrowserHarnessCore:
         max_elements: int,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         """Execute single-RTT C++ read-only pipeline + out-of-band Pillow SoM."""
+        if not cdp.active_session_id or not cdp.active_target_id:
+            await cdp.ensure_active_page()
         sid = cdp.active_session_id
         want_image = mode in ("som", "raw", "raw_image")
 
@@ -2432,14 +2864,23 @@ class BrowserHarnessCore:
         tabs_list, active_tab_idx = results[3]
         shot_res = results[4] if want_image else {}
 
+        raw_png: bytes | None = None
+        raw_png_w = 0
+        raw_png_h = 0
+        if want_image and shot_res.get("data"):
+            raw_png = base64.b64decode(shot_res["data"])
+            try:
+                with Image.open(io.BytesIO(raw_png)) as _dim_im:
+                    raw_png_w, raw_png_h = _dim_im.size
+            except Exception:
+                raw_png_w, raw_png_h = 0, 0
+
         css_vp = metrics_res.get("cssVisualViewport") or metrics_res.get("cssLayoutViewport") or {}
-        vis_vp = metrics_res.get("visualViewport") or {}
         cw = int(round(float(css_vp.get("clientWidth") or 1280)))
         ch = int(round(float(css_vp.get("clientHeight") or 860)))
         page_x = float(css_vp.get("pageX") or 0.0)
         page_y = float(css_vp.get("pageY") or 0.0)
-        vw = float(vis_vp.get("clientWidth") or cw)
-        dpr = round(vw / cw, 2) if cw > 0 and vw > 0 else 1.0
+        dpr = _derive_dpr(metrics_res, cw=cw, ch=ch, raw_png_w=raw_png_w, raw_png_h=raw_png_h)
         if cw > 0 and ch > 0:
             cdp.css_w, cdp.css_h, cdp.dpr = cw, ch, dpr
 
@@ -2452,9 +2893,17 @@ class BrowserHarnessCore:
             page_scroll_x=page_x,
             page_scroll_y=page_y,
             dpr=cdp.dpr,
+            layout_metrics=metrics_res,
         )
 
-        refs = await cull_occluded_refs(cdp, raw_refs, parent_map, max_candidates=max_elements)
+        refs = await cull_occluded_refs(
+            cdp,
+            raw_refs,
+            parent_map,
+            max_candidates=max_elements,
+            page_scroll_x=page_x,
+            page_scroll_y=page_y,
+        )
 
         # Delta computation on same URL
         cur_sigs = {r.signature() for r in refs}
@@ -2474,21 +2923,33 @@ class BrowserHarnessCore:
         cdp.ref_table = {r.index: r for r in refs}
 
         img_bytes: bytes | None = None
-        if want_image and shot_res.get("data"):
-            raw_png = base64.b64decode(shot_res["data"])
+        if raw_png is not None:
+            cdp.shot_css_w, cdp.shot_css_h = compute_shot_css_size(
+                raw_png_w, raw_png_h, cdp.css_w, cdp.css_h, cdp.dpr
+            )
             img_bytes, sent_w, sent_h = render_out_of_band_som_png(
                 raw_png,
                 refs,
                 css_w=cdp.css_w,
                 css_h=cdp.css_h,
+                dpr=cdp.dpr,
                 annotate=(mode == "som"),
             )
             cdp.sent_img_w = sent_w
             cdp.sent_img_h = sent_h
+        else:
+            if not (0.0 <= (cdp.shot_css_w - float(cdp.css_w)) <= 28.0):
+                cdp.shot_css_w = float(cdp.css_w)
+            if not (0.0 <= (cdp.shot_css_h - float(cdp.css_h)) <= 28.0):
+                cdp.shot_css_h = float(cdp.css_h)
 
         gate_status, gate_reason = detect_passive_compliance_gate(
             cdp.active_url, cdp.active_title, ax_texts, refs
         )
+        cdp.last_compliance_gate = gate_status
+        cdp.last_compliance_reason = gate_reason
+        cdp.last_ax_texts = list(ax_texts[:160])
+        cdp._last_compliance_url = self._url_without_hash(cdp.active_url)
 
         # Build 5-line ~90-Token HUD Header
         env_name = str((env_meta or {}).get("name") or lease.env_id)
@@ -2589,7 +3050,7 @@ class BrowserHarnessCore:
             try:
                 cdp, lease = await self._get_exclusive_session(env_id)
                 st, pdata = await self._http.request_json(
-                    "GET", f"{gw.http_base}/profiles/{urllib.parse.quote(env_id)}", gw=gw, retries=1
+                    "GET", f"{gw.http_base}/profiles/{urllib.parse.quote(env_id, safe='')}", gw=gw, retries=1
                 )
                 env_meta = pdata.get("profile") if st == 200 and isinstance(pdata, dict) else None
 
@@ -2622,12 +3083,28 @@ class BrowserHarnessCore:
                 return text, img_bytes, meta
 
             except HarnessError as he:
+                if he.error_code == "ENV_HANDOFF_PENDING":
+                    # CRITICAL: close & pop dead session, KEEP _leases and mark paused_by_handoff=True
+                    broken = self._sessions.pop(env_id, None)
+                    if broken is not None:
+                        await broken.close()
+                    rec = self._leases.get((env_id, "exclusive"))
+                    if rec is not None:
+                        rec.paused_by_handoff = True
+                    raise
                 if he.error_code == "LEASE_EXPIRED":
+                    broken = self._sessions.pop(env_id, None)
+                    if broken is not None:
+                        await broken.close()
                     self._leases.pop((env_id, "exclusive"), None)
                     last_err = he
-                elif he.status in (400, 403, 404, 409, 423) or he.error_code in (
-                    "FORBIDDEN",
-                    "ENV_HANDOFF_PENDING",
+                elif he.status == 403 or he.error_code == "FORBIDDEN":
+                    broken = self._sessions.pop(env_id, None)
+                    if broken is not None:
+                        await broken.close()
+                    self._leases.pop((env_id, "exclusive"), None)
+                    raise
+                elif he.status in (400, 404, 409, 423) or he.error_code in (
                     "ENV_LOCKED",
                     "CONFLICT",
                 ):
@@ -2637,7 +3114,7 @@ class BrowserHarnessCore:
             except (TimeoutError, asyncio.TimeoutError, ConnectionError, OSError) as net_exc:
                 last_err = net_exc
 
-            # Transient transport disconnect: drop broken WS and back off
+            # Transient transport disconnect: drop broken WS only (KEEP _leases) and back off
             broken = self._sessions.pop(env_id, None)
             if broken is not None:
                 await broken.close()
@@ -2661,9 +3138,7 @@ class BrowserHarnessCore:
         max_elements: int = 80,
         max_retries: int = 3,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
-        clean_eid = str(env_id or "").strip()
-        if not clean_eid:
-            raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+        clean_eid = _validate_env_id(env_id, allow_auto=False)
         async with self._op_lock_for(clean_eid):
             return await self._observe_unlocked(
                 clean_eid,
@@ -2690,13 +3165,14 @@ class BrowserHarnessCore:
         shared exclusive session or RefTable), and releases only its own lease_id in `finally`.
         Immediately respects `423 ENV_HANDOFF_PENDING` (zero screenshot leakage during human input).
         """
+        clean_eid = _validate_env_id(env_id, allow_auto=False)
         eff_mode = str(mode or "som").strip().lower()
         if eff_mode not in ("som", "compact", "raw", "raw_image"):
             eff_mode = "som"
 
         gw = self._get_gw()
         ro_lease, claim_data = await self._claim_ephemeral_readonly(
-            env_id,
+            clean_eid,
             owner="verifier",
             purpose="readonly_verify",
             ttl_sec=60,
@@ -2762,7 +3238,7 @@ class BrowserHarnessCore:
             try:
                 await self._http.request_json(
                     "POST",
-                    f"{gw.http_base}/profiles/{urllib.parse.quote(claimed_eid)}/release",
+                    f"{gw.http_base}/profiles/{urllib.parse.quote(claimed_eid, safe='')}/release",
                     json_body={"lease_id": ro_lease.lease_id},
                     headers={"X-Lease-Id": ro_lease.lease_id},
                     gw=gw,
@@ -2827,10 +3303,18 @@ class BrowserHarnessCore:
                     timeout=4.0,
                 )
             except HarnessError as he:
-                if "No node with given id" in he.message or "detached" in he.message.lower():
+                if he.error_code != "CDP_ERROR":
+                    raise
+                msg_low = (he.message or "").lower()
+                if (
+                    "no node with given id" in msg_low
+                    or "detached" in msg_low
+                    or "layout object" in msg_low
+                ):
                     raise StaleRefError(f"@e{idx}") from None
 
-            # Re-fetch live post-scroll quad in CSS viewport coordinates
+            # Re-fetch live post-scroll quad in top-level CSS viewport coordinates
+            # (DOM.getContentQuads already returns top-level viewport coordinates — do NOT add frame_offset!)
             live_box: tuple[float, float, float, float] | None = None
             try:
                 qres = await cdp.send(
@@ -2840,30 +3324,51 @@ class BrowserHarnessCore:
                     timeout=4.0,
                 )
                 quads = qres.get("quads") if isinstance(qres.get("quads"), list) else []
-                if quads and isinstance(quads[0], list) and len(quads[0]) >= 8:
-                    q = [float(v) for v in quads[0][:8]]
-                    xs = q[0::2]
-                    ys = q[1::2]
-                    fx, fy = entry.frame_offset
-                    min_x, max_x = min(xs) + fx, max(xs) + fx
-                    min_y, max_y = min(ys) + fy, max(ys) + fy
-                    if (max_x - min_x) >= 2.0 and (max_y - min_y) >= 2.0:
-                        live_box = (min_x, min_y, max_x - min_x, max_y - min_y)
-                else:
+                if not quads:
+                    raise StaleRefError(f"@e{idx}")
+                for raw_q in quads:
+                    if isinstance(raw_q, list) and len(raw_q) >= 8:
+                        q = [float(v) for v in raw_q[:8]]
+                        xs = q[0::2]
+                        ys = q[1::2]
+                        min_x, max_x = min(xs), max(xs)
+                        min_y, max_y = min(ys), max(ys)
+                        if (max_x - min_x) >= 2.0 and (max_y - min_y) >= 2.0:
+                            live_box = (min_x, min_y, max_x - min_x, max_y - min_y)
+                            break
+                if live_box is None:
                     raise StaleRefError(f"@e{idx}")
             except StaleRefError:
                 raise
             except HarnessError as he:
-                if "No node with given id" in he.message or "Could not compute content quads" in he.message:
+                msg_low = (he.message or "").lower()
+                if (
+                    he.error_code == "CDP_ERROR"
+                    or "no node with given id" in msg_low
+                    or "could not compute content quads" in msg_low
+                    or "detached" in msg_low
+                    or "layout object" in msg_low
+                ):
                     raise StaleRefError(f"@e{idx}") from None
+                raise
 
-            bx, by, bw, bh = live_box if live_box is not None else entry.bbox_css
-            cx = bx + bw / 2.0
-            cy = by + bh / 2.0
-            max_jx = min(bw * 0.15, 5.0)
-            max_jy = min(bh * 0.15, 5.0)
-            jx = max(-max_jx, min(max_jx, random.gauss(0.0, max(0.3, min(bw * 0.06, 2.2)))))
-            jy = max(-max_jy, min(max_jy, random.gauss(0.0, max(0.3, min(bh * 0.06, 2.2)))))
+            bx, by, bw, bh = live_box
+            # Reject completely offscreen boxes outside (0, 0, css_w, css_h); never clamp -500 to x=1!
+            vis_x1 = max(0.0, bx)
+            vis_y1 = max(0.0, by)
+            vis_x2 = min(float(cdp.css_w), bx + bw)
+            vis_y2 = min(float(cdp.css_h), by + bh)
+            vis_w = vis_x2 - vis_x1
+            vis_h = vis_y2 - vis_y1
+            if vis_w < 2.0 or vis_h < 2.0:
+                raise StaleRefError(f"@e{idx}")
+
+            cx = vis_x1 + vis_w / 2.0
+            cy = vis_y1 + vis_h / 2.0
+            max_jx = min(vis_w * 0.15, 5.0)
+            max_jy = min(vis_h * 0.15, 5.0)
+            jx = max(-max_jx, min(max_jx, random.gauss(0.0, max(0.3, min(vis_w * 0.06, 2.2)))))
+            jy = max(-max_jy, min(max_jy, random.gauss(0.0, max(0.3, min(vis_h * 0.06, 2.2)))))
             qx = quantize_coord(cx + jx, cdp.css_w, cdp.dpr)
             qy = quantize_coord(cy + jy, cdp.css_h, cdp.dpr)
             return qx, qy, entry
@@ -2880,6 +3385,8 @@ class BrowserHarnessCore:
                 sent_img_w=cdp.sent_img_w,
                 sent_img_h=cdp.sent_img_h,
                 dpr=cdp.dpr,
+                shot_css_w=cdp.shot_css_w,
+                shot_css_h=cdp.shot_css_h,
             )
             return qx, qy, None
 
@@ -2950,9 +3457,7 @@ class BrowserHarnessCore:
         observe_after: str = "compact",
         max_retries: int = 3,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
-        clean_eid = str(env_id or "").strip()
-        if not clean_eid:
-            raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+        clean_eid = _validate_env_id(env_id, allow_auto=False)
         if not isinstance(actions, list) or not actions:
             raise HarnessError("'actions' must be a non-empty list of action objects.", "BAD_REQUEST", 400)
 
@@ -2965,261 +3470,321 @@ class BrowserHarnessCore:
         stopped_reason: str | None = None
 
         async with self._op_lock_for(clean_eid):
-            cdp, _ = await self._get_exclusive_session(clean_eid)
+            try:
+                cdp, _ = await self._get_exclusive_session(clean_eid)
+                if not cdp.active_session_id or not cdp.active_target_id:
+                    await cdp.ensure_active_page()
 
-            # Compliance pre-check if currently sitting on a full-page challenge interstitial
-            pre_gate, pre_reason = detect_passive_compliance_gate(
-                cdp.active_url, cdp.active_title, [], list(cdp.ref_table.values())
-            )
-
-            for idx, step in enumerate(actions):
-                if not isinstance(step, dict):
-                    raise HarnessError(f"Action at index {idx} must be an object.", "BAD_REQUEST", 400)
-                kind = str(step.get("type") or step.get("action") or "").strip().lower()
-                if not kind:
-                    raise HarnessError(f"Action at index {idx} missing 'type'.", "BAD_REQUEST", 400)
-
-                if pre_gate == "handoff_required" and pre_reason == "captcha_challenge" and kind in (
-                    "click", "double_click", "right_click", "type", "fill", "press"
+                # Compliance pre-check using persisted last observe() ax_texts / compliance gate signal
+                cur_url_key = self._url_without_hash(cdp.active_url)
+                if cdp._last_compliance_url and cur_url_key and cur_url_key != cdp._last_compliance_url:
+                    cdp.clear_compliance_state()
+                saved_ax = cdp.last_ax_texts if (not cur_url_key or cur_url_key == cdp._last_compliance_url) else []
+                pre_gate, pre_reason = detect_passive_compliance_gate(
+                    cdp.active_url, cdp.active_title, saved_ax, list(cdp.ref_table.values())
+                )
+                if (
+                    pre_gate == "clear"
+                    and cdp.last_compliance_gate == "handoff_required"
+                    and (not cur_url_key or cur_url_key == cdp._last_compliance_url)
                 ):
-                    stopped_at_step = idx
-                    stopped_reason = f"compliance_gate_blocked ({pre_reason})"
-                    step_results.append({
-                        "step": idx,
-                        "type": kind,
-                        "status": "blocked_by_compliance_gate",
-                        "reason": pre_reason,
-                    })
-                    break
+                    pre_gate, pre_reason = cdp.last_compliance_gate, cdp.last_compliance_reason
 
-                pre_tid = cdp.active_target_id
-                pre_url = self._url_without_hash(cdp.active_url)
-                pre_loader = cdp.active_loader_id
-                cdp._action_window_until_mono = time.monotonic() + 0.90
+                for idx, step in enumerate(actions):
+                    if not isinstance(step, dict):
+                        raise HarnessError(f"Action at index {idx} must be an object.", "BAD_REQUEST", 400)
+                    kind = str(step.get("type") or step.get("action") or "").strip().lower()
+                    if not kind:
+                        raise HarnessError(f"Action at index {idx} missing 'type'.", "BAD_REQUEST", 400)
 
-                if kind == "navigate":
-                    nav_url = str(step.get("url") or "").strip()
-                    if not nav_url:
-                        raise HarnessError("navigate action requires 'url'.", "BAD_REQUEST", 400)
-                    nav_info = await self._navigate_with_retry(cdp, nav_url, max_retries=max_retries)
-                    step_results.append({"step": idx, "type": "navigate", **nav_info})
-                    pre_gate = "clear"
+                    if pre_gate == "handoff_required" and pre_reason == "captcha_challenge" and kind in (
+                        "click", "double_click", "right_click", "type", "fill", "press"
+                    ):
+                        stopped_at_step = idx
+                        stopped_reason = f"compliance_gate_blocked ({pre_reason})"
+                        step_results.append({
+                            "step": idx,
+                            "type": kind,
+                            "status": "blocked_by_compliance_gate",
+                            "reason": pre_reason,
+                        })
+                        break
 
-                elif kind in ("click", "double_click", "right_click", "hover"):
-                    qx, qy, _ = await self._resolve_action_target(cdp, step)
-                    await dispatch_mouse_click_sequence(
-                        cdp,
-                        qx,
-                        qy,
-                        button="right" if kind == "right_click" else "left",
-                        click_count=2 if kind == "double_click" else 1,
-                        hover_only=(kind == "hover"),
-                    )
-                    await cdp.micro_settle(
-                        base_wait_ms=80 if kind == "hover" else 160,
-                        max_settle_ms=int(step.get("max_settle_ms") or 2500),
-                    )
-                    step_results.append({"step": idx, "type": kind, "x": qx, "y": qy})
+                    pre_tid = cdp.active_target_id
+                    pre_url = self._url_without_hash(cdp.active_url)
+                    pre_loader = cdp.active_loader_id
+                    cdp._action_window_until_mono = time.monotonic() + 0.90
 
-                elif kind in ("type", "fill"):
-                    txt = str(step.get("text") if step.get("text") is not None else (step.get("value") or ""))
-                    has_target = any(k in step for k in ("ref", "mark", "x", "y"))
-                    bnid: int | None = None
-                    qx_used: int | float | None = None
-                    qy_used: int | float | None = None
-                    if has_target:
-                        qx_used, qy_used, ref_entry = await self._resolve_action_target(cdp, step)
-                        bnid = ref_entry.backend_node_id if ref_entry else None
-                        await dispatch_mouse_click_sequence(cdp, qx_used, qy_used, button="left", click_count=1)
-                        await asyncio.sleep(0.03)
-                    clear_flag = bool(step.get("clear", kind == "fill"))
-                    await dispatch_text_input(cdp, txt, backend_node_id=bnid, clear_first=clear_flag)
-                    if step.get("press_enter") or step.get("submit"):
-                        await asyncio.sleep(0.03)
-                        await dispatch_key_chord(cdp, "Enter")
-                        await cdp.micro_settle(base_wait_ms=160, max_settle_ms=2500)
-                    else:
-                        await cdp.micro_settle(base_wait_ms=80, max_settle_ms=1500)
-                    step_results.append({
-                        "step": idx,
-                        "type": kind,
-                        "chars": len(txt),
-                        **({"x": qx_used, "y": qy_used} if qx_used is not None else {}),
-                    })
+                    if kind == "navigate":
+                        nav_url = str(step.get("url") or "").strip()
+                        if not nav_url:
+                            raise HarnessError("navigate action requires 'url'.", "BAD_REQUEST", 400)
+                        nav_info = await self._navigate_with_retry(cdp, nav_url, max_retries=max_retries)
+                        step_results.append({"step": idx, "type": "navigate", **nav_info})
+                        cdp.clear_compliance_state()
+                        pre_gate, pre_reason = "clear", ""
 
-                elif kind == "press":
-                    key_name = str(step.get("key") or "").strip()
-                    if not key_name:
-                        raise HarnessError("press action requires 'key' (e.g. 'Enter', 'Tab', 'Escape').", "BAD_REQUEST", 400)
-                    await dispatch_key_chord(cdp, key_name)
-                    await cdp.micro_settle(
-                        base_wait_ms=150 if key_name.lower() in ("enter", "return") else 80,
-                        max_settle_ms=2500,
-                    )
-                    step_results.append({"step": idx, "type": "press", "key": key_name})
-
-                elif kind == "scroll":
-                    has_target = any(k in step for k in ("ref", "mark", "x", "y"))
-                    if has_target:
+                    elif kind in ("click", "double_click", "right_click", "hover"):
                         qx, qy, _ = await self._resolve_action_target(cdp, step)
-                    else:
-                        qx = quantize_coord(cdp.css_w / 2.0, cdp.css_w, cdp.dpr)
-                        qy = quantize_coord(cdp.css_h / 2.0, cdp.css_h, cdp.dpr)
-                    direction = str(step.get("direction") or "down").lower()
-                    amount = int(step.get("amount") or 480)
-                    dx = int(step.get("delta_x") or (amount if direction == "right" else (-amount if direction == "left" else 0)))
-                    dy = int(step.get("delta_y") or (amount if direction == "down" else (-amount if direction == "up" else 0)))
-                    ticks = 3
-                    for t_i in range(ticks):
-                        step_dx = int(round(dx / float(ticks))) if t_i < ticks - 1 else (dx - int(round(dx / float(ticks))) * (ticks - 1))
-                        step_dy = int(round(dy / float(ticks))) if t_i < ticks - 1 else (dy - int(round(dy / float(ticks))) * (ticks - 1))
-                        await cdp.send(
-                            "Input.dispatchMouseEvent",
-                            {
-                                "type": "mouseWheel",
-                                "x": qx,
-                                "y": qy,
-                                "deltaX": step_dx,
-                                "deltaY": step_dy,
-                                "pointerType": "mouse",
-                            },
-                            session_id=cdp.active_session_id,
+                        await dispatch_mouse_click_sequence(
+                            cdp,
+                            qx,
+                            qy,
+                            button="right" if kind == "right_click" else "left",
+                            click_count=2 if kind == "double_click" else 1,
+                            hover_only=(kind == "hover"),
                         )
-                        await asyncio.sleep(0.025)
-                    await cdp.micro_settle(base_wait_ms=100, max_settle_ms=1500)
-                    step_results.append({"step": idx, "type": "scroll", "delta_x": dx, "delta_y": dy})
-
-                elif kind == "reload":
-                    await cdp.send("Page.reload", session_id=cdp.active_session_id, timeout=12.0)
-                    await cdp.micro_settle(base_wait_ms=220, max_settle_ms=2500)
-                    step_results.append({"step": idx, "type": "reload"})
-
-                elif kind in ("back", "forward"):
-                    hist = await cdp.send("Page.getNavigationHistory", session_id=cdp.active_session_id, timeout=5.0)
-                    cur_i = int(hist.get("currentIndex") or 0)
-                    entries = hist.get("entries") if isinstance(hist.get("entries"), list) else []
-                    next_i = cur_i - 1 if kind == "back" else cur_i + 1
-                    if 0 <= next_i < len(entries) and isinstance(entries[next_i], dict):
-                        await cdp.send(
-                            "Page.navigateToHistoryEntry",
-                            {"entryId": int(entries[next_i]["id"])},
-                            session_id=cdp.active_session_id,
-                            timeout=10.0,
+                        await cdp.micro_settle(
+                            base_wait_ms=80 if kind == "hover" else 160,
+                            max_settle_ms=int(step.get("max_settle_ms") or 2500),
                         )
-                        await cdp.micro_settle(base_wait_ms=200, max_settle_ms=2500)
-                        step_results.append({"step": idx, "type": kind, "moved": True})
-                    else:
-                        step_results.append({"step": idx, "type": kind, "moved": False})
+                        step_results.append({"step": idx, "type": kind, "x": qx, "y": qy})
 
-                elif kind == "switch_tab":
-                    tabs, _ = await cdp.refresh_tab_list()
-                    target_id = str(step.get("target_id") or "").strip()
-                    tab_idx = step.get("tab_index")
-                    if not target_id and tab_idx is not None:
-                        ti = int(tab_idx)
-                        if 1 <= ti <= len(tabs):
-                            target_id = str(tabs[ti - 1].get("targetId") or "")
-                    if not target_id or target_id not in cdp.known_pages:
-                        raise HarnessError(f"Tab target not found (total tabs={len(tabs)}).", "BAD_REQUEST", 400)
-                    await cdp.attach_page(target_id)
-                    step_results.append({"step": idx, "type": "switch_tab", "tab_count": len(tabs)})
+                    elif kind in ("type", "fill"):
+                        txt = str(step.get("text") if step.get("text") is not None else (step.get("value") or ""))
+                        has_target = any(k in step for k in ("ref", "mark", "x", "y"))
+                        bnid: int | None = None
+                        qx_used: int | float | None = None
+                        qy_used: int | float | None = None
+                        if has_target:
+                            qx_used, qy_used, ref_entry = await self._resolve_action_target(cdp, step)
+                            bnid = ref_entry.backend_node_id if ref_entry else None
+                            await dispatch_mouse_click_sequence(cdp, qx_used, qy_used, button="left", click_count=1)
+                            await asyncio.sleep(0.03)
+                        clear_flag = bool(step.get("clear", kind == "fill"))
+                        await dispatch_text_input(cdp, txt, backend_node_id=bnid, clear_first=clear_flag)
+                        if step.get("press_enter") or step.get("submit"):
+                            await asyncio.sleep(0.03)
+                            await dispatch_key_chord(cdp, "Enter")
+                            await cdp.micro_settle(base_wait_ms=160, max_settle_ms=2500)
+                        else:
+                            await cdp.micro_settle(base_wait_ms=80, max_settle_ms=1500)
+                        step_results.append({
+                            "step": idx,
+                            "type": kind,
+                            "chars": len(txt),
+                            **({"x": qx_used, "y": qy_used} if qx_used is not None else {}),
+                        })
 
-                elif kind in ("close_popup", "back_or_close_popup"):
-                    # Safety rule: NEVER close pre-existing user tabs; only close tabs opened by Agent
-                    cur_tid = cdp.active_target_id
-                    if cur_tid in cdp.agent_opened_targets and cdp.opener_stack:
-                        parent_tid = cdp.opener_stack.pop()
-                        cdp.agent_opened_targets.discard(cur_tid)
-                        await cdp.send("Target.closeTarget", {"targetId": cur_tid}, timeout=5.0)
-                        if parent_tid in cdp.known_pages:
-                            await cdp.attach_page(parent_tid)
-                        step_results.append({"step": idx, "type": kind, "closed_popup": True})
-                    else:
+                    elif kind == "press":
+                        key_name = str(step.get("key") or "").strip()
+                        if not key_name:
+                            raise HarnessError("press action requires 'key' (e.g. 'Enter', 'Tab', 'Escape').", "BAD_REQUEST", 400)
+                        await dispatch_key_chord(cdp, key_name)
+                        await cdp.micro_settle(
+                            base_wait_ms=150 if key_name.lower() in ("enter", "return") else 80,
+                            max_settle_ms=2500,
+                        )
+                        step_results.append({"step": idx, "type": "press", "key": key_name})
+
+                    elif kind == "scroll":
+                        has_target = any(k in step for k in ("ref", "mark", "x", "y"))
+                        if has_target:
+                            qx, qy, _ = await self._resolve_action_target(cdp, step)
+                        else:
+                            qx = quantize_coord(cdp.css_w / 2.0, cdp.css_w, cdp.dpr)
+                            qy = quantize_coord(cdp.css_h / 2.0, cdp.css_h, cdp.dpr)
+                        direction = str(step.get("direction") or "down").lower()
+                        amount = int(step.get("amount") or 480)
+                        dx = int(step.get("delta_x") or (amount if direction == "right" else (-amount if direction == "left" else 0)))
+                        dy = int(step.get("delta_y") or (amount if direction == "down" else (-amount if direction == "up" else 0)))
+                        ticks = 3
+                        for t_i in range(ticks):
+                            step_dx = int(round(dx / float(ticks))) if t_i < ticks - 1 else (dx - int(round(dx / float(ticks))) * (ticks - 1))
+                            step_dy = int(round(dy / float(ticks))) if t_i < ticks - 1 else (dy - int(round(dy / float(ticks))) * (ticks - 1))
+                            await cdp.send(
+                                "Input.dispatchMouseEvent",
+                                {
+                                    "type": "mouseWheel",
+                                    "x": qx,
+                                    "y": qy,
+                                    "deltaX": step_dx,
+                                    "deltaY": step_dy,
+                                    "pointerType": "mouse",
+                                },
+                                session_id=cdp.active_session_id,
+                            )
+                            await asyncio.sleep(0.025)
+                        await cdp.micro_settle(base_wait_ms=100, max_settle_ms=1500)
+                        step_results.append({"step": idx, "type": "scroll", "delta_x": dx, "delta_y": dy})
+
+                    elif kind == "reload":
+                        await cdp.send("Page.reload", session_id=cdp.active_session_id, timeout=12.0)
+                        await cdp.micro_settle(base_wait_ms=220, max_settle_ms=2500)
+                        cdp.clear_compliance_state()
+                        pre_gate, pre_reason = "clear", ""
+                        step_results.append({"step": idx, "type": "reload"})
+
+                    elif kind in ("back", "forward"):
                         hist = await cdp.send("Page.getNavigationHistory", session_id=cdp.active_session_id, timeout=5.0)
                         cur_i = int(hist.get("currentIndex") or 0)
                         entries = hist.get("entries") if isinstance(hist.get("entries"), list) else []
-                        if cur_i > 0 and cur_i - 1 < len(entries):
+                        next_i = cur_i - 1 if kind == "back" else cur_i + 1
+                        if 0 <= next_i < len(entries) and isinstance(entries[next_i], dict):
                             await cdp.send(
                                 "Page.navigateToHistoryEntry",
-                                {"entryId": int(entries[cur_i - 1]["id"])},
+                                {"entryId": int(entries[next_i]["id"])},
                                 session_id=cdp.active_session_id,
+                                timeout=10.0,
                             )
-                            await cdp.micro_settle(base_wait_ms=180, max_settle_ms=2500)
-                            step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": True})
+                            await cdp.micro_settle(base_wait_ms=200, max_settle_ms=2500)
+                            cdp.clear_compliance_state()
+                            pre_gate, pre_reason = "clear", ""
+                            step_results.append({"step": idx, "type": kind, "moved": True})
                         else:
-                            step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": False})
+                            step_results.append({"step": idx, "type": kind, "moved": False})
 
-                elif kind == "new_tab":
-                    new_u = str(step.get("url") or "about:blank").strip()
-                    _, prev_idx = await cdp.refresh_tab_list()
-                    created = await cdp.send("Target.createTarget", {"url": new_u}, timeout=10.0)
-                    ntid = str(created.get("targetId") or "")
-                    if ntid:
-                        if cdp.active_target_id:
-                            cdp.opener_stack.append(cdp.active_target_id)
-                        cdp.agent_opened_targets.add(ntid)
-                        cdp.known_pages[ntid] = {"targetId": ntid, "type": "page", "url": new_u, "title": ""}
-                        await cdp.attach_page(ntid, auto_followed_from_idx=prev_idx)
-                        await cdp.micro_settle(base_wait_ms=220, max_settle_ms=2500)
-                    step_results.append({"step": idx, "type": "new_tab", "url": new_u})
+                    elif kind == "switch_tab":
+                        tabs, _ = await cdp.refresh_tab_list()
+                        target_id = str(step.get("target_id") or "").strip()
+                        tab_idx = step.get("tab_index")
+                        if not target_id and tab_idx is not None:
+                            ti = int(tab_idx)
+                            if 1 <= ti <= len(tabs):
+                                target_id = str(tabs[ti - 1].get("targetId") or "")
+                        if not target_id or target_id not in cdp.known_pages:
+                            raise HarnessError(f"Tab target not found (total tabs={len(tabs)}).", "BAD_REQUEST", 400)
+                        await cdp.attach_page(target_id)
+                        pre_gate, pre_reason = "clear", ""
+                        step_results.append({"step": idx, "type": "switch_tab", "tab_count": len(tabs)})
 
-                elif kind == "wait":
-                    ms = max(50, min(5000, int(step.get("ms") or 500)))
-                    await asyncio.sleep(ms / 1000.0)
-                    step_results.append({"step": idx, "type": "wait", "ms": ms})
+                    elif kind in ("close_popup", "back_or_close_popup"):
+                        # Safety rule: NEVER close pre-existing user tabs; only close tabs opened by Agent
+                        cur_tid = cdp.active_target_id
+                        if cur_tid in cdp.agent_opened_targets and cdp.opener_stack:
+                            parent_tid = cdp.opener_stack.pop()
+                            cdp.agent_opened_targets.discard(cur_tid)
+                            await cdp.send("Target.closeTarget", {"targetId": cur_tid}, timeout=5.0)
+                            await cdp.refresh_tab_list()
+                            attached_parent = False
+                            if parent_tid in cdp.known_pages:
+                                try:
+                                    await cdp.attach_page(parent_tid)
+                                    attached_parent = True
+                                except HarnessError:
+                                    attached_parent = False
+                            if not attached_parent:
+                                await cdp.ensure_active_page()
+                            pre_gate, pre_reason = "clear", ""
+                            step_results.append({"step": idx, "type": kind, "closed_popup": True})
+                        else:
+                            hist = await cdp.send("Page.getNavigationHistory", session_id=cdp.active_session_id, timeout=5.0)
+                            cur_i = int(hist.get("currentIndex") or 0)
+                            entries = hist.get("entries") if isinstance(hist.get("entries"), list) else []
+                            if cur_i > 0 and cur_i - 1 < len(entries):
+                                await cdp.send(
+                                    "Page.navigateToHistoryEntry",
+                                    {"entryId": int(entries[cur_i - 1]["id"])},
+                                    session_id=cdp.active_session_id,
+                                )
+                                await cdp.micro_settle(base_wait_ms=180, max_settle_ms=2500)
+                                cdp.clear_compliance_state()
+                                pre_gate, pre_reason = "clear", ""
+                                step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": True})
+                            else:
+                                step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": False})
 
-                else:
-                    raise HarnessError(
-                        f"Unsupported action type '{kind}'. Supported: click, double_click, right_click, hover, "
-                        "type, fill, press, scroll, navigate, reload, back, forward, switch_tab, "
-                        "back_or_close_popup, new_tab, wait.",
-                        "BAD_REQUEST",
-                        400,
-                    )
+                    elif kind == "new_tab":
+                        new_u = str(step.get("url") or "about:blank").strip()
+                        _, prev_idx = await cdp.refresh_tab_list()
+                        created = await cdp.send("Target.createTarget", {"url": new_u}, timeout=10.0)
+                        ntid = str(created.get("targetId") or "")
+                        if ntid:
+                            if cdp.active_target_id:
+                                cdp.opener_stack.append(cdp.active_target_id)
+                            cdp.agent_opened_targets.add(ntid)
+                            cdp.known_pages[ntid] = {"targetId": ntid, "type": "page", "url": new_u, "title": ""}
+                            await cdp.attach_page(ntid, auto_followed_from_idx=prev_idx)
+                            await cdp.micro_settle(base_wait_ms=220, max_settle_ms=2500)
+                            pre_gate, pre_reason = "clear", ""
+                        step_results.append({"step": idx, "type": "new_tab", "url": new_u})
 
-                # Batch Circuit Breaker: check if navigation, popup auto-follow, or JS dialog occurred
-                if idx + 1 < len(actions) and kind != "navigate":
-                    await cdp.refresh_tab_list()
-                    post_url = self._url_without_hash(cdp.active_url)
-                    nav_changed = (
-                        cdp.active_target_id != pre_tid
-                        or (pre_url and post_url and post_url != pre_url)
-                        or (pre_loader and cdp.active_loader_id and cdp.active_loader_id != pre_loader)
-                    )
-                    if cdp.open_dialogs:
-                        stopped_at_step = idx
-                        stopped_reason = "js_dialog_opened"
-                        break
-                    if nav_changed and any(self._step_depends_on_page_coords_or_refs(s) for s in actions[idx + 1 :]):
-                        stopped_at_step = idx
-                        stopped_reason = "navigation_or_popup"
-                        break
+                    elif kind == "wait":
+                        ms = max(50, min(5000, int(step.get("ms") or 500)))
+                        await asyncio.sleep(ms / 1000.0)
+                        step_results.append({"step": idx, "type": "wait", "ms": ms})
 
-            summary_obj: dict[str, Any] = {
-                "executed_steps": len(step_results),
-                "total_steps": len(actions),
-                "steps": step_results,
-            }
-            if stopped_at_step is not None:
-                summary_obj["stopped_at_step"] = stopped_at_step
-                summary_obj["reason"] = stopped_reason
+                    else:
+                        raise HarnessError(
+                            f"Unsupported action type '{kind}'. Supported: click, double_click, right_click, hover, "
+                            "type, fill, press, scroll, navigate, reload, back, forward, switch_tab, "
+                            "back_or_close_popup, new_tab, wait.",
+                            "BAD_REQUEST",
+                            400,
+                        )
 
-            summary_line = f"[BATCH_ACT: executed={len(step_results)}/{len(actions)}"
-            if stopped_at_step is not None:
-                summary_line += f" | stopped_at_step={stopped_at_step} reason={stopped_reason}"
-            summary_line += f" | steps={json.dumps(step_results, ensure_ascii=False)}]"
+                    # Batch Circuit Breaker: check if navigation, popup auto-follow, tab close, or JS dialog occurred
+                    if idx + 1 < len(actions) and kind != "navigate":
+                        await cdp.refresh_tab_list()
+                        if (
+                            not cdp.active_target_id
+                            or not cdp.active_session_id
+                            or cdp.active_target_id not in cdp.known_pages
+                        ):
+                            await cdp.ensure_active_page()
+                        post_url = self._url_without_hash(cdp.active_url)
+                        nav_changed = (
+                            cdp.active_target_id != pre_tid
+                            or (pre_url and post_url and post_url != pre_url)
+                            or (pre_loader and cdp.active_loader_id and cdp.active_loader_id != pre_loader)
+                        )
+                        if cdp.open_dialogs:
+                            stopped_at_step = idx
+                            stopped_reason = "js_dialog_opened"
+                            break
+                        if nav_changed and any(self._step_depends_on_page_coords_or_refs(s) for s in actions[idx + 1 :]):
+                            stopped_at_step = idx
+                            stopped_reason = "navigation_or_popup"
+                            break
 
-            if obs_mode == "none":
-                return summary_line, None, summary_obj
+                summary_obj: dict[str, Any] = {
+                    "executed_steps": len(step_results),
+                    "total_steps": len(actions),
+                    "steps": step_results,
+                }
+                if stopped_at_step is not None:
+                    summary_obj["stopped_at_step"] = stopped_at_step
+                    summary_obj["reason"] = stopped_reason
 
-            # Keep post-action snapshot + RefTable refresh inside the same per-env op lock (no re-entrant deadlock)
-            obs_text, obs_img, obs_meta = await self._observe_unlocked(
-                clean_eid,
-                mode=obs_mode,
-                max_retries=max_retries,
-            )
-            obs_meta["batch"] = summary_obj
-            return f"{obs_text}\n{summary_line}", obs_img, obs_meta
+                summary_line = f"[BATCH_ACT: executed={len(step_results)}/{len(actions)}"
+                if stopped_at_step is not None:
+                    summary_line += f" | stopped_at_step={stopped_at_step} reason={stopped_reason}"
+                summary_line += f" | steps={json.dumps(step_results, ensure_ascii=False)}]"
+
+                if obs_mode == "none":
+                    return summary_line, None, summary_obj
+
+                # Keep post-action snapshot + RefTable refresh inside the same per-env op lock (no re-entrant deadlock)
+                obs_text, obs_img, obs_meta = await self._observe_unlocked(
+                    clean_eid,
+                    mode=obs_mode,
+                    max_retries=max_retries,
+                )
+                obs_meta["batch"] = summary_obj
+                return f"{obs_text}\n{summary_line}", obs_img, obs_meta
+
+            except HarnessError as he:
+                # NEVER auto-replay a write action inside act()!
+                if he.error_code == "ENV_HANDOFF_PENDING":
+                    # CRITICAL: close & pop dead session, KEEP _leases and mark paused_by_handoff=True
+                    broken = self._sessions.pop(clean_eid, None)
+                    if broken is not None:
+                        await broken.close()
+                    rec = self._leases.get((clean_eid, "exclusive"))
+                    if rec is not None:
+                        rec.paused_by_handoff = True
+                elif he.error_code in ("LEASE_EXPIRED", "FORBIDDEN") or he.status == 403:
+                    broken = self._sessions.pop(clean_eid, None)
+                    if broken is not None:
+                        await broken.close()
+                    self._leases.pop((clean_eid, "exclusive"), None)
+                raise
+            except (ConnectionError, TimeoutError, asyncio.TimeoutError, OSError):
+                # Transient transport disconnect: drop dead session ONLY, KEEP _leases, NEVER auto-replay writes
+                broken = self._sessions.pop(clean_eid, None)
+                if broken is not None:
+                    await broken.close()
+                raise
 
     async def shutdown(self) -> None:
         gw = self._get_gw() if self._gw is not None else None
@@ -3240,7 +3805,7 @@ class BrowserHarnessCore:
                 try:
                     await self._http.request_json(
                         "POST",
-                        f"{gw.http_base}/profiles/{urllib.parse.quote(rec.env_id)}/release",
+                        f"{gw.http_base}/profiles/{urllib.parse.quote(rec.env_id, safe='')}/release",
                         json_body={"lease_id": rec.lease_id},
                         headers={"X-Lease-Id": rec.lease_id},
                         timeout=4.0,

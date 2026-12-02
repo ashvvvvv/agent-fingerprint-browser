@@ -17,6 +17,7 @@ DISPLAY_NAME = os.environ.get("DISPLAY", ":99").encode("ascii")
 MANAGER_API = os.environ.get("FP_MANAGER_API", "http://127.0.0.1:9300/api/internal/decor-state")
 INTERNAL_TOKEN_FILE = Path(os.environ.get("FP_INTERNAL_TOKEN_FILE", "/run/fp-internal.token"))
 POLL_INTERVAL = 0.4
+FETCH_FAILURE_GRACE_SEC = 5.0
 BORDER_PX = 3
 ROOT_BG_RGB = 0xE2E8F0
 _CACHED_INTERNAL_TOKEN = ""
@@ -333,7 +334,7 @@ def send_ewmh_activate_and_focus(dpy, root: int, wid: int, atom_active_window: i
     libx11.XSetInputFocus(dpy, wid, REVERT_TO_PARENT, CURRENT_TIME)
 
 
-def fetch_manager_snapshot() -> tuple[str | None, list[dict]]:
+def fetch_manager_snapshot() -> tuple[list[dict], str | None, bool]:
     try:
         tok = _resolve_internal_token()
         req = urllib.request.Request(
@@ -342,24 +343,47 @@ def fetch_manager_snapshot() -> tuple[str | None, list[dict]]:
         )
         with urllib.request.urlopen(req, timeout=0.8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
+            if not isinstance(data, dict):
+                return [], None, False
             profs = data.get("profiles", [])
+            if not isinstance(profs, list):
+                return [], None, False
             head_id = data.get("handoff_head_id")
             if not head_id:
                 for p in profs:
+                    if not isinstance(p, dict):
+                        continue
                     h = p.get("handoff") if isinstance(p.get("handoff"), dict) else {}
                     if h.get("state") == "pending":
                         if h.get("is_queue_head") or not head_id:
                             head_id = p.get("id")
                             if h.get("is_queue_head"):
                                 break
-            return (str(head_id).strip() if head_id else None), profs
+            return profs, (str(head_id).strip() if head_id else None), True
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
             global _CACHED_INTERNAL_TOKEN
             _CACHED_INTERNAL_TOKEN = ""
-        return None, []
+        return [], None, False
     except Exception:
-        return None, []
+        return [], None, False
+
+
+def apply_manager_snapshot(
+    current_profiles: list[dict],
+    current_head_eid: str | None,
+    last_ok_mono: float | None,
+    fetched_profiles: list[dict],
+    fetched_head_eid: str | None,
+    ok: bool,
+    now_mono: float,
+    grace_sec: float = FETCH_FAILURE_GRACE_SEC,
+) -> tuple[list[dict], str | None, float | None]:
+    if ok:
+        return fetched_profiles, fetched_head_eid, now_mono
+    if last_ok_mono is None or (now_mono - last_ok_mono) >= grace_sec:
+        return [], None, last_ok_mono
+    return current_profiles, current_head_eid, last_ok_mono
 
 
 HANDOFF_BORDER_HEX = "#DC2626"
@@ -590,11 +614,28 @@ def main() -> int:
     profiles: list[dict] = []
     api_head_eid: str | None = None
     last_fetch_mono = 0.0
+    last_ok_fetch_mono: float | None = None
     tracked_head_eid: str | None = None
     head_wids: list[int] = []
     last_allowed_wid = 0
     last_allowed_is_panel = False
     refocus_ts: list[float] = []
+
+    def refresh_manager_snapshot() -> bool:
+        nonlocal profiles, api_head_eid, last_fetch_mono, last_ok_fetch_mono
+        fetched_profs, fetched_head_eid, ok = fetch_manager_snapshot()
+        now_m = time.monotonic()
+        last_fetch_mono = now_m
+        profiles, api_head_eid, last_ok_fetch_mono = apply_manager_snapshot(
+            profiles,
+            api_head_eid,
+            last_ok_fetch_mono,
+            fetched_profs,
+            fetched_head_eid,
+            ok,
+            now_m,
+        )
+        return ok
 
     def current_effective_head_eid() -> str | None:
         raw = get_prop_bytes(dpy, root, atom_fp_handoff_head, ANY_PROPERTY_TYPE)
@@ -606,25 +647,31 @@ def main() -> int:
         return api_head_eid
 
     def guard_handoff_focus(force_refresh_if_needed: bool = False) -> None:
-        nonlocal profiles, api_head_eid, last_fetch_mono, tracked_head_eid, head_wids, last_allowed_wid, last_allowed_is_panel
+        nonlocal tracked_head_eid, head_wids, last_allowed_wid, last_allowed_is_panel
 
         head_eid = current_effective_head_eid()
+        refreshed = False
         if head_eid != tracked_head_eid:
             tracked_head_eid = head_eid
             last_allowed_wid = 0
             last_allowed_is_panel = False
             if head_eid and force_refresh_if_needed:
-                api_head_eid, profiles = fetch_manager_snapshot()
-                last_fetch_mono = time.monotonic()
+                refresh_manager_snapshot()
+                refreshed = True
+                head_eid = current_effective_head_eid()
+                tracked_head_eid = head_eid
 
         if not head_eid:
             return
 
         active_profs = [p for p in profiles if p.get("running")]
         head_prof = next((p for p in active_profs if p.get("id") == head_eid), None)
-        if head_prof is None and force_refresh_if_needed:
-            api_head_eid, profiles = fetch_manager_snapshot()
-            last_fetch_mono = time.monotonic()
+        if head_prof is None and force_refresh_if_needed and not refreshed:
+            refresh_manager_snapshot()
+            head_eid = current_effective_head_eid()
+            tracked_head_eid = head_eid
+            if not head_eid:
+                return
             active_profs = [p for p in profiles if p.get("running")]
             head_prof = next((p for p in active_profs if p.get("id") == head_eid), None)
 
@@ -716,8 +763,7 @@ def main() -> int:
                 need_full_sync = False
                 if force_fetch:
                     force_fetch = False
-                    api_head_eid, profiles = fetch_manager_snapshot()
-                    last_fetch_mono = time.monotonic()
+                    refresh_manager_snapshot()
 
                 head_eid = current_effective_head_eid()
                 if head_eid != tracked_head_eid:
@@ -806,7 +852,10 @@ def main() -> int:
                 head_wids = new_head_wids
                 for gone_wid in list(overlays.keys()):
                     if gone_wid not in matched_wids:
-                        overlays.pop(gone_wid, None)
+                        gone_entry = overlays.pop(gone_wid, None)
+                        if gone_entry is not None:
+                            libx11.XDestroyWindow(dpy, gone_entry.child_wid)
+                            dirty_x11 = True
 
                 if dirty_x11:
                     libx11.XFlush(dpy)

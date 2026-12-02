@@ -32,6 +32,7 @@ import asyncio
 import base64
 import builtins
 import copy
+import ctypes
 import functools
 import importlib
 import io
@@ -40,6 +41,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -288,6 +290,7 @@ class FakeChromeInstance:
         self.action_gate: tuple[asyncio.Event, asyncio.Event] | None = None
         self.http_new_gate: tuple[asyncio.Event, asyncio.Event] | None = None
         self.ws_handshake_gate: tuple[asyncio.Event, asyncio.Event] | None = None
+        self.custom_ws_responder: Any = None
         self.new_tab_count = 0
         self.closed_targets: list[str] = []
         self.activated_targets: list[str] = []
@@ -471,6 +474,10 @@ class FakeChromeInstance:
                 if msg.type != aiohttp.WSMsgType.TEXT:
                     continue
                 pkt = json.loads(msg.data)
+                if self.custom_ws_responder is not None:
+                    handled = await self.custom_ws_responder(ws, pkt)
+                    if handled:
+                        continue
                 req_id = pkt.get("id")
                 method = str(pkt.get("method") or "")
                 params = pkt.get("params") or {}
@@ -2922,12 +2929,22 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
                 assert '<meta charset=\\"utf-8\\">' in entrypoint_src
                 assert "-SecurityTypes VncAuth" in entrypoint_src
 
-                # Execute the embedded vnc.html patcher twice (empty dirs & populated dirs) to verify UTF-8 charset, modulepreload, ?v=214, and byte-identical idempotency
-                assert 'href="fp-favicon.svg?v=214"' in entrypoint_src
-                assert 'href=\\"fp-favicon.svg?v=214\\"' in entrypoint_src
-                assert 'href=\\"fp-ui.css?v=214\\"' in entrypoint_src
-                assert 'src=\\"fp-sso.js?v=214\\"' in entrypoint_src
+                # Execute the embedded vnc.html patcher twice (empty dirs & populated dirs) to verify UTF-8 charset, curated 5-module preload, ?v=215, resize=scale, defaults.json, and byte-identical idempotency
+                assert 'href="fp-favicon.svg?v=215"' in entrypoint_src
+                assert 'href=\\"fp-favicon.svg?v=215\\"' in entrypoint_src
+                assert 'href=\\"fp-ui.css?v=215\\"' in entrypoint_src
+                assert 'src=\\"fp-sso.js?v=215\\"' in entrypoint_src
                 assert "?v=210" not in entrypoint_src
+                assert "?v=214" not in entrypoint_src
+                assert 'vnc.html?autoconnect=true&resize=scale' in entrypoint_src
+                assert 'localStorage.removeItem("password")' in entrypoint_src
+                assert 'localStorage.setItem("resize", "scale")' in entrypoint_src
+                assert 'localStorage.setItem("view_clip", "false")' in entrypoint_src
+                assert 'localStorage.removeItem("noVNC_setting_password")' in entrypoint_src
+                assert 'localStorage.removeItem("noVNC_setting_resize")' in entrypoint_src
+                assert 'localStorage.removeItem("noVNC_setting_clip")' in entrypoint_src
+                assert "/usr/share/novnc/defaults.json" in entrypoint_src
+                assert '{"resize": "scale"}' in entrypoint_src
 
                 patch_m = re.search(
                     r"if \[ -f /usr/share/novnc/vnc\.html \]; then\s+python3 -c '(.*?)'\s+fi",
@@ -2964,19 +2981,22 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
                     assert 0 <= charset_pos < title_pos and charset_pos < 1024
                     assert '<html lang="zh-CN" class="noVNC_loading">' in patched_html
                     assert 'data-fp-preload="1"' not in patched_html
-                    assert 'href="fp-favicon.svg?v=214"' in patched_html
-                    assert 'href="fp-ui.css?v=214"' in patched_html
-                    assert 'src="fp-sso.js?v=214"' in patched_html
+                    assert 'href="fp-favicon.svg?v=215"' in patched_html
+                    assert 'href="fp-ui.css?v=215"' in patched_html
+                    assert 'src="fp-sso.js?v=215"' in patched_html
 
-                # 5b) Populated {app,core,vendor} dirs with nested .js, non-JS files, and a *.js directory
+                # 5b) Populated {app,core,vendor} dirs -> ONLY the 5 curated core ESM modules are preloaded (plus is_file guard)
                 with tempfile.TemporaryDirectory() as novnc_pop_td:
                     pop_root = Path(novnc_pop_td)
                     pop_vnc = pop_root / "vnc.html"
                     pop_vnc.write_text(sample_vnc_html, encoding="utf-8")
                     for rel_f in (
                         "app/ui.js",
-                        "app/nested/helper.js",
+                        "app/webutil.js",
+                        "app/localization.js",
                         "core/rfb.js",
+                        "core/util/logging.js",
+                        "app/nested/helper.js",
                         "vendor/pako/lib/inflate.js",
                         "app/styles/input.css",
                         "core/config.json",
@@ -3007,22 +3027,41 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
                         pop_html,
                     )
                     assert preload_hrefs == [
-                        "app/nested/helper.js",
                         "app/ui.js",
+                        "app/webutil.js",
+                        "app/localization.js",
                         "core/rfb.js",
-                        "vendor/pako/lib/inflate.js",
+                        "core/util/logging.js",
                     ]
+                    assert "app/nested/helper.js" not in preload_hrefs
+                    assert "vendor/pako/lib/inflate.js" not in preload_hrefs
                     assert "app/fake-dir.js" not in preload_hrefs
                     assert "app/styles/input.css" not in preload_hrefs
                     assert "core/config.json" not in preload_hrefs
                     assert "vendor/readme.txt" not in preload_hrefs
 
-                    css_pos = pop_html.index('href="fp-ui.css?v=214"')
+                    css_pos = pop_html.index('href="fp-ui.css?v=215"')
                     first_preload_pos = pop_html.index('data-fp-preload="1"')
                     last_preload_pos = pop_html.rindex('data-fp-preload="1"')
-                    sso_pos = pop_html.index('src="fp-sso.js?v=214"')
+                    sso_pos = pop_html.index('src="fp-sso.js?v=215"')
                     assert css_pos < first_preload_pos <= last_preload_pos < sso_pos
-                    assert 'href="fp-favicon.svg?v=214"' in pop_html
+                    assert 'href="fp-favicon.svg?v=215"' in pop_html
+
+                # 5c) If one of the 5 curated paths is a directory rather than a regular file, is_file() skips it
+                with tempfile.TemporaryDirectory() as novnc_dir_td:
+                    dir_root = Path(novnc_dir_td)
+                    dir_vnc = dir_root / "vnc.html"
+                    dir_vnc.write_text(sample_vnc_html, encoding="utf-8")
+                    (dir_root / "app" / "ui.js").mkdir(parents=True, exist_ok=True)
+                    (dir_root / "core").mkdir(parents=True, exist_ok=True)
+                    (dir_root / "core" / "rfb.js").write_text("// stub\n", encoding="utf-8")
+                    dir_patch_code = patch_m.group(1).replace('"/usr/share/novnc/vnc.html"', repr(str(dir_vnc)))
+                    exec(compile(dir_patch_code, "entrypoint_vnc_patch_dir", "exec"), {})
+                    dir_preloads = re.findall(
+                        r'<link rel="modulepreload" data-fp-preload="1" href="([^"]+)">',
+                        dir_vnc.read_text(encoding="utf-8"),
+                    )
+                    assert dir_preloads == ["core/rfb.js"]
 
             # 6) Authenticated session -> SSR zero-flash console + /api/auth/verify 200 + /api/auth/vnc-credential CSRF checks
             jar = aiohttp.CookieJar(unsafe=True)
@@ -3680,9 +3719,12 @@ async def test_v213_locale_fallback_dynamic_screen_clamping_and_media_device_mod
 
 @_async_test
 async def test_v214_chromium_compatibility_flags_and_conditional_webrtc() -> None:
-    """Verify safe Chromium 150 compatibility flags (disable-spoofing canvas/clientrects, memory=8, seed-derived hc, proxy-only WebRTC UDP policy)."""
+    """Verify Chromium 150 compatibility flags (disable-spoofing canvas/clientrects, dynamic host device_memory, seed-derived hc, uniform real WebRTC UDP policy)."""
     async with ClusterTestEnv() as env:
         fm = env.fp_manager
+        expected_mem_gb = fm.compute_host_device_memory_gb()
+        assert expected_mem_gb in (2, 4, 8, 16, 32)
+        expected_mem_flag = f"--fingerprint-memory={expected_mem_gb}"
 
         # 1) Deterministic seed-derived hardware concurrency in (4, 8, 12, 16)
         allowed_hc = {4, 8, 12, 16}
@@ -3701,7 +3743,7 @@ async def test_v214_chromium_compatibility_flags_and_conditional_webrtc() -> Non
             csrf = await env.admin_login(admin_sess)
             hdr = {"X-CSRF-Token": csrf}
 
-            # 2) Direct workspace (no proxy): compatibility flags set, WebRTC non-proxied UDP restriction omitted
+            # 2) Direct workspace (no proxy): compatibility flags + uniform real WebRTC non-proxied UDP policy
             direct_seed = 618392047
             expected_direct_hc = fm.derive_hardware_concurrency(direct_seed)
             assert expected_direct_hc in allowed_hc
@@ -3725,12 +3767,13 @@ async def test_v214_chromium_compatibility_flags_and_conditional_webrtc() -> Non
 
             inst_direct = env.chromes[direct_port]
             assert "--disable-spoofing=canvas,clientrects" in inst_direct.cmd_args
-            assert "--fingerprint-memory=8" in inst_direct.cmd_args
+            assert expected_mem_flag in inst_direct.cmd_args
             assert f"--fingerprint-hardware-concurrency={expected_direct_hc}" in inst_direct.cmd_args
+            assert "--webrtc-ip-handling-policy=disable_non_proxied_udp" in inst_direct.cmd_args
             assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" not in inst_direct.cmd_args
             assert not any(a.startswith("--proxy-server=") for a in inst_direct.cmd_args)
 
-            # 3) Proxied workspace: compatibility flags + conditional WebRTC non-proxied UDP restriction enabled
+            # 3) Proxied workspace: compatibility flags + uniform real WebRTC non-proxied UDP policy + proxy flags
             proxy_seed = 254425970
             expected_proxy_hc = fm.derive_hardware_concurrency(proxy_seed)
             assert expected_proxy_hc in allowed_hc
@@ -3754,13 +3797,14 @@ async def test_v214_chromium_compatibility_flags_and_conditional_webrtc() -> Non
 
             inst_proxied = env.chromes[proxied_port]
             assert "--disable-spoofing=canvas,clientrects" in inst_proxied.cmd_args
-            assert "--fingerprint-memory=8" in inst_proxied.cmd_args
+            assert expected_mem_flag in inst_proxied.cmd_args
             assert f"--fingerprint-hardware-concurrency={expected_proxy_hc}" in inst_proxied.cmd_args
-            assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" in inst_proxied.cmd_args
+            assert "--webrtc-ip-handling-policy=disable_non_proxied_udp" in inst_proxied.cmd_args
+            assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" not in inst_proxied.cmd_args
             assert any(a.startswith("--proxy-server=http://127.0.0.1:") for a in inst_proxied.cmd_args)
             assert any(a.startswith("--host-resolver-rules=") for a in inst_proxied.cmd_args)
 
-            # 4) Transitions direct -> proxy -> direct toggle the WebRTC policy cleanly on restart
+            # 4) Transitions direct -> proxy -> direct keep uniform WebRTC policy & dynamic memory flag cleanly on restart
             async with admin_sess.patch(
                 f"{env.mgr_base}/api/profiles/{direct_id}",
                 json={"proxy": PROXY_B, "apply_immediately": True},
@@ -3769,9 +3813,10 @@ async def test_v214_chromium_compatibility_flags_and_conditional_webrtc() -> Non
                 assert r_to_proxy.status == 200, await r_to_proxy.text()
             inst_after_proxy = env.chromes[direct_port]
             assert "--disable-spoofing=canvas,clientrects" in inst_after_proxy.cmd_args
-            assert "--fingerprint-memory=8" in inst_after_proxy.cmd_args
+            assert expected_mem_flag in inst_after_proxy.cmd_args
             assert f"--fingerprint-hardware-concurrency={expected_direct_hc}" in inst_after_proxy.cmd_args
-            assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" in inst_after_proxy.cmd_args
+            assert "--webrtc-ip-handling-policy=disable_non_proxied_udp" in inst_after_proxy.cmd_args
+            assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" not in inst_after_proxy.cmd_args
 
             async with admin_sess.patch(
                 f"{env.mgr_base}/api/profiles/{direct_id}",
@@ -3781,12 +3826,13 @@ async def test_v214_chromium_compatibility_flags_and_conditional_webrtc() -> Non
                 assert r_to_direct.status == 200, await r_to_direct.text()
             inst_after_direct = env.chromes[direct_port]
             assert "--disable-spoofing=canvas,clientrects" in inst_after_direct.cmd_args
-            assert "--fingerprint-memory=8" in inst_after_direct.cmd_args
+            assert expected_mem_flag in inst_after_direct.cmd_args
             assert f"--fingerprint-hardware-concurrency={expected_direct_hc}" in inst_after_direct.cmd_args
+            assert "--webrtc-ip-handling-policy=disable_non_proxied_udp" in inst_after_direct.cmd_args
             assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" not in inst_after_direct.cmd_args
 
             # 5) Failed proxy rollbacks (apply_immediately=True) preserve exact WebRTC policy & compatibility flags
-            # 5a) direct -> PROXY_FAIL_FIXED_PORT rolls back to direct WITHOUT WebRTC non-proxied UDP restriction
+            # 5a) direct -> PROXY_FAIL_FIXED_PORT rolls back to direct keeping uniform WebRTC UDP policy
             async with admin_sess.patch(
                 f"{env.mgr_base}/api/profiles/{direct_id}",
                 json={"proxy": PROXY_FAIL_FIXED_PORT, "apply_immediately": True},
@@ -3797,11 +3843,12 @@ async def test_v214_chromium_compatibility_flags_and_conditional_webrtc() -> Non
             inst_rb_direct = env.chromes[direct_port]
             assert inst_rb_direct.proxy_arg == ""
             assert "--disable-spoofing=canvas,clientrects" in inst_rb_direct.cmd_args
-            assert "--fingerprint-memory=8" in inst_rb_direct.cmd_args
+            assert expected_mem_flag in inst_rb_direct.cmd_args
             assert f"--fingerprint-hardware-concurrency={expected_direct_hc}" in inst_rb_direct.cmd_args
+            assert "--webrtc-ip-handling-policy=disable_non_proxied_udp" in inst_rb_direct.cmd_args
             assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" not in inst_rb_direct.cmd_args
 
-            # 5b) proxy -> PROXY_FAIL_FIXED_PORT rolls back to PROXY_A WITH WebRTC non-proxied UDP restriction
+            # 5b) proxy -> PROXY_FAIL_FIXED_PORT rolls back to PROXY_A keeping uniform WebRTC UDP policy
             async with admin_sess.patch(
                 f"{env.mgr_base}/api/profiles/{proxied_id}",
                 json={"proxy": PROXY_FAIL_FIXED_PORT, "apply_immediately": True},
@@ -3812,9 +3859,1691 @@ async def test_v214_chromium_compatibility_flags_and_conditional_webrtc() -> Non
             inst_rb_proxy = env.chromes[proxied_port]
             assert inst_rb_proxy.proxy_arg.startswith("http://127.0.0.1:")
             assert "--disable-spoofing=canvas,clientrects" in inst_rb_proxy.cmd_args
-            assert "--fingerprint-memory=8" in inst_rb_proxy.cmd_args
+            assert expected_mem_flag in inst_rb_proxy.cmd_args
             assert f"--fingerprint-hardware-concurrency={expected_proxy_hc}" in inst_rb_proxy.cmd_args
-            assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" in inst_rb_proxy.cmd_args
+            assert "--webrtc-ip-handling-policy=disable_non_proxied_udp" in inst_rb_proxy.cmd_args
+            assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" not in inst_rb_proxy.cmd_args
+
+
+# ===========================================================================
+# 7. v2.1.0 Comprehensive Regression Suite (Gateway, Isolation, MCP, Server)
+# ===========================================================================
+
+@_async_test
+async def test_v210_p0_1_path_traversal_catchall_newline_and_removed_routes() -> None:
+    """P0-1: ENV_ID_RE newline/traversal rejection, strict CDP catch-all (zero cold-start), readonly write_intent, and removed /api/ensure-* routes."""
+    import fp_browser_mcp as mcp_mod
+    from yarl import URL
+
+    async with ClusterTestEnv() as env:
+        # 1) ENV_ID_RE across all 4 modules strictly uses \A...\Z + .fullmatch() (rejects trailing \n and traversal)
+        for mod_name, pat in (
+            ("gateway", env.gateway_app_mod.ENV_ID_RE),
+            ("fp_manager", env.fp_manager.ENV_ID_RE),
+            ("fp_harness_core", env.harness_mod.ENV_ID_RE),
+            ("fp_browser_mcp", mcp_mod.ENV_ID_RE),
+        ):
+            for good in ("env-01", "a", "work_space-99", "0abc"):
+                assert pat.fullmatch(good) is not None, f"{mod_name} ENV_ID_RE rejected valid {good!r}"
+            for bad in ("../env-01", "env-01\n", "env-01\r", "env-01/x", "ENV-01", "-env", "", "a" * 33, ".."):
+                assert pat.fullmatch(bad) is None, f"{mod_name} ENV_ID_RE accepted invalid {bad!r}"
+
+        # 2) Ensure all workspaces are stopped so any accidental cold-start is immediately detected
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin, aiohttp.ClientSession() as client:
+            csrf = await env.admin_login(admin)
+            adm_hdr = {"X-CSRF-Token": csrf}
+            int_hdr = {"X-Internal-Token": env.internal_token}
+            for eid in ("env-01", "env-02", "env-03"):
+                async with admin.post(f"{env.mgr_base}/api/profiles/{eid}/stop", json={}, headers=adm_hdr) as r:
+                    assert r.status == 200
+            assert not env.mgr.runtimes
+
+            # 3) Path traversal, trailing newline, and malformed catch-all paths MUST fail 400/404 with ZERO cold-start
+            malformed_gw_urls = [
+                ("GET", f"{env.gw_cdp_base}/profiles/env-01%0a"),
+                ("POST", f"{env.gw_cdp_base}/profiles/env-01%0a/claim"),
+                ("GET", f"{env.gw_cdp_base}/profiles/%2e%2e%2fapi%2fhealth"),
+                ("GET", f"{env.gw_cdp_base}/profiles/ENV-UPPER"),
+                ("GET", f"{env.gw_cdp_base}/profiles/env-01%0a/wait-resume"),
+                ("GET", f"{env.gw_cdp_base}/profiles/"),
+                ("POST", f"{env.gw_cdp_base}/profiles/"),
+                ("GET", f"{env.gw_cdp_base}/l/ls_deadbeef123456/json/version"),
+                ("PUT", f"{env.gw_cdp_base}/l/ls_deadbeef123456/json/new"),
+                ("GET", f"{env.gw_cdp_base}/p//json/version"),
+                ("GET", f"{env.gw_cdp_base}/p/env-01%0a/json/version"),
+                ("GET", f"{env.gw_cdp_base}/p/%2e%2e/json/version"),
+                ("GET", f"{env.gw_cdp_base}/p/env-01/json/version/.."),
+                ("GET", f"{env.gw_cdp_base}/p/env-01/json/%2e%2e/version"),
+                ("GET", f"{env.gw_cdp_base}/p/env-01/json/version%23frag"),
+                ("GET", f"{env.gw_cdp_base}/p/env-01/json/version/"),
+                ("GET", f"{env.gw_cdp_base}/unknown/route"),
+                ("POST", f"{env.gw_cdp_base}/unknown/route"),
+            ]
+            for method, raw_url in malformed_gw_urls:
+                async with client.request(method, URL(raw_url, encoded=True)) as r:
+                    assert r.status in (400, 404), f"Expected 400/404 for {method} {raw_url}, got {r.status} {await r.text()}"
+            with pytest.raises(web.HTTPBadRequest):
+                env.gateway_app_mod.validate_cdp_rest("json/version#frag", is_ws=False)
+            assert not env.mgr.runtimes, f"Malformed gateway path triggered cold-start: {list(env.mgr.runtimes)}"
+
+            # Manager direct /api/agent/profiles/* also rejects trailing newline / traversal
+            for bad_mgr in (
+                f"{env.mgr_base}/api/agent/profiles/env-01%0a",
+                f"{env.mgr_base}/api/agent/profiles/%2e%2e",
+                f"{env.mgr_base}/api/agent/profiles/env-01%0a/wait-resume",
+            ):
+                async with client.get(URL(bad_mgr, encoded=True), headers=int_hdr) as r:
+                    assert r.status in (400, 404), f"Expected 400/404 for {bad_mgr}, got {r.status}"
+
+            # 4) Removed /api/ensure-* and /api/agent/ensure-* routes MUST return 404 (admin & internal)
+            removed_routes = [
+                ("POST", "/api/ensure-active", admin, adm_hdr),
+                ("GET", "/api/ensure-active", admin, {}),
+                ("POST", "/api/ensure-running/env-01", admin, adm_hdr),
+                ("POST", "/api/agent/ensure-active", client, int_hdr),
+                ("POST", "/api/agent/ensure-running/env-01", client, int_hdr),
+            ]
+            for method, path, sess, hdrs in removed_routes:
+                async with sess.request(method, f"{env.mgr_base}{path}", json={} if method == "POST" else None, headers=hdrs) as r:
+                    assert r.status == 404, f"Removed route {method} {path} still returned {r.status}!"
+            assert not env.mgr.runtimes
+
+            # 5) Readonly lease HTTP write on a stopped workspace returns 403 READONLY_LEASE WITHOUT cold-start or TTL touch
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/claim",
+                json={"owner": "ro-write-check", "mode": "readonly", "ttl_sec": 60},
+            ) as r_ro:
+                assert r_ro.status == 200
+                ro_lid = (await r_ro.json())["lease_id"]
+
+            await env.mgr.stop_profile("env-01", preserve_lease=True)
+            assert "env-01" not in env.mgr.runtimes
+            async with env.mgr.state_lock:
+                orig_exp = time.monotonic() + 20.0
+                env.mgr.readonly_leases["env-01"][ro_lid]["expires_mono"] = orig_exp
+
+            async with client.put(f"{env.gw_cdp_base}/l/{ro_lid}/p/env-01/json/new") as r_row:
+                assert r_row.status == 403
+                d_row = await r_row.json()
+                assert d_row.get("error_code") == "READONLY_LEASE"
+            assert "env-01" not in env.mgr.runtimes, "Readonly HTTP write cold-started Chrome before 403!"
+            assert env.mgr.readonly_leases["env-01"][ro_lid]["expires_mono"] == orig_exp, (
+                "Readonly HTTP write unexpectedly extended lease TTL!"
+            )
+
+
+@_async_test
+async def test_v210_p0_2_gateway_resume_removed_and_focus_lease_guard() -> None:
+    """P0-2 & Focus Guard: gateway rejects /resume while Admin console /api/profiles/<id>/resume works; /focus enforces lease/readonly/busy_implicit."""
+    async with ClusterTestEnv() as env:
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin, aiohttp.ClientSession() as client:
+            csrf = await env.admin_login(admin)
+            adm_hdr = {"X-CSRF-Token": csrf}
+            int_hdr = {"X-Internal-Token": env.internal_token}
+
+            # Start env-01 & claim exclusive lease
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/claim",
+                json={"owner": "holder-a", "mode": "exclusive"},
+            ) as r_cl:
+                assert r_cl.status == 200
+                lid_a = (await r_cl.json())["lease_id"]
+
+            # 1) P0-2: Put env-01 into handoff_pending; gateway & /api/agent/ MUST reject /resume (404)
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/handoff",
+                json={"reason": "2fa_required", "message": "Need OTP"},
+                headers={"X-Lease-Id": lid_a},
+            ) as r_ho:
+                assert r_ho.status == 200
+
+            assert "resume" not in env.gateway_app_mod.ALLOWED_PROFILE_ACTIONS
+            async with client.get(f"{env.gw_cdp_base}/profiles/env-01") as r_det:
+                assert r_det.status == 200
+                acts = (await r_det.json())["profile"]["actions"]
+                assert "resume" not in acts
+                assert "wait_resume" in acts
+
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/resume",
+                json={},
+                headers={"X-Lease-Id": lid_a},
+            ) as r_gw_res:
+                assert r_gw_res.status == 404, f"Gateway must reject /resume, got {r_gw_res.status}"
+
+            async with client.post(
+                f"{env.mgr_base}/api/agent/profiles/env-01/resume",
+                json={},
+                headers=int_hdr,
+            ) as r_ag_res:
+                assert r_ag_res.status == 404, f"Manager /api/agent /resume must be removed, got {r_ag_res.status}"
+
+            # Focus is also rejected while handoff_pending even for exclusive holder
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/focus",
+                json={},
+                headers={"X-Lease-Id": lid_a},
+            ) as r_foc_ho:
+                assert r_foc_ho.status == 423
+                assert (await r_foc_ho.json()).get("error_code") == "ENV_HANDOFF_PENDING"
+
+            # Admin Web Console /api/profiles/env-01/resume MUST still succeed and clear handoff
+            async with admin.post(
+                f"{env.mgr_base}/api/profiles/env-01/resume",
+                json={},
+                headers=adm_hdr,
+            ) as r_adm_res:
+                assert r_adm_res.status == 200
+                assert (await r_adm_res.json()).get("resolved") is True
+
+            # 2) Focus Guard while exclusive lease lid_a is active
+            with mock.patch.object(env.mgr, "focus_profile_window", return_value=True):
+                # Unleased caller -> 423 ENV_LEASED
+                async with client.post(f"{env.gw_cdp_base}/profiles/env-01/focus", json={}) as r_f_un:
+                    assert r_f_un.status == 423
+                    assert (await r_f_un.json()).get("error_code") == "ENV_LEASED"
+
+                # Other-tenant / invalid lease_id -> 423 LEASE_EXPIRED
+                async with client.post(
+                    f"{env.gw_cdp_base}/profiles/env-01/focus",
+                    json={},
+                    headers={"X-Lease-Id": "ls_other000000000000"},
+                ) as r_f_other:
+                    assert r_f_other.status == 423
+                    assert (await r_f_other.json()).get("error_code") == "LEASE_EXPIRED"
+
+                # Valid exclusive lease holder -> 200 OK
+                async with client.post(
+                    f"{env.gw_cdp_base}/profiles/env-01/focus",
+                    json={},
+                    headers={"X-Lease-Id": lid_a},
+                ) as r_f_ok:
+                    assert r_f_ok.status == 200
+                    assert (await r_f_ok.json()).get("focused") is True
+
+                # Release lid_a, claim readonly lease -> focus rejected for BOTH readonly holder and unleased caller
+                async with client.post(
+                    f"{env.gw_cdp_base}/profiles/env-01/release",
+                    json={"lease_id": lid_a},
+                ) as r_rel:
+                    assert r_rel.status == 200
+
+                async with client.post(
+                    f"{env.gw_cdp_base}/profiles/env-01/claim",
+                    json={"owner": "ro-viewer", "mode": "readonly"},
+                ) as r_ro:
+                    assert r_ro.status == 200
+                    ro_lid = (await r_ro.json())["lease_id"]
+
+                async with client.post(
+                    f"{env.gw_cdp_base}/profiles/env-01/focus",
+                    json={},
+                    headers={"X-Lease-Id": ro_lid},
+                ) as r_f_ro:
+                    assert r_f_ro.status == 423
+                    assert (await r_f_ro.json()).get("error_code") == "READONLY_LEASE"
+
+                async with client.post(f"{env.gw_cdp_base}/profiles/env-01/focus", json={}) as r_f_ver:
+                    assert r_f_ver.status == 423
+                    assert (await r_f_ver.json()).get("error_code") == "ENV_VERIFYING"
+
+                async with client.post(
+                    f"{env.gw_cdp_base}/profiles/env-01/release",
+                    json={"lease_id": ro_lid},
+                ) as r_rel_ro:
+                    assert r_rel_ro.status == 200
+
+                # Active implicit WS -> unleased focus rejected with 423 ENV_BUSY_IMPLICIT
+                ws_imp = await client.ws_connect(
+                    f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/p/env-01/devtools/browser/fake"
+                )
+                try:
+                    async with client.post(f"{env.gw_cdp_base}/profiles/env-01/focus", json={}) as r_f_imp:
+                        assert r_f_imp.status == 423
+                        assert (await r_f_imp.json()).get("error_code") == "ENV_BUSY_IMPLICIT"
+                finally:
+                    await ws_imp.close()
+
+
+@_async_test
+async def test_v210_new_p0_url_and_loopback_isolation() -> None:
+    """New P0: Chromium managed isolation policy in entrypoint.sh + Gateway URL/loopback blocking on /json/new & CDP WS."""
+    # 1) Verify /etc/chromium/policies/managed/fp-isolation.json generated cleanly by entrypoint.sh
+    entry_src = (SERVER_DIR / "entrypoint.sh").read_text(encoding="utf-8")
+    pol_m = re.search(
+        r"cat << 'POLICYEOF' > /etc/chromium/policies/managed/fp-isolation\.json\n(.*?)\nPOLICYEOF",
+        entry_src,
+        flags=re.S,
+    )
+    assert pol_m is not None, "fp-isolation.json policy heredoc missing from entrypoint.sh"
+    pol_obj = json.loads(pol_m.group(1))
+    assert "chmod 644 /etc/chromium/policies/managed/fp-isolation.json" in entry_src
+    blocklist = set(pol_obj.get("URLBlocklist") or [])
+    allowlist = set(pol_obj.get("URLAllowlist") or [])
+    for req_blocked in ("file://*", "filesystem://*", "127.0.0.1", "localhost", "[::1]", "0.0.0.0"):
+        assert req_blocked in blocklist, f"Missing {req_blocked} in URLBlocklist: {blocklist}"
+    assert allowlist == {"http://127.0.0.1:9300"}, f"Unexpected URLAllowlist: {allowlist}"
+
+    # 2) Unit + live Gateway defense-in-depth checks
+    async with ClusterTestEnv() as env:
+        gw = env.gateway_app_mod
+        blocked_urls = [
+            "file:///run/fp-internal.token",
+            "FILE:///etc/passwd",
+            "filesystem:http://example.com/temporary/secret",
+            "view-source:file:///run/fp-internal.token",
+            "blob:http://127.0.0.1:19202/uuid",
+            "http://127.0.0.1:19202/json/list",
+            "http://localhost:19202/json/list",
+            "http://foo.localhost:19202/json/list",
+            "http://2130706433:19202/json/list",       # decimal 127.0.0.1
+            "http://0x7f000001:19202/json/list",       # hex 127.0.0.1
+            "http://0177.0.0.1:19202/json/list",       # octal 127.0.0.1
+            "http://127.1:19202/json/list",            # shorthand 127.0.0.1
+            "http://[::1]:19202/json/list",            # IPv6 loopback
+            "http://[::ffff:127.0.0.1]:19202/json/list",
+            "http://0.0.0.0:19202/json/list",
+            "http://[::]:19202/json/list",
+            "http://127.0.0.1:9300/api/profiles",      # loopback manager API (not /fp-check)
+            "127.0.0.1:19202/json/list",               # schemeless loopback
+        ]
+        for u in blocked_urls:
+            ok, _reason = gw._check_navigation_url(u)
+            assert ok is False, f"_check_navigation_url MUST block {u!r}"
+
+        allowed_urls = [
+            "http://127.0.0.1:9300/fp-check",
+            "http://127.0.0.1:9300/fp-check?env=env-01",
+            "https://example.org/dashboard",
+            "about:blank",
+        ]
+        for u in allowed_urls:
+            ok, reason = gw._check_navigation_url(u)
+            assert ok is True, f"_check_navigation_url wrongly blocked {u!r}: {reason}"
+
+        async with aiohttp.ClientSession() as client:
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/claim",
+                json={"owner": "iso-tester", "mode": "exclusive"},
+            ) as r_cl:
+                assert r_cl.status == 200
+                lid = (await r_cl.json())["lease_id"]
+
+            chrome = env.chromes[19201]
+            tabs_before = chrome.new_tab_count
+
+            # 3) HTTP /json/new blocks raw & percent-encoded forbidden URLs with 403 FORBIDDEN_URL
+            for bad_u in (
+                "file:///run/fp-internal.token",
+                "filesystem:http://example.com/temporary/a",
+                "http://127.0.0.1:19202/json/list",
+                "http://2130706433:19202/json/list",
+                "http://0x7f000001:19202/json/list",
+                "http://[::1]:19202/json/list",
+            ):
+                for qs_val in (bad_u, urllib.parse.quote(bad_u, safe="")):
+                    async with client.put(f"{env.gw_cdp_base}/l/{lid}/p/env-01/json/new?{qs_val}") as r_bad:
+                        assert r_bad.status == 403, f"Expected 403 for /json/new?{qs_val}, got {r_bad.status}"
+                        assert (await r_bad.json()).get("error_code") == "FORBIDDEN_URL"
+            assert chrome.new_tab_count == tabs_before
+
+            # Allowed exception: http://127.0.0.1:9300/fp-check succeeds on /json/new
+            async with client.put(
+                f"{env.gw_cdp_base}/l/{lid}/p/env-01/json/new?http://127.0.0.1:9300/fp-check"
+            ) as r_ok_tab:
+                assert r_ok_tab.status == 200
+            assert chrome.new_tab_count == tabs_before + 1
+
+            # 4) CDP WebSocket Page.navigate & Target.createTarget (including \u escapes & Target.sendMessageToTarget)
+            orig_url = chrome.url
+            ws = await client.ws_connect(
+                f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/l/{lid}/p/env-01/devtools/browser/fake"
+            )
+            try:
+                ws_blocked_frames = [
+                    json.dumps({"id": 10, "method": "Page.navigate", "params": {"url": "file:///run/fp-internal.token"}}),
+                    json.dumps({"id": 11, "method": "Page.navigate", "params": {"url": "http://127.0.0.1:19202/json/list"}}),
+                    json.dumps({"id": 12, "method": "Page.navigate", "params": {"url": "http://2130706433:19202/json/list"}}),
+                    json.dumps({"id": 13, "method": "Page.navigate", "params": {"url": "http://0x7f000001:19202/json/list"}}),
+                    json.dumps({"id": 14, "method": "Target.createTarget", "params": {"url": "http://[::1]:19202/json/list"}}),
+                    json.dumps({"id": 15, "method": "Target.createTarget", "params": {"url": "filesystem:http://example.com/temp/x"}}),
+                    '{"id":16,"method":"Page.\\u006eavigate","params":{"url":"file:///etc/passwd"}}',
+                    json.dumps({
+                        "id": 17,
+                        "method": "Target.sendMessageToTarget",
+                        "params": {
+                            "sessionId": "sid-1",
+                            "message": json.dumps({
+                                "id": 170,
+                                "method": "Page.navigate",
+                                "params": {"url": "http://127.0.0.1:19202/json/list"},
+                            }),
+                        },
+                    }),
+                ]
+                for frame_s in ws_blocked_frames:
+                    await ws.send_str(frame_s)
+                    rep = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                    assert "error" in rep, f"Expected WS error for {frame_s}, got {rep}"
+                    assert rep["error"]["code"] == -32003
+                    assert "FORBIDDEN_URL" in rep["error"]["message"]
+                assert chrome.url == orig_url, "Blocked CDP navigation reached upstream Chrome!"
+
+                # Allowed http://127.0.0.1:9300/fp-check via Page.navigate succeeds
+                await ws.send_json({
+                    "id": 18,
+                    "method": "Page.navigate",
+                    "params": {"url": "http://127.0.0.1:9300/fp-check?env=env-01"},
+                })
+                rep_ok = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                assert rep_ok.get("id") == 18 and "result" in rep_ok
+                assert chrome.url == "http://127.0.0.1:9300/fp-check?env=env-01"
+            finally:
+                await ws.close()
+
+
+@_async_test
+async def test_v210_p1_4_readonly_cdp_sandbox_and_scrubbing() -> None:
+    """P1-4: readonly CDP sandbox blocks dangerous methods/flags/duplicate in-flight IDs & scrubs DOMSnapshot/DOM.Node/attributeModified cleanly."""
+    async with ClusterTestEnv() as env:
+        gw = env.gateway_app_mod
+
+        # 1) Unit verification of DOMSnapshot scrubber: wipes orphaned secret strings WITHOUT corrupting shared strings or backendNodeId
+        secret_pw = "SuperSecretPass_98765"
+        secret_hidden = "CsrfHiddenTok_54321"
+        shared_txt = "SharedVisibleValue"
+        strings = [
+            "HTML",          # 0
+            "INPUT",         # 1
+            "DIV",           # 2
+            "type",          # 3
+            "password",      # 4
+            "hidden",        # 5
+            "text",          # 6
+            "value",         # 7
+            secret_pw,       # 8  <- also used numerically as a node's backendNodeId below!
+            secret_hidden,   # 9
+            shared_txt,      # 10 <- shared by hidden input AND visible DIV text!
+            "ShadowSecret",  # 11 <- UA shadow child of password input
+        ]
+        snap_payload = {
+            "strings": list(strings),
+            "documents": [
+                {
+                    "documentURL": 0,
+                    "nodes": {
+                        "parentIndex": [-1, 0, 1, 0, 0, 0],
+                        "nodeName": [0, 1, 2, 1, 1, 2],
+                        "nodeValue": [-1, -1, 11, -1, -1, -1],
+                        "backendNodeId": [1, 8, 9, 10, 11, 12],
+                        "attributes": [
+                            [],
+                            [3, 4, 7, 8],     # <input type="password" value=secret_pw>
+                            [],               # UA shadow child under node 1
+                            [3, 5, 7, 9],     # <input type="hidden" value=secret_hidden>
+                            [3, 5, 7, 10],    # <input type="hidden" value=shared_txt>
+                            [3, 6, 7, 10],    # visible non-sensitive node referencing shared_txt
+                        ],
+                        "inputValue": {"index": [1, 3], "value": [8, 9]},
+                        "textValue": {"index": [1, 2], "value": [8, 11]},
+                    },
+                    "layout": {
+                        "nodeIndex": [1, 2, 5],
+                        "text": [8, 11, 10],
+                    },
+                }
+            ],
+        }
+        changed = gw._scrub_dom_snapshot_result(snap_payload)
+        assert changed is True
+        res_strings = snap_payload["strings"]
+        doc0 = snap_payload["documents"][0]
+        # Orphaned secret strings MUST be wiped even though backendNodeId contains 8, 9, 11!
+        assert res_strings[8] == "", f"Orphaned password string slot was not wiped: {res_strings}"
+        assert res_strings[9] == "", f"Orphaned hidden string slot was not wiped: {res_strings}"
+        assert res_strings[11] == "", f"Orphaned shadow secret slot was not wiped: {res_strings}"
+        # Shared string MUST remain intact for visible nodes!
+        assert res_strings[10] == shared_txt
+        # backendNodeId MUST NOT be modified!
+        assert doc0["nodes"]["backendNodeId"] == [1, 8, 9, 10, 11, 12]
+        # Sensitive node values, attributes, inputValue, textValue, and layout.text MUST point to empty string
+        for attr_row in (doc0["nodes"]["attributes"][1], doc0["nodes"]["attributes"][3], doc0["nodes"]["attributes"][4]):
+            assert res_strings[attr_row[3]] == ""
+        assert all(res_strings[v] == "" for v in doc0["nodes"]["inputValue"]["value"])
+        assert all(res_strings[v] == "" for v in doc0["nodes"]["textValue"]["value"])
+        assert res_strings[doc0["nodes"]["nodeValue"][2]] == ""
+        assert res_strings[doc0["layout"]["text"][0]] == ""
+        assert res_strings[doc0["layout"]["text"][1]] == ""
+        assert res_strings[doc0["layout"]["text"][2]] == shared_txt
+
+        # 2) Unit verification of recursive DOM.Node (contentDocument / templateContent / shadowRoots) & DOM.attributeModified
+        sens_nodes: set[tuple[str, int]] = set()
+        dom_tree_msg = {
+            "id": 50,
+            "sessionId": "s1",
+            "result": {
+                "root": {
+                    "nodeId": 1,
+                    "nodeName": "#document",
+                    "children": [
+                        {
+                            "nodeId": 2,
+                            "nodeName": "IFRAME",
+                            "contentDocument": {
+                                "nodeId": 3,
+                                "nodeName": "#document",
+                                "children": [
+                                    {
+                                        "nodeId": 4,
+                                        "nodeName": "INPUT",
+                                        "attributes": ["type", "password", "value", "IframeSecret"],
+                                        "shadowRoots": [{"nodeId": 5, "nodeName": "#document-fragment", "nodeValue": "Leak"}],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "nodeId": 6,
+                            "nodeName": "TEMPLATE",
+                            "templateContent": {
+                                "nodeId": 7,
+                                "nodeName": "#document-fragment",
+                                "children": [
+                                    {
+                                        "nodeId": 8,
+                                        "nodeName": "INPUT",
+                                        "attributes": ["type", "hidden", "value", "TemplateSecret"],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "nodeId": 9,
+                            "nodeName": "DIV",
+                            "shadowRoots": [
+                                {
+                                    "nodeId": 10,
+                                    "nodeName": "#document-fragment",
+                                    "children": [
+                                        {
+                                            "nodeId": 11,
+                                            "nodeName": "INPUT",
+                                            "attributes": ["type", "password", "value", "ShadowHostSecret"],
+                                        }
+                                    ],
+                                }
+                            ],
+                        },
+                    ],
+                }
+            },
+        }
+        out_str, done_ids = gw._scrub_readonly_frame_sync(json.dumps(dom_tree_msg), sens_nodes)
+        assert ("s1", 50) in done_ids
+        assert "IframeSecret" not in out_str
+        assert "TemplateSecret" not in out_str
+        assert "ShadowHostSecret" not in out_str
+        parsed_dom = json.loads(out_str)
+        iframe_inp = parsed_dom["result"]["root"]["children"][0]["contentDocument"]["children"][0]
+        assert iframe_inp["attributes"][3] == ""
+        assert "shadowRoots" not in iframe_inp
+        assert ("s1", 4) in sens_nodes and ("s1", 8) in sens_nodes and ("s1", 11) in sens_nodes
+
+        attr_mod_msg = {
+            "method": "DOM.attributeModified",
+            "sessionId": "s1",
+            "params": {"nodeId": 99, "name": "value", "value": "TypedSecretValue"},
+        }
+        out_attr, _ = gw._scrub_readonly_frame_sync(json.dumps(attr_mod_msg), sens_nodes)
+        assert "TypedSecretValue" not in out_attr
+        assert json.loads(out_attr)["params"]["value"] == ""
+
+        # 3) Live end-to-end readonly WS sandbox test through Gateway
+        async with aiohttp.ClientSession() as client:
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/claim",
+                json={"owner": "ro-sandbox", "mode": "readonly"},
+            ) as r_ro:
+                assert r_ro.status == 200
+                ro_lid = (await r_ro.json())["lease_id"]
+
+            chrome = env.chromes[19201]
+            gate_entered = asyncio.Event()
+            gate_release = asyncio.Event()
+
+            async def _custom_ro_chrome(ws_up: web.WebSocketResponse, pkt: dict[str, Any]) -> bool:
+                method = str(pkt.get("method") or "")
+                rid = pkt.get("id")
+                sid = pkt.get("sessionId")
+                if method == "Page.getLayoutMetrics" and rid == 700:
+                    gate_entered.set()
+                    await gate_release.wait()
+                    reply: dict[str, Any] = {"id": rid, "result": {"cssVisualViewport": {"clientWidth": 1280, "clientHeight": 860}}}
+                    if sid:
+                        reply["sessionId"] = sid
+                    await ws_up.send_json(reply)
+                    return True
+                if method == "DOMSnapshot.captureSnapshot" and rid == 710:
+                    reply = {"id": rid, "result": copy.deepcopy(snap_payload)}
+                    if sid:
+                        reply["sessionId"] = sid
+                    await ws_up.send_json(reply)
+                    await ws_up.send_json({
+                        "method": "DOM.attributeModified",
+                        "sessionId": sid or "s-ro",
+                        "params": {"nodeId": 77, "name": "value", "value": "LiveEventSecret"},
+                    })
+                    return True
+                if method == "Page.captureScreenshot" and rid == 720:
+                    # Fast-path response (no sensitive keywords) MUST still clear inflight id 720
+                    reply = {"id": rid, "result": {"data": _BLANK_PNG_B64}}
+                    if sid:
+                        reply["sessionId"] = sid
+                    await ws_up.send_json(reply)
+                    return True
+                return False
+
+            chrome.custom_ws_responder = _custom_ro_chrome
+            ws = await client.ws_connect(
+                f"ws://127.0.0.1:{env.gw_port}/{env.cdp_token}/l/{ro_lid}/p/env-01/devtools/browser/fake"
+            )
+            try:
+                # 3a) Forbidden methods & flags return -32001 immediately
+                forbidden_cmds = [
+                    {"id": 601, "method": "DOM.getOuterHTML", "params": {"nodeId": 1}},
+                    {"id": 602, "method": "DOMSnapshot.getSnapshot", "params": {"computedStyleWhitelist": []}},
+                    {"id": 603, "method": "Page.getNavigationHistory"},
+                    {"id": 604, "method": "Page.getResourceTree"},
+                    {"id": 605, "method": "DOM.getDocument", "params": {"depth": -1, "pierce": True}},
+                    {"id": 606, "method": "DOM.describeNode", "params": {"nodeId": 1, "pierce": True}},
+                    {"id": 607, "method": "DOM.getNodeForLocation", "params": {"x": 10, "y": 10, "includeUserAgentShadowDOM": True}},
+                    {
+                        "id": 608,
+                        "method": "Target.sendMessageToTarget",
+                        "params": {
+                            "sessionId": "s-ro",
+                            "message": json.dumps({"id": 6080, "method": "DOM.getOuterHTML", "params": {"nodeId": 1}}),
+                        },
+                    },
+                ]
+                for cmd in forbidden_cmds:
+                    await ws.send_json(cmd)
+                    rep = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                    assert rep.get("id") == cmd["id"]
+                    assert "error" in rep and rep["error"]["code"] == -32001, f"Expected -32001 for {cmd}, got {rep}"
+
+                # 3b) Duplicate in-flight (sessionId, id) is rejected while first request is still pending
+                await ws.send_json({"id": 700, "sessionId": "s-ro", "method": "Page.getLayoutMetrics"})
+                await asyncio.wait_for(gate_entered.wait(), timeout=3.0)
+                await ws.send_json({"id": 700, "sessionId": "s-ro", "method": "Browser.getVersion"})
+                dup_rep = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                assert dup_rep.get("id") == 700 and dup_rep.get("sessionId") == "s-ro"
+                assert dup_rep["error"]["code"] == -32001
+                assert "Duplicate in-flight" in dup_rep["error"]["message"]
+
+                # Release first request -> completes cleanly, and reusing (s-ro, 700) afterwards succeeds
+                gate_release.set()
+                first_rep = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                assert first_rep.get("id") == 700 and "result" in first_rep
+                await ws.send_json({"id": 700, "sessionId": "s-ro", "method": "Browser.getVersion"})
+                reused_rep = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                assert reused_rep.get("id") == 700 and "result" in reused_rep
+
+                # 3c) Live DOMSnapshot + DOM.attributeModified scrubbing over WS
+                await ws.send_json({"id": 710, "sessionId": "s-ro", "method": "DOMSnapshot.captureSnapshot", "params": {"computedStyles": []}})
+                snap_rep = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                ev_rep = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                raw_snap_rep = json.dumps(snap_rep)
+                assert secret_pw not in raw_snap_rep and secret_hidden not in raw_snap_rep
+                assert shared_txt in raw_snap_rep
+                assert ev_rep.get("method") == "DOM.attributeModified"
+                assert ev_rep["params"]["value"] == ""
+
+                # 3d) Fast-path screenshot pops inflight id so reusing id=720 works cleanly
+                await ws.send_json({"id": 720, "sessionId": "s-ro", "method": "Page.captureScreenshot"})
+                shot1 = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                assert shot1.get("id") == 720 and "result" in shot1
+                await ws.send_json({"id": 720, "sessionId": "s-ro", "method": "Page.captureScreenshot"})
+                shot2 = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                assert shot2.get("id") == 720 and "result" in shot2
+            finally:
+                chrome.custom_ws_responder = None
+                gate_release.set()
+                await ws.close()
+
+
+@_async_test
+async def test_v210_mcp_coordinates_dpr_iframe_som_and_stale_ref() -> None:
+    """P0-3/P1-3/P2: DPR 1.25/1.5 snap_scale, scrollOffset=None, cull_occluded_refs scroll, hidden/clipped iframe, no double-offset, StaleRefError & SoM/image_px/norm_1000 scrollbar drift."""
+    import fp_harness_core as fph
+
+    # 1) _derive_dpr handles Blink's visualViewport.clientWidth == cssVisualViewport.clientWidth correctly
+    assert fph._derive_dpr(
+        {
+            "visualViewport": {"clientWidth": 1024, "clientHeight": 640, "zoom": 1.25},
+            "cssVisualViewport": {"clientWidth": 1024, "clientHeight": 640},
+        },
+        cw=1024,
+        ch=640,
+    ) == 1.25
+    assert fph._derive_dpr(
+        {
+            "visualViewport": {"clientWidth": 1280, "clientHeight": 720},
+            "cssVisualViewport": {"clientWidth": 1280, "clientHeight": 720},
+            "contentSize": {"width": 1920, "height": 2400},
+            "cssContentSize": {"width": 1280, "height": 1600},
+        },
+        cw=1280,
+        ch=720,
+    ) == 1.5
+    assert fph._derive_dpr(
+        {
+            "visualViewport": {"clientWidth": 1280, "clientHeight": 720},
+            "cssVisualViewport": {"clientWidth": 1280, "clientHeight": 720},
+        },
+        cw=1280,
+        ch=720,
+        raw_png_w=1920,
+        raw_png_h=1080,
+    ) == 1.5
+
+    # 2) snap_scale at DPR 1.25 & 1.5 (with AdjustInt rounding drift) AND scrollOffset=None uses CSS page_scroll directly
+    for test_dpr in (1.25, 1.5):
+        strings = ["HTML", "BUTTON", "block", "visible", "1", "auto", "pointer", "id", "dpr-btn"]
+        # Element sits at CSS document (300, 350, 120, 40); physical bounds in DOMSnapshot are * test_dpr.
+        # Page is scrolled by CSS (100, 200) -> expected CSS viewport bbox is (200, 150, 120, 40).
+        snap_dpr = {
+            "strings": strings,
+            "documents": [
+                {
+                    # Slight +1px Blink AdjustInt rounding drift on contentWidth
+                    "contentWidth": int(round(1280 * test_dpr)) + 1,
+                    "contentHeight": int(round(1600 * test_dpr)),
+                    "scrollOffsetX": None,
+                    "scrollOffsetY": None,
+                    "nodes": {
+                        "parentIndex": [-1, 0],
+                        "nodeName": [0, 1],
+                        "backendNodeId": [1, 101],
+                        "attributes": [[], [7, 8]],
+                        "isClickable": {"index": [1]},
+                    },
+                    "layout": {
+                        "nodeIndex": [0, 1],
+                        "bounds": [
+                            [0, 0, 1280 * test_dpr, 1600 * test_dpr],
+                            [300 * test_dpr, 350 * test_dpr, 120 * test_dpr, 40 * test_dpr],
+                        ],
+                        "styles": [
+                            [2, 3, 4, 5, 5],
+                            [2, 3, 4, 5, 6],
+                        ],
+                        "text": [-1, -1],
+                    },
+                }
+            ],
+        }
+        lm_dpr = {
+            "contentSize": {"width": int(round(1280 * test_dpr)) + 1, "height": int(round(1600 * test_dpr))},
+            "cssContentSize": {"width": 1280, "height": 1600},
+        }
+        refs_dpr, _, _ = fph._extract_candidates_from_snapshot(
+            snap_dpr,
+            {101: {"role": "button", "name": f"Btn-{test_dpr}", "value": "", "states": []}},
+            css_w=1280,
+            css_h=720,
+            page_scroll_x=100.0,
+            page_scroll_y=200.0,
+            dpr=test_dpr,
+            layout_metrics=lm_dpr,
+        )
+        assert len(refs_dpr) == 1
+        assert refs_dpr[0].bbox_css == (200.0, 150.0, 120.0, 40.0), (
+            f"DPR {test_dpr} scrollOffset=None coordinate drift: got {refs_dpr[0].bbox_css}"
+        )
+
+    # 3) Hidden/display:none/unseeded/overflowed <iframe> filtering + '#' pseudo-node skipping + _is_related_in_dom depth 64 & cycle safety
+    ifr_strings = [
+        "HTML", "IFRAME", "BUTTON", "#DOCUMENT",
+        "block", "none", "visible", "1", "auto", "pointer",
+        "id", "hidden-btn", "vis-btn", "clip-btn", "out-btn", "orphan-btn",
+    ]
+    auto_style = [4, 6, 7, 8, 8]
+    vis_style = [4, 6, 7, 8, 9]
+    none_style = [5, 6, 7, 8, 9]
+    ifr_snap = {
+        "strings": ifr_strings,
+        "documents": [
+            # doc 0: main doc with display:none iframe -> doc 1, visible iframe (100,100,300,200) -> doc 2, and #DOCUMENT pseudo-node
+            {
+                "contentWidth": 1280,
+                "contentHeight": 800,
+                "scrollOffsetX": 0,
+                "scrollOffsetY": 0,
+                "nodes": {
+                    "parentIndex": [-1, 0, 0, 0],
+                    "nodeName": [0, 1, 1, 3],
+                    "backendNodeId": [1, 10, 20, 30],
+                    "attributes": [[], [], [], []],
+                    "isClickable": {"index": [3]},
+                    "contentDocumentIndex": {"index": [1, 2], "value": [1, 2]},
+                },
+                "layout": {
+                    "nodeIndex": [0, 1, 2, 3],
+                    "bounds": [
+                        [0, 0, 1280, 800],
+                        [50, 50, 300, 200],
+                        [100, 100, 300, 200],
+                        [10, 10, 200, 50],
+                    ],
+                    "styles": [auto_style, none_style, auto_style, vis_style],
+                    "text": [-1, -1, -1, -1],
+                },
+            },
+            # doc 1: child of display:none iframe -> MUST NOT leak!
+            {
+                "scrollOffsetX": 0,
+                "scrollOffsetY": 0,
+                "nodes": {
+                    "parentIndex": [-1, 0],
+                    "nodeName": [0, 2],
+                    "backendNodeId": [100, 101],
+                    "attributes": [[], [10, 11]],
+                    "isClickable": {"index": [1]},
+                },
+                "layout": {
+                    "nodeIndex": [0, 1],
+                    "bounds": [[0, 0, 300, 200], [10, 10, 100, 40]],
+                    "styles": [vis_style, vis_style],
+                    "text": [-1, -1],
+                },
+            },
+            # doc 2: child of visible iframe (100,100..400,300) with 1 visible, 1 partially overflowing, 1 completely outside
+            {
+                "scrollOffsetX": 0,
+                "scrollOffsetY": 0,
+                "nodes": {
+                    "parentIndex": [-1, 0, 0, 0],
+                    "nodeName": [0, 2, 2, 2],
+                    "backendNodeId": [200, 201, 202, 203],
+                    "attributes": [[], [10, 12], [10, 13], [10, 14]],
+                    "isClickable": {"index": [1, 2, 3]},
+                },
+                "layout": {
+                    "nodeIndex": [0, 1, 2, 3],
+                    "bounds": [
+                        [0, 0, 400, 400],
+                        [20, 30, 100, 40],    # fully inside -> (120, 130, 100, 40)
+                        [260, 180, 100, 60],  # overflows right & bottom -> clipped to (360, 280, 40, 20)
+                        [20, 250, 100, 40],   # completely below iframe bottom -> filtered out
+                    ],
+                    "styles": [vis_style, vis_style, vis_style, vis_style],
+                    "text": [-1, -1, -1, -1],
+                },
+            },
+            # doc 3: unseeded orphan subdocument -> MUST NOT default to (0, 0)!
+            {
+                "scrollOffsetX": 0,
+                "scrollOffsetY": 0,
+                "nodes": {
+                    "parentIndex": [-1, 0],
+                    "nodeName": [0, 2],
+                    "backendNodeId": [300, 301],
+                    "attributes": [[], [10, 15]],
+                    "isClickable": {"index": [1]},
+                },
+                "layout": {
+                    "nodeIndex": [0, 1],
+                    "bounds": [[0, 0, 300, 200], [15, 15, 100, 40]],
+                    "styles": [vis_style, vis_style],
+                    "text": [-1, -1],
+                },
+            },
+        ],
+    }
+    ifr_refs, _, _ = fph._extract_candidates_from_snapshot(
+        ifr_snap,
+        {},
+        css_w=1280,
+        css_h=800,
+        page_scroll_x=0.0,
+        page_scroll_y=0.0,
+        dpr=1.0,
+    )
+    by_bnid = {r.backend_node_id: r for r in ifr_refs}
+    assert set(by_bnid.keys()) == {201, 202}, f"Unexpected iframe/pseudo refs: {by_bnid}"
+    assert by_bnid[201].bbox_css == (120.0, 130.0, 100.0, 40.0) and by_bnid[201].in_subframe is True
+    assert by_bnid[202].bbox_css == (360.0, 280.0, 40.0, 20.0) and by_bnid[202].in_subframe is True
+
+    # Deep DOM ancestry (>12, up to 64) + cycle guard
+    deep_pmap = {i: i - 1 for i in range(2, 45)}
+    assert fph._is_related_in_dom(44, 1, deep_pmap) is True
+    assert fph._is_related_in_dom(1, 44, deep_pmap) is True
+    cyclic_pmap = {1: 2, 2: 1}
+    assert fph._is_related_in_dom(1, 999, cyclic_pmap) is False
+
+    # 4) cull_occluded_refs adds page_scroll_x/y and skips in_subframe elements
+    probed_locs: list[tuple[int, int]] = []
+
+    class _MockCDPForCull:
+        css_w = 1280
+        css_h = 800
+        active_session_id = "sid-cull"
+
+        async def send(self, method: str, params: dict[str, Any] | None = None, **_kw: Any) -> dict[str, Any]:
+            assert method == "DOM.getNodeForLocation"
+            probed_locs.append((int(params["x"]), int(params["y"])))
+            return {"backendNodeId": 10}
+
+    ref_top = fph.InteractiveRef(
+        index=1, backend_node_id=10, role="button", tag="BUTTON", name="Top",
+        value="", bbox_css=(100.0, 60.0, 40.0, 40.0), center_css=(120.0, 80.0),
+        frame_offset=(0.0, 0.0), in_subframe=False,
+    )
+    ref_sub = fph.InteractiveRef(
+        index=2, backend_node_id=201, role="button", tag="BUTTON", name="Sub",
+        value="", bbox_css=(120.0, 130.0, 100.0, 40.0), center_css=(170.0, 150.0),
+        frame_offset=(100.0, 100.0), in_subframe=True,
+    )
+    kept_refs = await fph.cull_occluded_refs(
+        _MockCDPForCull(), [ref_top, ref_sub], {10: 1}, page_scroll_x=50.0, page_scroll_y=400.0
+    )
+    assert [r.backend_node_id for r in kept_refs] == [10, 201]
+    assert probed_locs == [(170, 480)], f"Expected scrolled document coords (170, 480), got {probed_locs}"
+
+    # 5) DOM.getContentQuads has NO double frame_offset AND _resolve_action_target raises StaleRefError on <2px / CDP_ERROR / offscreen
+    core = fph.BrowserHarnessCore(default_owner="coord-test")
+    sub_entry = fph.InteractiveRef(
+        index=1, backend_node_id=201, role="button", tag="BUTTON", name="IframeBtn",
+        value="", bbox_css=(220.0, 170.0, 100.0, 40.0), center_css=(270.0, 190.0),
+        frame_offset=(200.0, 150.0), in_subframe=True,
+    )
+
+    class _MockCDPForResolve:
+        def __init__(self, quad_behavior: Any) -> None:
+            self.css_w = 1280
+            self.css_h = 800
+            self.dpr = 1.0
+            self.sent_img_w = 1280
+            self.sent_img_h = 800
+            self.shot_css_w = 1280.0
+            self.shot_css_h = 800.0
+            self.active_session_id = "sid-res"
+            self.ref_table = {1: sub_entry}
+            self._quad_behavior = quad_behavior
+
+        async def send(self, method: str, params: dict[str, Any] | None = None, **_kw: Any) -> dict[str, Any]:
+            if method == "DOM.scrollIntoViewIfNeeded":
+                return {}
+            if method == "DOM.getContentQuads":
+                return self._quad_behavior()
+            return {}
+
+    # 5a) Valid subframe quad in top-level viewport coords -> NO +frame_offset double shift!
+    qx, qy, _ = await core._resolve_action_target(
+        _MockCDPForResolve(lambda: {"quads": [[220, 170, 320, 170, 320, 210, 220, 210]]}),
+        {"type": "click", "ref": "@e1"},
+    )
+    assert 220 <= qx <= 320 and 170 <= qy <= 210, f"Double frame_offset detected! got ({qx}, {qy})"
+
+    # 5b) <2px quad -> StaleRefError
+    with pytest.raises(fph.StaleRefError):
+        await core._resolve_action_target(
+            _MockCDPForResolve(lambda: {"quads": [[100, 100, 101.2, 100, 101.2, 101.2, 100, 101.2]]}),
+            {"type": "click", "ref": "@e1"},
+        )
+
+    # 5c) Non-recoverable CDP_ERROR (detached / layout object / No node / Could not compute content quads) -> StaleRefError
+    for cdp_err_msg in (
+        "Node is detached from document",
+        "Node does not have a layout object",
+        "No node with given id found",
+        "Could not compute content quads",
+    ):
+        def _raise_cdp(msg: str = cdp_err_msg) -> Any:
+            raise fph.HarnessError(msg, error_code="CDP_ERROR")
+
+        with pytest.raises(fph.StaleRefError):
+            await core._resolve_action_target(_MockCDPForResolve(_raise_cdp), {"type": "click", "ref": "@e1"})
+
+    # 5d) Completely offscreen quad (-500) -> StaleRefError (NEVER clamp to x=1!)
+    with pytest.raises(fph.StaleRefError):
+        await core._resolve_action_target(
+            _MockCDPForResolve(lambda: {"quads": [[-500, -400, -350, -400, -350, -360, -500, -360]]}),
+            {"type": "click", "ref": "@e1"},
+        )
+
+    # 6) SoM, image_px, AND norm_1000 scrollbar drift compensation (including dual scrollbars at DPR 1.25)
+    shot_w, shot_h = fph.compute_shot_css_size(raw_w=1600, raw_h=900, css_w=1265, css_h=705, dpr=1.25)
+    assert shot_w == pytest.approx(1280.0) and shot_h == pytest.approx(720.0)
+
+    nx, ny = fph.convert_tier3_coords(
+        500, 500, "norm_1000",
+        css_w=1265, css_h=705, sent_img_w=1280, sent_img_h=720, dpr=1.25,
+        shot_css_w=shot_w, shot_css_h=shot_h,
+    )
+    assert nx == 640 and ny == 360
+
+    ix, iy = fph.convert_tier3_coords(
+        640, 360, "image_px",
+        css_w=1265, css_h=705, sent_img_w=1280, sent_img_h=720, dpr=1.25,
+        shot_css_w=shot_w, shot_css_h=shot_h,
+    )
+    assert ix == 640 and iy == 360
+
+    raw_png_1600 = base64.b64decode(_make_blank_png_b64(1600, 900))
+    som_png, sw, sh = fph.render_out_of_band_som_png(
+        raw_png_1600, [ref_top], css_w=1265, css_h=705, dpr=1.25, annotate=True, max_dim=1344
+    )
+    assert sw == 1344 and sh == 756 and len(som_png) > 100
+
+
+@_async_test
+async def test_v210_mcp_handoff_4423_lease_ws_rewrite_redaction_and_lsp_framing() -> None:
+    """P1-9 & P2: 4423 preserves _leases with paused_by_handoff (no self-lockout on resume) vs 4409/4403 pops _leases; WS rewrite overrides placeholder; redact_secrets/details/tags; LSP framing."""
+    import fp_browser_mcp as mcp_mod
+
+    async with ClusterTestEnv() as env:
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin:
+            csrf = await env.admin_login(admin)
+            adm_hdr = {"X-CSRF-Token": csrf}
+
+            harness = env.new_harness(owner="handoff-worker")
+            try:
+                # 1) Claim exclusive lease + observe -> active WS session
+                await harness.claim_env("env-01", mode="exclusive")
+                _, _, m1 = await harness.observe("env-01", mode="compact")
+                assert m1["refs_count"] == 2
+                orig_lid = harness._leases[("env-01", "exclusive")].lease_id
+                assert "env-01" in harness._sessions
+
+                # Trigger human handoff -> gateway closes active WS with 4423 ENV_HANDOFF_PENDING
+                async with admin.post(
+                    f"{env.mgr_base}/api/profiles/env-01/handoff",
+                    json={"reason": "captcha_challenge", "focus": False},
+                    headers=adm_hdr,
+                ) as r_ho:
+                    assert r_ho.status == 200
+                await env.gateway_app_mod.sync_ws_presence_once(env.gw_app)
+                await asyncio.sleep(0.05)
+
+                # act() & observe() MUST raise ENV_HANDOFF_PENDING, pop dead session, KEEP _leases with paused_by_handoff=True!
+                with pytest.raises(env.harness_mod.HarnessError) as act_ho_err:
+                    await harness.act("env-01", [{"type": "click", "ref": "@e1"}], observe_after="compact")
+                assert act_ho_err.value.error_code == "ENV_HANDOFF_PENDING"
+                assert "env-01" not in harness._sessions
+                rec_after_ho = harness._leases.get(("env-01", "exclusive"))
+                assert rec_after_ho is not None and rec_after_ho.lease_id == orig_lid
+                assert rec_after_ho.paused_by_handoff is True
+
+                with pytest.raises(env.harness_mod.HarnessError) as obs_ho_err:
+                    await harness.observe("env-01", mode="compact")
+                assert obs_ho_err.value.error_code == "ENV_HANDOFF_PENDING"
+                assert ("env-01", "exclusive") in harness._leases
+                assert harness._leases[("env-01", "exclusive")].paused_by_handoff is True
+
+                # Admin completes handoff (/api/profiles/env-01/resume) -> Agent resumes cleanly with SAME lease (NO 409 self-lockout!)
+                async with admin.post(
+                    f"{env.mgr_base}/api/profiles/env-01/resume",
+                    json={},
+                    headers=adm_hdr,
+                ) as r_res:
+                    assert r_res.status == 200
+
+                _, _, m_resumed = await harness.observe("env-01", mode="compact")
+                assert m_resumed["refs_count"] == 2
+                assert harness._leases[("env-01", "exclusive")].lease_id == orig_lid
+                assert harness._leases[("env-01", "exclusive")].paused_by_handoff is False
+                _, _, m_act_ok = await harness.act("env-01", [{"type": "click", "ref": "@e1"}], observe_after="compact")
+                assert m_act_ok["batch"]["executed_steps"] == 1
+
+                # 2) Contrast: mid-flight 4409 LEASE_EXPIRED inside act() pops _leases (and never replays writes)
+                chrome = env.chromes[19201]
+                clicks_before_4409 = chrome.click_count
+                in_click = asyncio.Event()
+                rel_click = asyncio.Event()
+                chrome.action_gate = (in_click, rel_click)
+                act_4409_task = asyncio.create_task(
+                    harness.act("env-01", [{"type": "click", "ref": "@e1"}], observe_after="compact")
+                )
+                try:
+                    await asyncio.wait_for(in_click.wait(), timeout=5.0)
+                    # Expire lease + mark WS idle so gateway sync closes the open WS with 4409 LEASE_EXPIRED
+                    for c_entry in env.gw_app["active_ws"].get("env-01", ()):
+                        c_entry.last_activity_mono = time.monotonic() - 120.0
+                    async with env.mgr.state_lock:
+                        env.mgr.exclusive_leases["env-01"]["expires_mono"] = time.monotonic() - 5.0
+                    await env.gateway_app_mod.sync_ws_presence_once(env.gw_app)
+                    with pytest.raises(env.harness_mod.HarnessError) as exp_err:
+                        await asyncio.wait_for(act_4409_task, timeout=5.0)
+                    assert exp_err.value.error_code == "LEASE_EXPIRED"
+                    assert ("env-01", "exclusive") not in harness._leases
+                    assert "env-01" not in harness._sessions
+                    assert chrome.click_count == clicks_before_4409
+                finally:
+                    chrome.action_gate = None
+                    rel_click.set()
+
+                # 3) Contrast: 4403 FORBIDDEN (agent_enabled=False) pops _leases
+                await harness.claim_env("env-01", mode="exclusive")
+                await harness.observe("env-01", mode="compact")
+                async with admin.patch(
+                    f"{env.mgr_base}/api/profiles/env-01",
+                    json={"agent_enabled": False},
+                    headers=adm_hdr,
+                ) as r_dis:
+                    assert r_dis.status == 200
+                await env.gateway_app_mod.sync_ws_presence_once(env.gw_app)
+                await asyncio.sleep(0.05)
+                with pytest.raises(env.harness_mod.HarnessError) as forb_err:
+                    await harness.observe("env-01", mode="compact")
+                assert forb_err.value.status == 403 or forb_err.value.error_code == "FORBIDDEN"
+                assert ("env-01", "exclusive") not in harness._leases
+
+                # 4) _normalize_ws_debugger_url ALWAYS overrides placeholder PUBLIC_GATEWAY_URL
+                fake_lease = env.harness_mod.LeaseRecord(
+                    env_id="env-01",
+                    lease_id="ls_abcdef1234567890",
+                    mode="exclusive",
+                    owner="w",
+                    ttl_sec=120,
+                    expires_mono=time.monotonic() + 120.0,
+                    leased_http_base="http://127.0.0.1:9224/my_tok/l/ls_abcdef1234567890/p/env-01",
+                    leased_ws_base="ws://127.0.0.1:9224/my_tok/l/ls_abcdef1234567890/p/env-01",
+                )
+                rewritten = harness._normalize_ws_debugger_url(
+                    "wss://your-cdp-domain.example.com/my_tok/l/ls_abcdef1234567890/p/env-01/devtools/browser/abc?x=1",
+                    fake_lease,
+                )
+                assert rewritten == "ws://127.0.0.1:9224/my_tok/l/ls_abcdef1234567890/p/env-01/devtools/browser/abc?x=1"
+            finally:
+                await harness.shutdown()
+
+        # Gateway _resolve_public_ws_base ignores example.com placeholder and derives from request host + X-Forwarded-Proto
+        dummy_req = mock.Mock()
+        dummy_req.app = {"explicit_cdp_token": "tok_live_999"}
+        dummy_req.headers = {"X-Forwarded-Proto": "https"}
+        dummy_req.scheme = "http"
+        dummy_req.host = "cdp.internal.lan:9224"
+        with mock.patch.dict(
+            os.environ,
+            {"PUBLIC_GATEWAY_URL": "https://your-cdp-domain.example.com", "PUBLIC_WS_BASE": ""},
+            clear=False,
+        ):
+            resolved_ws = env.gateway_app_mod._resolve_public_ws_base(dummy_req)
+            assert resolved_ws == "wss://cdp.internal.lan:9224/tok_live_999"
+
+        # 5) redact_secrets + sanitize_public_dict(he.details) + normalize_tags
+        gw_cfg = env.harness_mod.GatewayEndpointConfig(
+            http_base="https://gw.test/s3cr3t%2Btok",
+            ws_base="wss://gw.test/s3cr3t%2Btok",
+            origin_http="https://gw.test",
+            origin_ws="wss://gw.test",
+            token="s3cr3t+tok",
+        )
+        msg_with_secrets = (
+            "Failed https://gw.test/s3cr3t%2Btok/p/env-01 raw=s3cr3t+tok lease=ls_0123456789abcdef "
+            "ref=https://github.com/org/repo/issues/42"
+        )
+        red = env.harness_mod.redact_secrets(msg_with_secrets, gw_cfg)
+        assert "s3cr3t+tok" not in red and "s3cr3t%2Btok" not in red and "ls_0123456789abcdef" not in red
+        assert "https://github.com/org/repo/issues/42" in red
+
+        # gw=None redacts gateway URL tokens without over-redacting normal GitHub URLs
+        red_no_gw = env.harness_mod.redact_secrets(
+            "hit https://gw.test/abcdef0123456789/profiles/env-01 and https://github.com/org/repo/issues/42",
+            None,
+        )
+        assert "abcdef0123456789" not in red_no_gw
+        assert "https://github.com/org/repo/issues/42" in red_no_gw
+
+        # MCP _dispatch_tool_call sanitizes he.details through sanitize_public_dict
+        mcp_mod = importlib.reload(mcp_mod)
+        srv = mcp_mod.DualFramingStdioServer()
+        srv.core._gw = gw_cfg
+
+        async def _raise_leaky_details(*_a: Any, **_kw: Any) -> Any:
+            raise mcp_mod.HarnessError(
+                "Error hitting https://gw.test/s3cr3t+tok/profiles/env-01",
+                error_code="ENV_LEASED",
+                status=409,
+                details={
+                    "lease_id": "ls_deadbeef00112233",
+                    "leased_cdp_url": "https://gw.test/s3cr3t+tok/l/ls_deadbeef00112233/p/env-01",
+                    "hint": "raw s3cr3t+tok with ls_deadbeef00112233",
+                },
+            )
+
+        with mock.patch.object(srv.core, "list_envs", side_effect=_raise_leaky_details):
+            tool_out = await srv._dispatch_tool_call("fp_list_envs", {})
+        assert tool_out["isError"] is True
+        err_txt = tool_out["content"][0]["text"]
+        assert "s3cr3t+tok" not in err_txt and "ls_deadbeef00112233" not in err_txt
+        err_obj = json.loads(err_txt)
+        assert "lease_id" not in err_obj["details"] and "leased_cdp_url" not in err_obj["details"]
+        assert "***" in err_obj["details"]["hint"]
+
+        # normalize_tags (string with Chinese/ASCII commas, newlines, leading '#', dedup + list)
+        assert env.harness_mod.normalize_tags("#跨境电商, 社媒，测试\n#社媒, ") == ["跨境电商", "社媒", "测试"]
+        assert env.harness_mod.normalize_tags(["#alpha, beta", " beta ", "#gamma"]) == ["alpha", "beta", "gamma"]
+
+        # 6) LSP framing: arbitrary header order, malformed-line recovery without swallowing next JSON, truncated & oversized EOF
+        body1 = b'{"jsonrpc":"2.0","id":1,"method":"ping"}'
+        body2 = b'{"jsonrpc":"2.0","id":2,"method":"ping"}'
+        stream = io.BytesIO(
+            b"Content-Type: application/vscode-jsonrpc; charset=utf-8\r\n"
+            + f"Content-Length: {len(body1)}\r\n\r\n".encode("ascii")
+            + body1
+            + b"malformed garbage line\n"
+            + body2
+            + b"\n"
+            + b"X-Custom: foo\r\n"
+            + body2
+            + b"\n"
+        )
+        f1, cl1 = mcp_mod.DualFramingStdioServer._read_next_frame_sync(stream)
+        assert f1 == body1 and cl1 is True
+        f_bad, cl_bad = mcp_mod.DualFramingStdioServer._read_next_frame_sync(stream)
+        assert f_bad == b"malformed garbage line" and cl_bad is False
+        f2, cl2 = mcp_mod.DualFramingStdioServer._read_next_frame_sync(stream)
+        assert f2 == body2 and cl2 is False
+        # Non-header JSON line right after an unterminated header line is recovered instead of swallowed
+        f3, cl3 = mcp_mod.DualFramingStdioServer._read_next_frame_sync(stream)
+        assert f3 == body2 and cl3 is False
+
+        # Truncated body & >64 MiB Content-Length fail closed cleanly
+        trunc_stream = io.BytesIO(b"Content-Length: 50\r\n\r\nshort")
+        assert mcp_mod.DualFramingStdioServer._read_next_frame_sync(trunc_stream) == (None, True)
+        huge_stream = io.BytesIO(b"Content-Length: 999999999\r\n\r\n{}")
+        assert mcp_mod.DualFramingStdioServer._read_next_frame_sync(huge_stream) == (None, True)
+
+
+@_async_test
+async def test_v210_server_memory_singbox_ws_presence_http_scrub_and_fonts() -> None:
+    """P1-5/6/7/8/10/11: device_memory linear MiB bucketing, sing-box parsing, sync_ws_presence guards, HTTP/ttl_sec validation, _scrubbed_child_env, macOS fontconfig."""
+    async with ClusterTestEnv() as env:
+        fm = env.fp_manager
+
+        # 1) compute_host_device_memory_gb linear MiB rounding edge cases (tie goes to lower power of 2, clamped [2, 32])
+        def _mock_mem_gb(mib: int) -> int:
+            page_sz = 4096
+            pages = (mib * 1024 * 1024) // page_sz
+
+            def _fake_sysconf(name: str) -> int:
+                if name == "SC_PHYS_PAGES":
+                    return pages
+                if name == "SC_PAGE_SIZE":
+                    return page_sz
+                raise ValueError(name)
+
+            with mock.patch.object(os, "sysconf", _fake_sysconf, create=True):
+                return fm.compute_host_device_memory_gb()
+
+        assert _mock_mem_gb(1024) == 2      # 1 GiB -> clamped to 2
+        assert _mock_mem_gb(6144) == 4      # 6 GiB midpoint (2048 == 2048) -> linear tie goes to 4 (not log2's 8!)
+        assert _mock_mem_gb(6145) == 8      # 6 GiB + 1 MiB -> 8
+        assert _mock_mem_gb(12288) == 8     # 12 GiB midpoint -> 8
+        assert _mock_mem_gb(12289) == 16    # 12 GiB + 1 MiB -> 16
+        assert _mock_mem_gb(24576) == 16    # 24 GiB midpoint -> 16
+        assert _mock_mem_gb(24577) == 32    # 24 GiB + 1 MiB -> 32
+        assert _mock_mem_gb(32768) == 32    # 32 GiB -> 32
+        assert _mock_mem_gb(65536) == 32    # 64 GiB -> clamped to 32
+
+        # 2) sing-box parsing: '+' preservation, raw WS path ed= stripping, IPv6 validation, vmess:// alpn list & ?remarks=
+        vless_url = (
+            "vless://11111111-2222-3333-4444-555555555555@vless.example.test:443"
+            "?security=reality&pbk=AbC+dEf==&sid=0a1b&type=ws"
+            "&path=/ws%3Ftoken%3Da+b%3D%3D%26ed%3D2048%26keep%3Dx%252By"
+        )
+        p_vless = fm.parse_proxy_url(vless_url)
+        out_vl = p_vless["outbound"]
+        assert out_vl["tls"]["reality"]["public_key"] == "AbC+dEf=="
+        assert out_vl["transport"]["type"] == "ws"
+        assert out_vl["transport"]["max_early_data"] == 2048
+        assert out_vl["transport"]["early_data_header_name"] == "Sec-WebSocket-Protocol"
+        assert out_vl["transport"]["path"] == "/ws?token=a+b==&keep=x%2By"
+
+        # Unbracketed IPv6 & invalid bracketed host rejected; valid bracketed IPv6 accepted
+        with pytest.raises(ValueError):
+            fm.parse_proxy_url("socks5://2001:db8::1:1080")
+        with pytest.raises(ValueError):
+            fm.parse_proxy_url("socks5://[not-an-ip]:1080")
+        p_v6 = fm.parse_proxy_url("socks5://[2001:db8::1]:1080")
+        assert p_v6["host"] == "2001:db8::1" and p_v6["port"] == 1080
+
+        # vmess:// JSON with alpn list AND ?remarks= suffix
+        vmess_json = {
+            "v": "2",
+            "ps": "Node",
+            "add": "2001:db8::2",
+            "port": "443",
+            "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            "aid": "0",
+            "net": "ws",
+            "path": "/chat?sig=p+q==&ed=1024",
+            "tls": "tls",
+            "sni": "vmess.example.test",
+            "alpn": ["h2", "http/1.1"],
+        }
+        vmess_b64 = base64.b64encode(json.dumps(vmess_json).encode("utf-8")).decode("ascii")
+        p_vm = fm.parse_proxy_url(f"vmess://{vmess_b64}?remarks=My+Node")
+        assert p_vm["host"] == "2001:db8::2" and p_vm["port"] == 443
+        assert p_vm["outbound"]["tls"]["alpn"] == ["h2", "http/1.1"]
+        assert p_vm["outbound"]["transport"]["path"] == "/chat?sig=p+q=="
+        assert p_vm["outbound"]["transport"]["max_early_data"] == 1024
+
+        # 3) sync_ws_presence: post-release guard & retired boot_id rejection
+        boot1 = "boot1_" + secrets.token_hex(4)
+        boot2 = "boot2_" + secrets.token_hex(4)
+        r_b1 = await env.mgr.sync_ws_presence({"boot_id": boot1, "seq": 5, "connections": {}})
+        assert not r_b1.get("ignored_stale")
+        assert env.mgr.last_ws_boot_id == boot1
+        r_b2 = await env.mgr.sync_ws_presence({"boot_id": boot2, "seq": 1, "connections": {}})
+        assert not r_b2.get("ignored_stale")
+        assert env.mgr.last_ws_boot_id == boot2
+        assert boot1 in env.mgr.retired_ws_boot_ids
+        # Delayed packet from retired boot1 with higher seq MUST be ignored!
+        r_old_b1 = await env.mgr.sync_ws_presence({"boot_id": boot1, "seq": 99, "connections": {}})
+        assert r_old_b1.get("ignored_stale") is True
+        assert env.mgr.last_ws_boot_id == boot2
+
+        # Post-release guard: if implicit_ws_slots has no slot for env-01, a late ws-sync cannot resurrect implicit_presence
+        async with env.mgr.state_lock:
+            env.mgr.implicit_ws_slots.pop("env-01", None)
+            env.mgr.implicit_presence.pop("env-01", None)
+        r_late_imp = await env.mgr.sync_ws_presence({
+            "boot_id": boot2,
+            "seq": 2,
+            "connections": {
+                "env-01": {
+                    "active_ws": 1,
+                    "readonly_ws": 0,
+                    "implicit_ws": 1,
+                    "implicit_conn_ids": ["released-old-cid"],
+                    "touch_lease_ids": [],
+                }
+            },
+        })
+        assert not r_late_imp.get("ignored_stale")
+        assert "env-01" not in env.mgr.implicit_presence, (
+            f"Stale ws-sync resurrected released implicit_presence: {env.mgr.implicit_presence}"
+        )
+
+        # 4) Negative / invalid Content-Length (400), oversized header (431), and ttl_sec: true (400)
+        async def _raw_http_status(raw_req: bytes) -> int:
+            reader, writer = await asyncio.open_connection("127.0.0.1", env.mgr_port)
+            try:
+                writer.write(raw_req)
+                await writer.drain()
+                resp = await asyncio.wait_for(reader.read(4096), timeout=3.0)
+                first_line = resp.split(b"\r\n", 1)[0].decode("latin-1")
+                return int(first_line.split(" ", 2)[1])
+            finally:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
+
+        assert await _raw_http_status(b"POST /api/auth/login HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: -5\r\n\r\n") == 400
+        assert await _raw_http_status(b"POST /api/auth/login HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: abc\r\n\r\n") == 400
+        big_hdr = b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: " + (b"A" * 70000) + b"\r\n\r\n"
+        assert await _raw_http_status(big_hdr) == 431
+
+        async with aiohttp.ClientSession() as client:
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/claim",
+                json={"owner": "bool-ttl", "ttl_sec": True},
+            ) as r_bt1:
+                assert r_bt1.status == 400
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/claim",
+                json={"owner": "ok-ttl", "ttl_sec": 60},
+            ) as r_ok_c:
+                assert r_ok_c.status == 200
+                ok_lid = (await r_ok_c.json())["lease_id"]
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/renew",
+                json={"lease_id": ok_lid, "ttl_sec": True},
+            ) as r_bt2:
+                assert r_bt2.status == 400
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/env-01/release",
+                json={"lease_id": ok_lid},
+            ) as r_rel:
+                assert r_rel.status == 200
+
+        # 5) _scrubbed_child_env() strips all 9 secret env vars while preserving safe vars & extra
+        secret_fixture = {
+            "ADMIN_PASSWORD": "sec1",
+            "ADMIN_PW": "sec2",
+            "MANAGER_INTERNAL_TOKEN": "sec3",
+            "CDP_TOKEN": "sec4",
+            "VNC_PASSWORD": "sec5",
+            "VNC_PW": "sec6",
+            "RDP_PASSWORD": "sec7",
+            "RDP_PW": "sec8",
+            "FP_VNC_SECRET_FILE": "/run/fp-vnc.secret",
+            "SAFE_NON_SECRET_VAR": "keep_me",
+        }
+        with mock.patch.dict(os.environ, secret_fixture, clear=False):
+            scrubbed = fm._scrubbed_child_env({"CUSTOM_EXTRA": "yes"})
+            for sk in (
+                "ADMIN_PASSWORD", "ADMIN_PW", "MANAGER_INTERNAL_TOKEN", "CDP_TOKEN",
+                "VNC_PASSWORD", "VNC_PW", "RDP_PASSWORD", "RDP_PW", "FP_VNC_SECRET_FILE",
+            ):
+                assert sk not in scrubbed, f"_scrubbed_child_env failed to strip {sk}!"
+            assert scrubbed.get("SAFE_NON_SECRET_VAR") == "keep_me"
+            assert scrubbed.get("CUSTOM_EXTRA") == "yes"
+
+        # 6) macOS Fontconfig: Baskerville -> Nimbus Roman/Liberation Serif, Palatino -> P052/Liberation Serif, zero Caladea/Carlito in <alias>
+        mac_xml = fm.build_platform_fontconfig_xml("macos")
+        assert '<alias binding="same"><family>Baskerville</family><prefer><family>Nimbus Roman</family><family>Liberation Serif</family></prefer></alias>' in mac_xml
+        assert '<alias binding="same"><family>Palatino</family><prefer><family>P052</family><family>Liberation Serif</family></prefer></alias>' in mac_xml
+        alias_only = re.sub(r"<selectfont>.*?</selectfont>", "", mac_xml, flags=re.S)
+        assert "Caladea" not in alias_only and "Carlito" not in alias_only
+        assert "<string>Caladea</string>" in mac_xml and "<string>Carlito</string>" in mac_xml
+
+
+@_async_test
+async def test_v210_container_fp_decor_fp_sso_compose_and_dockerfiles() -> None:
+    """Verify fp_decor XDestroyWindow + snapshot grace window, fp-sso.js state machine (Node), compose.yaml, Dockerfiles, entrypoint.sh, and requirements.txt."""
+    import importlib.util
+
+    # 1) fp_decor.py: load cross-platform with mocked ctypes.CDLL; test transient snapshot grace window & XDestroyWindow cleanup
+    fake_x11 = mock.MagicMock()
+    fake_xfixes = mock.MagicMock()
+
+    def _fake_cdll(name: str) -> Any:
+        if "X11" in name:
+            return fake_x11
+        if "Xfixes" in name:
+            return fake_xfixes
+        return mock.MagicMock()
+
+    with mock.patch("ctypes.CDLL", side_effect=_fake_cdll):
+        spec = importlib.util.spec_from_file_location("fp_decor_tested", str(SERVER_DIR / "fp_decor.py"))
+        assert spec is not None and spec.loader is not None
+        decor_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(decor_mod)
+
+    # 1a) apply_manager_snapshot transient failure grace window (~5s)
+    sample_profs = [{"id": "env-01", "running": True, "user_data_dir": "/profile/env-01", "pid": 1234}]
+    profs, head_eid, last_ok = decor_mod.apply_manager_snapshot([], None, None, sample_profs, "env-01", True, 100.0)
+    assert profs == sample_profs and head_eid == "env-01" and last_ok == 100.0
+    # Transient failure 2.0s later (< 5.0s grace) preserves BOTH profiles & api_head_eid!
+    profs2, head2, last_ok2 = decor_mod.apply_manager_snapshot(profs, head_eid, last_ok, [], None, False, 102.0)
+    assert profs2 == sample_profs and head2 == "env-01" and last_ok2 == 100.0
+    # Persistent failure at 5.1s (>= 5.0s grace) clears stale state!
+    profs3, head3, _ = decor_mod.apply_manager_snapshot(profs2, head2, last_ok2, [], None, False, 105.1)
+    assert profs3 == [] and head3 is None
+
+    # 1b) Execute main() for 2 iterations: window 1001 gets child overlay 9991, then disappears -> XDestroyWindow(dpy, 9991) + XFlush!
+    fake_x11.XOpenDisplay.return_value = 0x1234
+    fake_x11.XDefaultScreen.return_value = 0
+    fake_x11.XDefaultRootWindow.return_value = 0x100
+    fake_x11.XDefaultVisual.return_value = 0x200
+    fake_x11.XDefaultDepth.return_value = 24
+    fake_x11.XConnectionNumber.return_value = 5
+    fake_x11.XPending.return_value = 0
+    fake_x11.XCreateSimpleWindow.return_value = 9991
+    atom_seq = iter(range(10, 30))
+    fake_x11.XInternAtom.side_effect = lambda *_a: next(atom_seq)
+
+    def _fake_get_geom(_dpy: Any, _wid: Any, _r: Any, _x: Any, _y: Any, w_ptr: Any, h_ptr: Any, _bw: Any, d_ptr: Any) -> int:
+        w_ptr._obj.value = 1280
+        h_ptr._obj.value = 800
+        d_ptr._obj.value = 24
+        return 1
+
+    fake_x11.XGetGeometry.side_effect = _fake_get_geom
+
+    stop_cb: list[Any] = []
+
+    def _capture_signal(sig: Any, handler: Any) -> None:
+        if sig == decor_mod.signal.SIGTERM:
+            stop_cb.append(handler)
+
+    cycle_idx = [0]
+    fake_mono_val = [10.0]
+
+    def _fake_ulongs(_dpy: Any, _wid: int, atom: int, _req_type: int) -> list[int]:
+        # First atom (10) is _NET_CLIENT_LIST
+        if atom == 10:
+            return [1001] if cycle_idx[0] == 0 else []
+        return []
+
+    def _fake_bytes(_dpy: Any, wid: int, atom: int, _req_type: int) -> bytes:
+        if wid == 1001 and atom == decor_mod.XA_WM_CLASS:
+            return b"chromium-browser\x00Chromium-browser (/profile/env-01)\x00"
+        return b""
+
+    def _fake_select(*_a: Any) -> tuple[list, list, list]:
+        cycle_idx[0] += 1
+        fake_mono_val[0] += 1.0
+        if cycle_idx[0] >= 2 and stop_cb:
+            stop_cb[0](decor_mod.signal.SIGTERM, None)
+        return [], [], []
+
+    with mock.patch.object(decor_mod.signal, "signal", side_effect=_capture_signal), mock.patch.object(
+        decor_mod, "fetch_manager_snapshot", return_value=(sample_profs, None, True)
+    ), mock.patch.object(decor_mod, "get_prop_ulongs", side_effect=_fake_ulongs), mock.patch.object(
+        decor_mod, "get_prop_bytes", side_effect=_fake_bytes
+    ), mock.patch.object(decor_mod, "render_overlay"), mock.patch.object(
+        decor_mod.select, "select", side_effect=_fake_select
+    ), mock.patch.object(decor_mod.time, "monotonic", side_effect=lambda: fake_mono_val[0]):
+        rc = decor_mod.main()
+    assert rc == 0
+    destroy_calls = [c.args for c in fake_x11.XDestroyWindow.call_args_list]
+    assert (0x1234, 9991) in destroy_calls, f"Expected XDestroyWindow(dpy, 9991), got {destroy_calls}"
+    assert fake_x11.XFlush.call_count >= 2
+
+    # 2) fp-sso.js state machine verification (static + live Node.js ESM harness)
+    entry_src = (SERVER_DIR / "entrypoint.sh").read_text(encoding="utf-8")
+    sso_m = re.search(r"cat << 'FPSSOEOF' > /usr/share/novnc/fp-sso\.js\n(.*?)\nFPSSOEOF", entry_src, flags=re.S)
+    assert sso_m is not None, "fp-sso.js heredoc missing from entrypoint.sh"
+    sso_js = sso_m.group(1)
+    assert "const abandonedRfbs = new WeakSet();" in sso_js
+    assert "watchdogForceTimer" in sso_js
+    assert "UI.reconnectCallback" in sso_js
+    assert "SSO_FETCH_TIMEOUT_MS" in sso_js
+    assert "redirectToPanelLogin" in sso_js
+
+    node_bin = shutil.which("node")
+    if node_bin:
+        with tempfile.TemporaryDirectory(prefix="fp_sso_node_") as ntd:
+            nroot = Path(ntd)
+            (nroot / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
+            (nroot / "app").mkdir(parents=True, exist_ok=True)
+            (nroot / "fp-sso.js").write_text(sso_js, encoding="utf-8")
+            (nroot / "app" / "ui.js").write_text(
+                """
+let rfbSeq = 0;
+const UI = {
+    rfb: undefined,
+    connected: false,
+    reconnectCallback: null,
+    reconnectPassword: null,
+    inhibitReconnect: false,
+    desktopName: "",
+    _settings: { resize: "remote", reconnect: true },
+    _calls: { connect: 0, origCreds: 0, origConnFin: 0, origSecFail: 0, origDiscFin: 0 },
+    getSetting(k, defVal) { return (k in this._settings) ? this._settings[k] : defVal; },
+    updateSetting(k, v) { this._settings[k] = v; },
+    connect(ev, pw) {
+        this._calls.connect += 1;
+        rfbSeq += 1;
+        this.rfb = {
+            id: rfbSeq,
+            _sock: { readyState: "connecting" },
+            _rfbCredentials: { password: pw || "" },
+            disconnected: false,
+            sentCreds: [],
+            disconnect() { this.disconnected = true; },
+            sendCredentials(c) { this.sentCreds.push(c); },
+        };
+    },
+    disconnect() { this.rfb = undefined; this.connected = false; },
+    cancelReconnect() {},
+    credentials() { this._calls.origCreds += 1; },
+    connectFinished() { this._calls.origConnFin += 1; this.connected = true; },
+    disconnectFinished() { this._calls.origDiscFin += 1; this.connected = false; this.rfb = undefined; },
+    securityFailed() { this._calls.origSecFail += 1; },
+    updateDesktopName() {},
+    updateVisualState() {},
+    showStatus() {},
+};
+export default UI;
+""",
+                encoding="utf-8",
+            )
+            (nroot / "run_test.mjs").write_text(
+                """
+import assert from "node:assert/strict";
+
+const timers = new Map();
+let nextTimerId = 1;
+globalThis.setTimeout = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, ms });
+    return id;
+};
+globalThis.clearTimeout = (id) => { timers.delete(id); };
+
+const store = new Map([["resize", "remote"], ["password", "old"], ["noVNC_setting_resize", "remote"]]);
+globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+};
+const replacedUrls = [];
+const historyUrls = [];
+globalThis.window = {
+    location: {
+        pathname: "/vnc.html",
+        search: "?autoconnect=true&resize=remote",
+        replace: (u) => replacedUrls.push(u),
+    },
+    history: { replaceState: (_s, _t, u) => historyUrls.push(u) },
+};
+globalThis.document = {
+    readyState: "complete",
+    title: "noVNC",
+    head: { appendChild() {} },
+    getElementById: () => null,
+    querySelector: () => null,
+    createElement: () => ({ setAttribute() {}, addEventListener() {} }),
+};
+
+let fetchMode = "ok";
+globalThis.fetch = async (url) => {
+    if (fetchMode === "401") return { status: 401, ok: false, json: async () => ({}) };
+    if (url.includes("/session")) return { status: 200, ok: true, json: async () => ({ csrf_token: "c1" }) };
+    return { status: 200, ok: true, json: async () => ({ ok: true, password: "vncpw" }) };
+};
+
+const { default: UI } = await import("./app/ui.js");
+await import("./fp-sso.js");
+
+// A) resize=remote migrated to scale in localStorage, UI settings, and URL history on connect
+assert.equal(store.get("resize"), "scale");
+assert.equal(store.has("password"), false);
+assert.equal(store.has("noVNC_setting_resize"), false);
+UI.connect(new Event("click"));
+assert.equal(UI.getSetting("resize"), "scale");
+assert.ok(historyUrls.some((u) => u.includes("resize=scale") && !u.includes("resize=remote")));
+
+// B) 350ms watchdogForceTimer: trigger 12s watchdog -> spawns 350ms timer -> early disconnectFinished MUST cancel 350ms timer!
+const rfb1 = UI.rfb;
+const w12 = [...timers.entries()].find(([, t]) => t.ms === 12000);
+assert.ok(w12, "Expected 12000ms handshake watchdog timer");
+timers.delete(w12[0]);
+w12[1].fn();
+assert.equal(rfb1.disconnected, true);
+const force350 = [...timers.entries()].find(([, t]) => t.ms === 350);
+assert.ok(force350, "Expected 350ms watchdogForceTimer after abortStalledConnect");
+UI.disconnectFinished({ target: rfb1, detail: { clean: false } });
+assert.equal(timers.has(force350[0]), false, "disconnectFinished MUST clear 350ms watchdogForceTimer!");
+
+// C) Abandoned RFB events are completely ignored across all 4 handlers
+const retryT = [...timers.entries()].find(([, t]) => t.ms === 280);
+assert.ok(retryT, "Expected 280ms auto-retry timer");
+timers.delete(retryT[0]);
+retryT[1].fn();
+const rfb2 = UI.rfb;
+assert.ok(rfb2 && rfb2 !== rfb1);
+const snapCalls = { ...UI._calls };
+await UI.credentials({ target: rfb1, detail: { types: ["password"] } });
+UI.connectFinished({ target: rfb1 });
+UI.securityFailed({ target: rfb1 });
+UI.disconnectFinished({ target: rfb1, detail: { clean: false } });
+assert.deepEqual(UI._calls, snapCalls, "Abandoned RFB events leaked into active handlers!");
+
+// D) 401 on SSO fetch aborts active RFB and redirects to /panel/?next=... with resize=scale
+fetchMode = "401";
+UI.disconnect();
+UI.connect(new Event("click"));
+const rfb3 = UI.rfb;
+await UI.credentials({ target: rfb3, detail: { types: ["password"] } });
+assert.equal(rfb3.disconnected, true);
+assert.equal(UI.rfb, undefined);
+assert.equal(replacedUrls.length, 1);
+assert.ok(replacedUrls[0].startsWith("/panel/?next="));
+assert.ok(decodeURIComponent(replacedUrls[0]).includes("resize=scale"));
+assert.ok(!decodeURIComponent(replacedUrls[0]).includes("resize=remote"));
+console.log("FP_SSO_NODE_OK");
+""",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [node_bin, str(nroot / "run_test.mjs")],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            assert proc.returncode == 0, f"fp-sso.js Node test failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}"
+            assert "FP_SSO_NODE_OK" in proc.stdout
+
+    # 3) compose.yaml, gateway/Dockerfile, server/Dockerfile, entrypoint.sh, requirements.txt invariants + live /{token}/health
+    compose_txt = (SERVER_DIR / "compose.yaml").read_text(encoding="utf-8")
+    assert "init: true" in compose_txt
+    assert "stop_grace_period: 25s" in compose_txt
+    assert compose_txt.count("core: 0") >= 2
+    assert "urllib.request.urlopen('http://127.0.0.1:9224/' + os.environ['CDP_TOKEN'] + '/health'" in compose_txt
+
+    gw_dockerfile = (GATEWAY_DIR / "Dockerfile").read_text(encoding="utf-8")
+    assert 'CMD ["python", "-u", "/app/app.py"]' in gw_dockerfile
+
+    srv_dockerfile = (SERVER_DIR / "Dockerfile").read_text(encoding="utf-8")
+    copy_pos = srv_dockerfile.index("COPY --from=xrdp-builder /tmp/xrdp-install/ /")
+    rm_cert_pos = srv_dockerfile.index("rm -f /etc/xrdp/cert.pem /etc/xrdp/key.pem")
+    assert copy_pos < rm_cert_pos, "xrdp cert removal MUST come AFTER COPY --from=xrdp-builder!"
+
+    assert "unset CDP_TOKEN" in entry_src
+    assert "unset RDP_PASSWORD RDP_PW" in entry_src
+    assert "websockify --file-only" in entry_src
+    assert "vncconfig" not in entry_src
+    assert "--fingerprint=100000" not in entry_src
+    assert "/tmp/fp-panel-profile/Singleton*" in entry_src
+    entry_joined = re.sub(r"\\\n[ \t]*", " ", entry_src)
+    for daemon_marker in ("dbus-daemon", "dbus-launch", "/usr/lib/xorg/Xorg", "x0tigervncserver", "websockify"):
+        assert re.search(rf"env -u ADMIN_PASSWORD[^\n]*{re.escape(daemon_marker)}", entry_joined), (
+            f"Secret env scrubbing missing before {daemon_marker}"
+        )
+
+    req_txt = (MCP_DIR / "requirements.txt").read_text(encoding="utf-8")
+    assert "websockets>=14.0" in req_txt
+
+    # Live gateway /{token}/health endpoint (200 valid token, 403 invalid token)
+    async with ClusterTestEnv() as env:
+        async with aiohttp.ClientSession() as client:
+            async with client.get(f"{env.gw_cdp_base}/health") as r_ok:
+                assert r_ok.status == 200 and (await r_ok.json()).get("ok") is True
+            async with client.get(f"{env.gw_origin}/wrong-token/health") as r_bad:
+                assert r_bad.status == 403
 
 
 if __name__ == "__main__":

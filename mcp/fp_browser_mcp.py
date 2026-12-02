@@ -22,6 +22,7 @@ import os
 import re
 import signal
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -30,12 +31,41 @@ _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
-from fp_harness_core import BrowserHarnessCore, HarnessError, redact_secrets  # noqa: E402
+from fp_harness_core import (  # noqa: E402
+    BrowserHarnessCore,
+    HarnessError,
+    normalize_tags,
+    redact_secrets,
+    sanitize_public_dict,
+)
 
 SERVER_NAME = "fp-browser-mcp"
 SERVER_VERSION = "2.0.0"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
-_DATE_VER_RE = re.compile(r"^202\d-\d{2}-\d{2}$")
+_DATE_VER_RE = re.compile(r"\A202\d-\d{2}-\d{2}\Z")
+ENV_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,31}\Z")
+_MAX_LSP_CONTENT_LENGTH = 64 * 1024 * 1024  # 64 MiB
+_LSP_HEADER_LINE_RE = re.compile(rb"^[A-Za-z][A-Za-z0-9-]*\s*:")
+
+
+def _validate_mcp_env_id(raw_eid: Any, *, allow_auto: bool = False) -> str:
+    if raw_eid is None:
+        if allow_auto:
+            return ""
+        raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+    raw = str(raw_eid)
+    if "\n" in raw or "\r" in raw:
+        raise HarnessError("Invalid 'env_id' format.", "BAD_REQUEST", 400)
+    clean = raw.strip()
+    if not clean:
+        if allow_auto:
+            return ""
+        raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+    if allow_auto and clean.lower() == "auto":
+        return ""
+    if not ENV_ID_RE.fullmatch(clean):
+        raise HarnessError("Invalid 'env_id' format.", "BAD_REQUEST", 400)
+    return clean
 
 
 # ---------------------------------------------------------------------------
@@ -389,7 +419,9 @@ class DualFramingStdioServer:
     async def _dispatch_tool_call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         try:
             if name == "fp_list_envs":
-                tag_arg = str(args.get("tag") or "").strip() or None
+                raw_tag = args.get("tag") if args.get("tag") is not None else args.get("tags")
+                norm_tags = normalize_tags(raw_tag)
+                tag_arg = ",".join(norm_tags) if norm_tags else None
                 res = await self.core.list_envs(tag=tag_arg)
                 return {
                     "content": self._build_content_blocks(json.dumps(res, ensure_ascii=False, indent=2)),
@@ -398,10 +430,11 @@ class DualFramingStdioServer:
 
             if name == "fp_claim_env":
                 req_id = str(args["request_id"]).strip() if args.get("request_id") else None
-                raw_tags = args.get("tags")
-                tags_arg = [str(t).strip() for t in raw_tags if str(t).strip()] if isinstance(raw_tags, list) else None
+                clean_eid = _validate_mcp_env_id(args.get("env_id"), allow_auto=True)
+                raw_tags = args.get("tags") if args.get("tags") is not None else args.get("tag")
+                tags_arg = normalize_tags(raw_tags) or None
                 res = await self.core.claim_env(
-                    args.get("env_id"),
+                    clean_eid or None,
                     owner=args.get("owner"),
                     purpose=str(args.get("purpose") or ""),
                     ttl_sec=int(args.get("ttl_sec") or 120),
@@ -415,9 +448,7 @@ class DualFramingStdioServer:
                 }
 
             if name == "fp_observe":
-                env_id = str(args.get("env_id") or "").strip()
-                if not env_id:
-                    raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+                env_id = _validate_mcp_env_id(args.get("env_id"), allow_auto=False)
                 text, img, _ = await self.core.observe(
                     env_id,
                     mode=str(args.get("mode") or "compact"),
@@ -430,9 +461,7 @@ class DualFramingStdioServer:
                 }
 
             if name == "fp_act":
-                env_id = str(args.get("env_id") or "").strip()
-                if not env_id:
-                    raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+                env_id = _validate_mcp_env_id(args.get("env_id"), allow_auto=False)
                 actions = args.get("actions")
                 if not isinstance(actions, list):
                     raise HarnessError("Parameter 'actions' must be a list.", "BAD_REQUEST", 400)
@@ -447,9 +476,7 @@ class DualFramingStdioServer:
                 }
 
             if name == "fp_verify_readonly":
-                env_id = str(args.get("env_id") or "").strip()
-                if not env_id:
-                    raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+                env_id = _validate_mcp_env_id(args.get("env_id"), allow_auto=False)
                 req_id = str(args["request_id"]).strip() if args.get("request_id") else None
                 text, img, _ = await self.core.verify_readonly(
                     env_id,
@@ -464,9 +491,7 @@ class DualFramingStdioServer:
                 }
 
             if name == "fp_request_handoff":
-                env_id = str(args.get("env_id") or "").strip()
-                if not env_id:
-                    raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+                env_id = _validate_mcp_env_id(args.get("env_id"), allow_auto=False)
                 res = await self.core.request_handoff(
                     env_id,
                     reason=str(args.get("reason") or "manual_assist"),
@@ -490,9 +515,7 @@ class DualFramingStdioServer:
                 }
 
             if name == "fp_release_env":
-                env_id = str(args.get("env_id") or "").strip()
-                if not env_id:
-                    raise HarnessError("Parameter 'env_id' is required.", "BAD_REQUEST", 400)
+                env_id = _validate_mcp_env_id(args.get("env_id"), allow_auto=False)
                 res = await self.core.release_env(env_id)
                 return {
                     "content": self._build_content_blocks(json.dumps(res, ensure_ascii=False)),
@@ -513,7 +536,7 @@ class DualFramingStdioServer:
                 "error": redact_secrets(he.message, gw),
             }
             if he.details:
-                err_payload["details"] = he.details
+                err_payload["details"] = sanitize_public_dict(he.details, gw)
             return {
                 "content": self._build_content_blocks(json.dumps(err_payload, ensure_ascii=False)),
                 "isError": True,
@@ -541,7 +564,7 @@ class DualFramingStdioServer:
 
         if method in ("initialize", "server/discover"):
             offered = str(params.get("protocolVersion") or "").strip()
-            negotiated = offered if _DATE_VER_RE.match(offered) else DEFAULT_PROTOCOL_VERSION
+            negotiated = offered if _DATE_VER_RE.fullmatch(offered) else DEFAULT_PROTOCOL_VERSION
             result = {
                 "protocolVersion": negotiated,
                 "capabilities": {
@@ -604,64 +627,145 @@ class DualFramingStdioServer:
         )
 
     @staticmethod
-    def _read_next_frame_sync() -> tuple[bytes | None, bool]:
+    def _read_next_frame_sync(inp: Any = None) -> tuple[bytes | None, bool]:
         """
-        Blocking read on sys.stdin.buffer executed in worker thread (cross-platform Windows & Linux).
-        Supports both newline-delimited JSON and LSP Content-Length framing seamlessly.
+        Blocking read on sys.stdin.buffer executed in a daemon worker thread (cross-platform Windows & Linux).
+        Supports both newline-delimited JSON and LSP Content-Length framing (arbitrary header order).
         """
-        inp = sys.stdin.buffer
+        stream = inp if inp is not None else sys.stdin.buffer
         while True:
-            line = inp.readline()
+            line = stream.readline()
             if not line:
                 return None, False  # EOF
             stripped = line.strip()
             if not stripped:
                 continue
 
-            if stripped.lower().startswith(b"content-length:"):
-                try:
-                    clen = int(stripped.split(b":", 1)[1].strip())
-                except ValueError:
-                    continue
-                # Consume remaining headers up to blank line
+            # Only enter LSP header-block mode when the first non-empty line matches ^[A-Za-z][A-Za-z0-9-]*\s*:
+            if _LSP_HEADER_LINE_RE.match(stripped):
+                headers: dict[bytes, bytes] = {}
+                cur_line = line
+                eof_in_headers = False
+                fallback_json_line: bytes | None = None
                 while True:
-                    hline = inp.readline()
-                    if not hline or hline in (b"\r\n", b"\n"):
+                    cur_stripped = cur_line.strip()
+                    if not cur_stripped:
                         break
-                body = b""
-                while len(body) < clen:
-                    chunk = inp.read(clen - len(body))
+                    if not _LSP_HEADER_LINE_RE.match(cur_stripped):
+                        # Non-header line encountered without blank terminator (e.g. valid JSON after malformed line)
+                        fallback_json_line = cur_stripped
+                        break
+                    k, v = cur_stripped.split(b":", 1)
+                    headers[k.strip().lower()] = v.strip()
+                    cur_line = stream.readline()
+                    if not cur_line:
+                        eof_in_headers = True
+                        break
+
+                if fallback_json_line is not None:
+                    return fallback_json_line, False
+                if eof_in_headers:
+                    return None, True
+
+                raw_clen = headers.get(b"content-length")
+                if raw_clen is None or not raw_clen.isdigit():
+                    continue
+                clen = int(raw_clen)
+                if clen <= 0:
+                    continue
+                if clen > _MAX_LSP_CONTENT_LENGTH:
+                    return None, True
+
+                chunks: list[bytes] = []
+                remaining = clen
+                while remaining > 0:
+                    chunk = stream.read(remaining)
                     if not chunk:
                         break
-                    body += chunk
-                return body, True
+                    chunks.append(chunk)
+                    remaining -= len(chunk)
+                if remaining > 0:
+                    # Truncated EOF before full Content-Length body arrived
+                    return None, True
+                return b"".join(chunks), True
 
-            # Newline-delimited JSON
+            # Newline-delimited JSON (or malformed line: passed straight to parser without swallowing next line)
             return stripped, False
 
     async def serve_forever(self) -> None:
         loop = asyncio.get_running_loop()
+        frame_queue: asyncio.Queue[tuple[bytes | None, bool]] = asyncio.Queue()
+
+        def _enqueue_frame(item: tuple[bytes | None, bool]) -> None:
+            try:
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(frame_queue.put_nowait, item)
+            except RuntimeError:
+                pass
+
+        def _stdin_reader_worker() -> None:
+            try:
+                while not self._shutdown_ev.is_set():
+                    frame = self._read_next_frame_sync()
+                    _enqueue_frame(frame)
+                    if frame[0] is None:
+                        break
+            except Exception:
+                _enqueue_frame((None, False))
+
+        def _request_shutdown() -> None:
+            try:
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(self._shutdown_ev.set)
+            except RuntimeError:
+                pass
+
+        installed_loop_sigs: list[Any] = []
+        prev_sig_handlers: dict[Any, Any] = {}
         for sig_name in ("SIGINT", "SIGTERM"):
             sig = getattr(signal, sig_name, None)
-            if sig is not None:
+            if sig is None:
+                continue
+            try:
+                loop.add_signal_handler(sig, self._shutdown_ev.set)
+                installed_loop_sigs.append(sig)
+            except (NotImplementedError, RuntimeError):
                 try:
-                    loop.add_signal_handler(sig, self._shutdown_ev.set)
-                except (NotImplementedError, RuntimeError):
+                    prev_handler = signal.getsignal(sig)
+
+                    def _sync_sig_handler(_signum: int, _frame: Any) -> None:
+                        _request_shutdown()
+
+                    signal.signal(sig, _sync_sig_handler)
+                    prev_sig_handlers[sig] = prev_handler
+                except (ValueError, OSError, RuntimeError):
                     pass
+
+        # Daemon thread ensures SIGINT/SIGTERM never hangs waiting on blocking stdin.readline()
+        reader_thread = threading.Thread(
+            target=_stdin_reader_worker,
+            name="mcp-stdin-reader",
+            daemon=True,
+        )
+        reader_thread.start()
 
         try:
             while not self._shutdown_ev.is_set():
-                read_task = asyncio.create_task(asyncio.to_thread(self._read_next_frame_sync))
+                get_task = asyncio.create_task(frame_queue.get())
                 wait_stop = asyncio.create_task(self._shutdown_ev.wait())
                 done, pending = await asyncio.wait(
-                    {read_task, wait_stop}, return_when=asyncio.FIRST_COMPLETED
+                    {get_task, wait_stop}, return_when=asyncio.FIRST_COMPLETED
                 )
                 for p in pending:
                     p.cancel()
+                    try:
+                        await p
+                    except (asyncio.CancelledError, Exception):
+                        pass
                 if wait_stop in done and self._shutdown_ev.is_set():
                     break
 
-                raw_bytes, is_cl = read_task.result()
+                raw_bytes, is_cl = get_task.result()
                 if raw_bytes is None:
                     break
 
@@ -689,6 +793,17 @@ class DualFramingStdioServer:
                     self._active_tasks.add(t)
                     t.add_done_callback(self._active_tasks.discard)
         finally:
+            self._shutdown_ev.set()
+            for sig in installed_loop_sigs:
+                try:
+                    loop.remove_signal_handler(sig)
+                except Exception:
+                    pass
+            for sig, prev_h in prev_sig_handlers.items():
+                try:
+                    signal.signal(sig, prev_h)
+                except (ValueError, OSError, RuntimeError):
+                    pass
             if self._active_tasks:
                 await asyncio.gather(*list(self._active_tasks), return_exceptions=True)
             await self.core.shutdown()
