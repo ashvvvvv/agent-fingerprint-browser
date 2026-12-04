@@ -221,6 +221,29 @@ def normalize_media_device_mode(raw: object, *, strict: bool = False) -> str:
     return cfg.DEFAULT_MEDIA_DEVICE_MODE
 
 
+def default_canvas_noise() -> bool:
+    env_raw = os.environ.get("FP_APOSTATE_NOISE")
+    if env_raw is not None:
+        return env_raw.strip().lower() not in ("0", "false", "no", "off")
+    return bool(cfg.FP_APOSTATE_NOISE)
+
+
+def normalize_canvas_noise(raw: object, *, strict: bool = False) -> bool:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return default_canvas_noise()
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        val = raw.strip().lower()
+        if val in ("1", "true", "yes", "on"):
+            return True
+        if val in ("0", "false", "no", "off"):
+            return False
+    if strict:
+        raise ValueError("Canvas 噪点开关必须为布尔值 (true / false)")
+    return default_canvas_noise()
+
+
 def get_desktop_screen_size() -> tuple[int, int]:
     """Resolve active virtual desktop size from SCREEN_SIZE env or live X11 display (fallback 1920x1080)."""
     raw_env = (os.environ.get("SCREEN_SIZE") or "").strip()

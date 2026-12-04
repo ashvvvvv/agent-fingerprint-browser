@@ -320,12 +320,71 @@ def test_apostate_155_default_engine_and_seed_noise_guarantees() -> None:
                 assert "--fingerprint-locale=zh-CN,en-US" in inst_p.cmd_args
                 assert "--fingerprint-webrtc-udp=block" in inst_p.cmd_args
                 assert "--fingerprint-noise" not in inst_p.cmd_args
+                assert prof_p.get("canvas_noise") is False
                 assert (seed_a & 0xFFF) != (seed_b & 0xFFF)
 
-                # 3) Admin serialize_profiles exposes browser_engine while unauthenticated /api/health stays minimal
+                # 2b) Per-workspace canvas_noise override beats global FP_APOSTATE_NOISE and triggers drift detection
+                async with admin_sess.post(
+                    f"{env.mgr_base}/api/profiles",
+                    json={
+                        "name": "Apostate Native Canvas",
+                        "platform": "windows",
+                        "lang": "en-US",
+                        "timezone": "UTC",
+                        "canvas_noise": False,
+                        "start_now": True,
+                    },
+                    headers=hdr,
+                ) as resp_cn:
+                    assert resp_cn.status == 201, await resp_cn.text()
+                    prof_cn = (await resp_cn.json())["profile"]
+                    eid_cn = prof_cn["id"]
+                    port_cn = int(prof_cn["cdp_port"])
+                assert prof_cn.get("canvas_noise") is False
+                assert "--fingerprint-noise" not in env.chromes[port_cn].cmd_args
+
+                # Invalid canvas_noise rejected with 400
+                async with admin_sess.patch(
+                    f"{env.mgr_base}/api/profiles/{eid_cn}",
+                    json={"canvas_noise": "maybe"},
+                    headers=hdr,
+                ) as resp_bad:
+                    assert resp_bad.status == 400
+
+                # Toggle canvas_noise ON without apply_immediately -> marks needs_restart=True
+                async with admin_sess.patch(
+                    f"{env.mgr_base}/api/profiles/{eid_cn}",
+                    json={"canvas_noise": True},
+                    headers=hdr,
+                ) as resp_drift:
+                    assert resp_drift.status == 200, await resp_drift.text()
+                    d_prof = (await resp_drift.json())["profile"]
+                    assert d_prof.get("canvas_noise") is True
+                    assert d_prof.get("needs_restart") is True
+
+                # Apply immediately with global FP_APOSTATE_NOISE=false -> explicit workspace True still enables --fingerprint-noise
+                with mock.patch.dict(os.environ, {"FP_APOSTATE_NOISE": "false"}):
+                    async with admin_sess.patch(
+                        f"{env.mgr_base}/api/profiles/{eid_cn}",
+                        json={"canvas_noise": True, "apply_immediately": True},
+                        headers=hdr,
+                    ) as resp_apply:
+                        assert resp_apply.status == 200, await resp_apply.text()
+                        a_prof = (await resp_apply.json())["profile"]
+                        assert a_prof.get("canvas_noise") is True
+                        assert a_prof.get("needs_restart") is False
+                assert "--fingerprint-noise" in env.chromes[port_cn].cmd_args
+
+                # Verify Web UI static assets include fCanvasNoise toggle
+                assert "fCanvasNoise" in (PKG_DIR / "static" / "console.html").read_text(encoding="utf-8")
+                assert "canvas_noise" in (PKG_DIR / "static" / "console.js").read_text(encoding="utf-8")
+
+                # 3) Admin serialize_profiles exposes browser_engine and default_canvas_noise while /api/health stays minimal
                 async with admin_sess.get(f"{env.mgr_base}/api/profiles") as r_list:
                     assert r_list.status == 200
-                    assert (await r_list.json()).get("browser_engine") == "apostate-chromium"
+                    list_body = await r_list.json()
+                    assert list_body.get("browser_engine") == "apostate-chromium"
+                    assert list_body.get("default_canvas_noise") is True
                 async with admin_sess.get(f"{env.mgr_base}/api/health") as r_h:
                     h_data = await r_h.json()
                     assert h_data == {"ok": True, "status": "healthy"}

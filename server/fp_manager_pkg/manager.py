@@ -649,6 +649,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
         eff_dpr = fingerprint_env.normalize_dpr(prof.get("dpr"))
         eff_win_size = fingerprint_env.normalize_window_size(prof.get("window_size"))
         eff_media_mode = fingerprint_env.normalize_media_device_mode(prof.get("media_device_mode"))
+        eff_canvas_noise = fingerprint_env.normalize_canvas_noise(prof.get("canvas_noise"))
         disp_geom = fingerprint_env.compute_effective_display(eff_dpr, eff_win_size)
 
         out = {
@@ -668,6 +669,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
             "effective_window_size": disp_geom["effective_window_size"],
             "window_clamped": disp_geom["window_clamped"],
             "media_device_mode": eff_media_mode,
+            "canvas_noise": eff_canvas_noise,
             "proxy_masked": proxy_parser.mask_proxy_url(saved_proxy),
             "applied_proxy_masked": applied_proxy_masked,
             "proxy_configured": bool(saved_proxy),
@@ -743,6 +745,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
         return {
             "agent_active_id": active_id or None,
             "browser_engine": self.engine.engine_id,
+            "default_canvas_noise": fingerprint_env.default_canvas_noise(),
             "handoff_head_id": head_id,
             "handoff_queue": h_queue,
             "public_gateway_url": cfg.PUBLIC_GATEWAY_URL,
@@ -846,6 +849,11 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
             if "media_device_mode" in payload
             else cfg.DEFAULT_MEDIA_DEVICE_MODE
         )
+        canvas_noise = (
+            fingerprint_env.normalize_canvas_noise(payload.get("canvas_noise"), strict=True)
+            if "canvas_noise" in payload
+            else fingerprint_env.default_canvas_noise()
+        )
 
         proxy_raw = payload.get("proxy")
         if proxy_raw is not None and not isinstance(proxy_raw, str):
@@ -885,6 +893,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                 "dpr": dpr,
                 "window_size": window_size,
                 "media_device_mode": media_device_mode,
+                "canvas_noise": canvas_noise,
                 "proxy": proxy,
                 "tags": tags,
                 "notes": notes,
@@ -969,6 +978,11 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
             if "media_device_mode" in payload:
                 staged["media_device_mode"] = fingerprint_env.normalize_media_device_mode(
                     payload["media_device_mode"], strict=True
+                )
+
+            if "canvas_noise" in payload:
+                staged["canvas_noise"] = fingerprint_env.normalize_canvas_noise(
+                    payload["canvas_noise"], strict=True
                 )
 
             if "tags" in payload:

@@ -402,13 +402,7 @@ class ApostateChromiumEngine(BrowserEngineAdapter):
             f"--fingerprint-locale={locale_val}",
             f"--fingerprint-timezone={prof_snap['timezone']}",
         ]
-        noise_env = os.environ.get("FP_APOSTATE_NOISE")
-        noise_enabled = (
-            noise_env.strip().lower() not in ("0", "false", "no", "off")
-            if noise_env is not None
-            else cfg.FP_APOSTATE_NOISE
-        )
-        if noise_enabled:
+        if fingerprint_env.normalize_canvas_noise(prof_snap.get("canvas_noise")):
             args.append("--fingerprint-noise")
         anchor = (os.environ.get("FP_APOSTATE_ANCHOR") or cfg.FP_APOSTATE_ANCHOR or "").strip()
         if anchor:
@@ -419,6 +413,7 @@ class ApostateChromiumEngine(BrowserEngineAdapter):
         eff_dpr = fingerprint_env.normalize_dpr(prof_snap.get("dpr"))
         eff_win_size = fingerprint_env.normalize_window_size(prof_snap.get("window_size"))
         eff_media_mode = fingerprint_env.normalize_media_device_mode(prof_snap.get("media_device_mode"))
+        eff_canvas_noise = fingerprint_env.normalize_canvas_noise(prof_snap.get("canvas_noise"))
         disp_geom = fingerprint_env.compute_effective_display(eff_dpr, eff_win_size)
         browser_user, browser_group, browser_home = resolve_browser_user()
         use_sandbox = should_use_sandbox(browser_user)
@@ -451,10 +446,18 @@ class ApostateChromiumEngine(BrowserEngineAdapter):
             eff_dpr=eff_dpr,
             eff_window_size=eff_win_size,
             eff_media_mode=eff_media_mode,
-            runtime_metadata={"engine": self.engine_id},
+            runtime_metadata={"engine": self.engine_id, "canvas_noise": eff_canvas_noise},
             user=browser_user,
             group=browser_group,
         )
+
+    def has_runtime_config_drifted(self, prof: dict, rt: Any) -> bool:
+        if super().has_runtime_config_drifted(prof, rt):
+            return True
+        meta = getattr(rt, "runtime_metadata", None) or {}
+        if "canvas_noise" in meta:
+            return fingerprint_env.normalize_canvas_noise(prof.get("canvas_noise")) != bool(meta["canvas_noise"])
+        return False
 
 
 class AdryfishChromiumEngine(BrowserEngineAdapter):
