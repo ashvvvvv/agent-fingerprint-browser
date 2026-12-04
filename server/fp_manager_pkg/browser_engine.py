@@ -402,6 +402,11 @@ class ApostateChromiumEngine(BrowserEngineAdapter):
             f"--fingerprint-locale={locale_val}",
             f"--fingerprint-timezone={prof_snap['timezone']}",
         ]
+        # Optional Canvas/WebGL edge readback noise (default OFF):
+        # - Pros when ON: separates Canvas hashes across same-OS workspaces sharing one host (deterministic per seed).
+        # - Cons when ON: alters sharp-edge pixels by +/-1, which anti-masking detectors (e.g. PixelScan) flag as
+        #   "Masking detected" and produces an artificially 100%-unique hash. Keep OFF unless multi-account
+        #   same-host Canvas correlation is a stronger threat than anti-masking detection.
         if fingerprint_env.normalize_canvas_noise(prof_snap.get("canvas_noise")):
             args.append("--fingerprint-noise")
         anchor = (os.environ.get("FP_APOSTATE_ANCHOR") or cfg.FP_APOSTATE_ANCHOR or "").strip()

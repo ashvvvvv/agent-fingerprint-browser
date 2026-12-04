@@ -222,9 +222,15 @@ def normalize_media_device_mode(raw: object, *, strict: bool = False) -> str:
 
 
 def default_canvas_noise() -> bool:
+    """Resolve global default for Apostate --fingerprint-noise (defaults to False).
+
+    Keep OFF by default for 100% native pixels (avoids PixelScan 'Masking detected' and edge-noise
+    detection); turn ON per-workspace (or via FP_APOSTATE_NOISE=true) only when same-OS workspaces
+    on one host must emit distinct Canvas/WebGL readback hashes.
+    """
     env_raw = os.environ.get("FP_APOSTATE_NOISE")
     if env_raw is not None:
-        return env_raw.strip().lower() not in ("0", "false", "no", "off")
+        return env_raw.strip().lower() in ("1", "true", "yes", "on")
     return bool(cfg.FP_APOSTATE_NOISE)
 
 

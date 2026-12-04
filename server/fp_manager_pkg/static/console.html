@@ -346,10 +346,10 @@ __FP_CONSOLE_CSS__
       <div class="toggle-row" style="margin-top:10px">
         <div>
           <div class="toggle-row-title">Canvas / WebGL 边缘噪点</div>
-          <div class="toggle-row-sub">开启时各工作区 Canvas 哈希相互独立（防多号关联）；关闭则输出 100% 原生像素</div>
+          <div class="toggle-row-sub">默认关闭（推荐）：100% 原生像素，通过 PixelScan 无伪装检测；开启后同机同系统多号哈希互异，但可能触发噪点伪装标记</div>
         </div>
         <label class="switch">
-          <input id="fCanvasNoise" type="checkbox" checked>
+          <input id="fCanvasNoise" type="checkbox">
           <span class="switch-track"></span>
         </label>
       </div>

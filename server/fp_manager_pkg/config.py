@@ -142,7 +142,16 @@ def reload_from_env() -> None:
     FP_BROWSER_ENGINE = os.environ.get("FP_BROWSER_ENGINE", "apostate-chromium").strip() or "apostate-chromium"
     FP_BROWSER_USER = os.environ.get("FP_BROWSER_USER", "").strip()
     FP_USE_SANDBOX = os.environ.get("FP_USE_SANDBOX", "auto").strip().lower() or "auto"
-    FP_APOSTATE_NOISE = os.environ.get("FP_APOSTATE_NOISE", "true").strip().lower() not in ("0", "false", "no", "off")
+    # Apostate Canvas/WebGL edge readback noise (--fingerprint-noise), default OFF (false).
+    # Tradeoff:
+    # - OFF (default, recommended): 100% native unmodified pixels; passes PixelScan ("No masking detected")
+    #   and multi-scale Canvas checks by blending into common real-machine hashes (Linux vs Windows personas
+    #   still naturally produce distinct native hashes). Best for AI/SaaS/Cloudflare single or low-volume accounts.
+    # - ON (per-workspace canvas_noise=true or FP_APOSTATE_NOISE=true): deterministic +/-1 edge-pixel perturbation
+    #   per seed (toDataURL === toBlob, solid fills clean) so same-OS workspaces on one host yield distinct Canvas
+    #   hashes for heavy multi-account anti-correlation, at the cost of triggering anti-noise detectors (e.g.
+    #   PixelScan "Masking detected" / 100% unique Canvas hash / sharp-edge pixel delta checks).
+    FP_APOSTATE_NOISE = os.environ.get("FP_APOSTATE_NOISE", "false").strip().lower() in ("1", "true", "yes", "on")
     FP_APOSTATE_ANCHOR = os.environ.get("FP_APOSTATE_ANCHOR", "").strip()
     # Legacy workaround only used by the optional Adryfish Chromium 150 adapter.
     FP_DISABLE_SPOOFING = "canvas,clientrects"

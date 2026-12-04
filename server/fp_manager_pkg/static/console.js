@@ -583,8 +583,8 @@ function render() {
     if (p.media_device_mode && p.media_device_mode !== 'fake') {
       dispMetaParts.push(p.media_device_mode === 'none' ? '禁外设' : '真外设');
     }
-    if (p.canvas_noise === false) {
-      dispMetaParts.push('原生Canvas');
+    if (p.canvas_noise === true) {
+      dispMetaParts.push('Canvas噪点');
     }
     const dispMetaSuffix = dispMetaParts.length ? (' · ' + dispMetaParts.join(' · ')) : '';
 
@@ -1166,7 +1166,7 @@ function openEditor(id) {
     setDprValue(1);
     setMediaModeValue('fake');
     const cnElNew = document.getElementById('fCanvasNoise');
-    if (cnElNew) cnElNew.checked = state.default_canvas_noise !== false;
+    if (cnElNew) cnElNew.checked = Boolean(state.default_canvas_noise);
     document.getElementById('fProxy').value = '';
     document.getElementById('fAgent').checked = false;
     document.getElementById('fAutoStart').checked = false;
@@ -1187,7 +1187,7 @@ function openEditor(id) {
     setDprValue(p.dpr || 1);
     setMediaModeValue(p.media_device_mode || 'fake');
     const cnElEdit = document.getElementById('fCanvasNoise');
-    if (cnElEdit) cnElEdit.checked = p.canvas_noise !== false;
+    if (cnElEdit) cnElEdit.checked = Boolean(p.canvas_noise);
     document.getElementById('fProxy').value = p.proxy_masked || '';
     document.getElementById('fAgent').checked = !!p.agent_enabled;
     document.getElementById('fAutoStart').checked = !!p.auto_start;
@@ -1251,7 +1251,7 @@ async function submitEditor(ev) {
     dpr: Number(document.getElementById('fDpr').value || '1'),
     window_size: document.getElementById('fWinSize').value.trim() || 'maximized',
     media_device_mode: document.getElementById('fMediaMode').value || 'fake',
-    canvas_noise: Boolean(document.getElementById('fCanvasNoise') ? document.getElementById('fCanvasNoise').checked : true),
+    canvas_noise: Boolean(document.getElementById('fCanvasNoise') && document.getElementById('fCanvasNoise').checked),
     tags: editingTags.slice(),
     agent_enabled: document.getElementById('fAgent').checked,
     auto_start: document.getElementById('fAutoStart').checked

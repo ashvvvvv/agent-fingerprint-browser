@@ -13,7 +13,7 @@ services:
       FP_BROWSER_ENGINE: "${FP_BROWSER_ENGINE:-apostate-chromium}"
       FP_BROWSER_USER: "${FP_BROWSER_USER:-fpbrowser}"
       FP_USE_SANDBOX: "${FP_USE_SANDBOX:-auto}"
-      FP_APOSTATE_NOISE: "${FP_APOSTATE_NOISE:-true}"
+      FP_APOSTATE_NOISE: "${FP_APOSTATE_NOISE:-false}"
       FP_SEED: "${FP_SEED:-10042001}"
       FP_PLATFORM: "${FP_PLATFORM:-windows}"
       FP_LANG: "${FP_LANG:-en-US}"

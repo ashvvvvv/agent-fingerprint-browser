@@ -3506,7 +3506,8 @@ async def test_v211_language_and_platform_fontconfig_isolation() -> None:
             # Default Apostate 155 engine propagates --fingerprint-locale, --fingerprint-timezone, locale env & GOOGLE_API_KEY=no
             assert "--fingerprint-locale=zh-CN" in inst.cmd_args
             assert "--fingerprint-timezone=Asia/Tokyo" in inst.cmd_args
-            assert "--fingerprint-noise" in inst.cmd_args
+            assert "--fingerprint-noise" not in inst.cmd_args
+            assert prof.get("canvas_noise") is False
             assert inst.spawned_env.get("LANG") == "zh_CN.UTF-8"
             assert inst.spawned_env.get("LC_ALL") == "zh_CN.UTF-8"
             assert inst.spawned_env.get("LANGUAGE") == "zh_CN"

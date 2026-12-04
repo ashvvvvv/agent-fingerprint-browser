@@ -121,7 +121,7 @@ openssl rand -hex 32   # 填入 MANAGER_INTERNAL_TOKEN
 | `PUBLIC_WS_BASE` | 否 | 公网 WSS 地址（如 `wss://cdp.example.com`），用于重写 CDP WebSocket 地址 |
 | `FP_BROWSER_ENGINE` | 否 | 默认 `apostate-chromium`（Chromium 155）；可选 `adryfish-chromium` 回退旧适配器 |
 | `FP_USE_SANDBOX` | 否 | 默认 `auto`（宿主机允许非特权 userns 时自动启用真实沙箱并去掉 `--no-sandbox` 提示条） |
-| `FP_APOSTATE_NOISE` | 否 | 默认 `true`；为 Apostate 开启按种子确定的 Canvas/WebGL 边缘读回噪声 |
+| `FP_APOSTATE_NOISE` | 否 | 默认 `false`（100% 原生像素，通过 PixelScan 无伪装检测）；可在控制台按工作区独立开启 `--fingerprint-noise`（同机同系统多号拆分 Canvas 哈希，但可能触发反噪点标记） |
 | `FP_SEED` / `FP_PLATFORM` | 否 | 默认环境 `env-01` 的初始种子和平台（`windows` / `macos` / `linux`） |
 | `FP_LANG` / `FP_TIMEZONE` | 否 | 默认环境的语言（如 `en-US`）与时区（如 `UTC`、`Asia/Shanghai`） |
 | `SCREEN_SIZE` | 否 | 虚拟桌面分辨率，默认 `1920,1080` |
