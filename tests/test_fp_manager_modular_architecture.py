@@ -565,6 +565,8 @@ def test_dockerfile_and_facade_reload_monkeypatch_contract() -> None:
     assert "sha256sum -c -" in dockerfile_txt
     assert "rm -rf fp.archive /opt/fp-chromium/WidevineCdm" in dockerfile_txt
     assert "useradd -m -s /bin/sh fpbrowser" in dockerfile_txt
+    assert "Xray-linux-64.zip" in dockerfile_txt
+    assert "/usr/local/bin/xray version" in dockerfile_txt
 
     gw_dockerfile_txt = (GATEWAY_DIR / "Dockerfile").read_text(encoding="utf-8")
     assert "COPY app.py /app/app.py" in gw_dockerfile_txt
@@ -615,3 +617,163 @@ def test_dockerfile_and_facade_reload_monkeypatch_contract() -> None:
     assert fph.BrowserHarnessCore is fp_harness_pkg.BrowserHarnessCore
     with mock.patch.object(fph, "BACKOFF_DELAYS", (0.01, 0.02)):
         assert fph_const.BACKOFF_DELAYS == (0.01, 0.02)
+
+
+def test_xray_auto_fallback_for_vless_encryption_and_xhttp() -> None:
+    """Verify VLESS post-quantum encryption/xhttp auto-routes to Xray-core while keeping sing-box default & cross-engine hot-switch rollback."""
+    import socket as _socket
+    from test_security_and_concurrency import FakeAsyncProcess
+    import fp_manager as fm
+
+    # 1) Standard VLESS (encryption=none) stays on sing-box
+    vless_std = (
+        "vless://11111111-2222-3333-4444-555555555555@std.example.test:443"
+        "?encryption=none&security=reality&pbk=AbCdEf123456&sid=abcd1234&sni=www.example.com&fp=chrome&type=tcp&flow=xtls-rprx-vision"
+    )
+    p_std = fm.parse_proxy_url(vless_std)
+    assert p_std["relay_engine"] == "sing-box"
+    assert isinstance(p_std["outbound"], dict)
+    eng_std, cfg_std = fm.build_relay_config(20250, vless_std)
+    assert eng_std == "sing-box"
+    assert cfg_std["inbounds"][0]["listen_port"] == 20250
+
+    # 2) VLESS with mlkem768x25519plus encryption auto-routes to xray and preserves exact '+' / '=' / spiderX / serverName
+    vless_mlkem = (
+        "vless://22222222-3333-4444-5555-666666666666@tx-native.example.test:443"
+        "?mode=multi&security=reality&encryption=mlkem768x25519plus.native.0rtt.Key+Val=="
+        "&type=tcp&flow=xtls-rprx-vision&pbk=PubKey+123=&sid=01ab23cd&sni=dentistry.ucla.edu&spx=%2F&fp=chrome#US-Native-v4"
+    )
+    p_mlkem = fm.parse_proxy_url(vless_mlkem)
+    assert p_mlkem["relay_engine"] == "xray"
+    assert p_mlkem["outbound"] is None
+    assert fm.mask_proxy_url(vless_mlkem) == "vless://***@tx-native.example.test:443"
+    with pytest.raises(ValueError):
+        fm.build_singbox_config(20251, vless_mlkem)
+
+    eng_x, cfg_x = fm.build_relay_config(20251, vless_mlkem)
+    assert eng_x == "xray"
+    assert cfg_x["inbounds"][0] == {
+        "tag": "http-in",
+        "listen": "127.0.0.1",
+        "port": 20251,
+        "protocol": "http",
+        "settings": {},
+    }
+    x_out = cfg_x["outbounds"][0]
+    assert x_out["protocol"] == "vless"
+    vnext = x_out["settings"]["vnext"][0]
+    assert vnext["address"] == "tx-native.example.test" and vnext["port"] == 443
+    assert vnext["users"][0] == {
+        "id": "22222222-3333-4444-5555-666666666666",
+        "encryption": "mlkem768x25519plus.native.0rtt.Key+Val==",
+        "flow": "xtls-rprx-vision",
+    }
+    assert x_out["streamSettings"]["network"] == "tcp"
+    assert x_out["streamSettings"]["security"] == "reality"
+    assert x_out["streamSettings"]["realitySettings"] == {
+        "publicKey": "PubKey+123=",
+        "shortId": "01ab23cd",
+        "fingerprint": "chrome",
+        "serverName": "dentistry.ucla.edu",
+        "spiderX": "/",
+    }
+
+    # 3) VLESS xhttp transport auto-routes to xray and validates extra JSON
+    vless_xhttp = (
+        "vless://33333333-4444-5555-6666-777777777777@xh.example.test:443"
+        "?security=tls&sni=xh.example.test&type=xhttp&path=%2Fxh&mode=auto&extra=%7B%22noGRPCHeader%22%3Atrue%7D"
+    )
+    eng_xh, cfg_xh = fm.build_relay_config(20252, vless_xhttp)
+    assert eng_xh == "xray"
+    xh_ss = cfg_xh["outbounds"][0]["streamSettings"]
+    assert xh_ss["network"] == "xhttp"
+    assert xh_ss["xhttpSettings"] == {"path": "/xh", "mode": "auto", "extra": {"noGRPCHeader": True}}
+
+    with pytest.raises(ValueError):
+        fm.parse_proxy_url("vless://33333333-4444-5555-6666-777777777777@xh.example.test:443?type=xhttp&extra=not-json")
+
+    # 4) SingBoxRelay dispatches XRAY_BIN vs SINGBOX_BIN and supports cross-engine hot-switch + rollback
+    vless_mlkem_fail = (
+        "vless://44444444-5555-6666-7777-888888888888@fail-xray.example.test:443"
+        "?security=reality&encryption=mlkem768x25519plus.native.0rtt.BadKey&pbk=Pbk123&sid=1122&sni=example.com"
+    )
+    socks_std = "socks5://user:pass@sb.example.test:1080"
+
+    async def _run() -> None:
+        with _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = int(s.getsockname()[1])
+
+        calls: list[tuple[str, list[str]]] = []
+        listeners: dict[int, asyncio.AbstractServer] = {}
+
+        async def _fake_exec(program, *args, **kwargs):
+            prog_s = str(program)
+            str_args = [str(a) for a in args]
+            calls.append((prog_s, str_args))
+            if prog_s == "/fake/xray":
+                if str_args[:2] == ["run", "-test"]:
+                    data = json.loads(Path(str_args[3]).read_text(encoding="utf-8"))
+                    addr = data["outbounds"][0]["settings"]["vnext"][0]["address"]
+                    if "bad-check" in addr:
+                        return FakeAsyncProcess(initial_returncode=1, stderr_bytes=b"failed to parse xray config")
+                    return FakeAsyncProcess(initial_returncode=0)
+                if str_args[:2] == ["run", "-c"]:
+                    data = json.loads(Path(str_args[2]).read_text(encoding="utf-8"))
+                    addr = data["outbounds"][0]["settings"]["vnext"][0]["address"]
+                    lport = int(data["inbounds"][0]["port"])
+                    if "fail-xray" in addr:
+                        return FakeAsyncProcess(initial_returncode=1, stderr_bytes=b"xray dial failed")
+                    srv = await asyncio.start_server(lambda _r, w: w.close(), "127.0.0.1", lport)
+                    listeners[lport] = srv
+                    async def _stop():
+                        listeners.pop(lport, None)
+                        srv.close()
+                        await srv.wait_closed()
+                    return FakeAsyncProcess(on_stop=_stop)
+            if prog_s == "/fake/sing-box":
+                if str_args[:2] == ["check", "-c"]:
+                    return FakeAsyncProcess(initial_returncode=0)
+                if str_args[:2] == ["run", "-c"]:
+                    data = json.loads(Path(str_args[2]).read_text(encoding="utf-8"))
+                    lport = int(data["inbounds"][0]["listen_port"])
+                    srv = await asyncio.start_server(lambda _r, w: w.close(), "127.0.0.1", lport)
+                    listeners[lport] = srv
+                    async def _stop():
+                        listeners.pop(lport, None)
+                        srv.close()
+                        await srv.wait_closed()
+                    return FakeAsyncProcess(on_stop=_stop)
+            raise AssertionError(f"Unexpected exec: {prog_s} {str_args}")
+
+        with mock.patch.object(fm, "SINGBOX_BIN", "/fake/sing-box"), mock.patch.object(
+            fm, "XRAY_BIN", "/fake/xray"
+        ), mock.patch("asyncio.create_subprocess_exec", side_effect=_fake_exec):
+            # Validation routes to xray run -test -c
+            await fm.SingBoxRelay.validate_proxy_config(vless_mlkem)
+            assert calls[-1][0] == "/fake/xray" and calls[-1][1][:3] == ["run", "-test", "-c"]
+
+            # Start on sing-box, hot-switch to xray, fail-switch to broken xray -> rolls back to xray, then switch back to sing-box
+            relay = fm.SingBoxRelay(port, socks_std)
+            try:
+                await relay.start()
+                assert relay.is_alive() and relay.relay_engine == "sing-box"
+
+                await relay.switch_upstream_with_rollback(vless_mlkem, socks_std)
+                assert relay.is_alive() and relay.relay_engine == "xray"
+                assert relay.proxy_url == vless_mlkem
+
+                with pytest.raises(ValueError, match="自动回滚"):
+                    await relay.switch_upstream_with_rollback(vless_mlkem_fail, vless_mlkem)
+                assert relay.is_alive() and relay.relay_engine == "xray"
+                assert relay.proxy_url == vless_mlkem
+
+                await relay.switch_upstream_with_rollback(socks_std, vless_mlkem)
+                assert relay.is_alive() and relay.relay_engine == "sing-box"
+                assert relay.proxy_url == socks_std
+            finally:
+                await relay.stop()
+                for srv in list(listeners.values()):
+                    srv.close()
+
+    asyncio.run(_run())

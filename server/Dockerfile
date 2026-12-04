@@ -105,6 +105,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends locales \
     && locale-gen \
     && rm -rf /var/lib/apt/lists/*
 
+ARG XRAY_VERSION=26.11.9
+ARG XRAY_SHA256=b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82
+RUN set -eux \
+    && test "$(uname -m)" = "x86_64" \
+    && curl -fsSL --retry 3 -o /tmp/xray.zip \
+       "https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-linux-64.zip" \
+    && echo "${XRAY_SHA256}  /tmp/xray.zip" | sha256sum -c - \
+    && python3 -c "import zipfile; z = zipfile.ZipFile('/tmp/xray.zip'); open('/usr/local/bin/xray', 'wb').write(z.read('xray')); z.close()" \
+    && chown root:root /usr/local/bin/xray \
+    && chmod 0755 /usr/local/bin/xray \
+    && rm -f /tmp/xray.zip \
+    && /usr/local/bin/xray version
+
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY fp_manager.py /usr/local/bin/fp_manager.py
 COPY fp_manager_pkg /usr/local/bin/fp_manager_pkg

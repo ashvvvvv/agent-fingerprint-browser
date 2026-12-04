@@ -1,4 +1,4 @@
-"""sing-box local proxy relay supervisor, hot-switch rollback, and connectivity probing."""
+"""Local proxy relay supervisor (sing-box default + Xray-core auto-fallback), hot-switch rollback, and probing."""
 
 from __future__ import annotations
 
@@ -13,7 +13,17 @@ import urllib.error
 import urllib.request
 
 from . import config as cfg
-from .proxy_parser import build_singbox_config, parse_proxy_url
+from .proxy_parser import build_relay_config, parse_proxy_url
+
+
+def _relay_exec_cmd(engine: str, action: str, cfg_path: Path) -> tuple[str, list[str]]:
+    if engine == "xray":
+        if action == "check":
+            return cfg.XRAY_BIN, ["run", "-test", "-c", str(cfg_path)]
+        return cfg.XRAY_BIN, ["run", "-c", str(cfg_path)]
+    if action == "check":
+        return cfg.SINGBOX_BIN, ["check", "-c", str(cfg_path)]
+    return cfg.SINGBOX_BIN, ["run", "-c", str(cfg_path)]
 
 
 def _write_0600_json(path: Path, data: dict) -> None:
@@ -51,12 +61,13 @@ def _allocate_ephemeral_loopback_port() -> int:
 
 
 class SingBoxRelay:
-    """Loopback HTTP proxy listener backed by sing-box supporting SS/SS2022/VLESS/VMess/Trojan/HY2/TUIC/SOCKS/HTTP."""
+    """Loopback HTTP proxy listener backed by sing-box (with automatic Xray-core fallback for VLESS encryption/xhttp)."""
 
     def __init__(self, listen_port: int, proxy_url: str, config_path: Path | None = None):
         self.listen_port = int(listen_port)
         self.proxy_url = proxy_url
         self.cfg = parse_proxy_url(proxy_url)
+        self.relay_engine: str = str(self.cfg.get("relay_engine") or "sing-box")
         self.config_path = config_path or (
             cfg.SINGBOX_TMP_DIR / f"fp-sb-port-{self.listen_port}-{secrets.token_hex(4)}.json"
         )
@@ -73,24 +84,24 @@ class SingBoxRelay:
 
     @classmethod
     async def validate_proxy_config(cls, proxy_url: str) -> dict:
-        sb_cfg = build_singbox_config(19999, proxy_url)
+        engine, relay_cfg = build_relay_config(19999, proxy_url)
         chk_path = cfg.SINGBOX_TMP_DIR / f"fp-sb-chk-{secrets.token_hex(8)}.json"
-        _write_0600_json(chk_path, sb_cfg)
+        _write_0600_json(chk_path, relay_cfg)
+        bin_path, cmd_args = _relay_exec_cmd(engine, "check", chk_path)
         try:
             try:
                 proc = await asyncio.create_subprocess_exec(
-                    cfg.SINGBOX_BIN,
-                    "check",
-                    "-c",
-                    str(chk_path),
+                    bin_path,
+                    *cmd_args,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     env=cfg._scrubbed_child_env(),
                 )
             except FileNotFoundError as exc:
-                if os.name == "nt" and cfg.SINGBOX_BIN == "/usr/local/bin/sing-box":
-                    return sb_cfg
-                raise ValueError("未找到 sing-box 可执行文件，无法校验代理配置") from exc
+                default_bin = "/usr/local/bin/xray" if engine == "xray" else "/usr/local/bin/sing-box"
+                if os.name == "nt" and bin_path == default_bin:
+                    return relay_cfg
+                raise ValueError(f"未找到 {engine} 可执行文件，无法校验代理配置") from exc
             try:
                 out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=5.0)
             except asyncio.TimeoutError as exc:
@@ -99,11 +110,12 @@ class SingBoxRelay:
                     await proc.wait()
                 except Exception:
                     pass
-                raise ValueError("sing-box 配置校验超时") from exc
+                raise ValueError(f"{engine} 配置校验超时") from exc
             if proc.returncode != 0:
-                detail = (err_b or out_b or b"").decode("utf-8", "replace").strip()[:200]
-                raise ValueError(f"代理节点未通过 sing-box 配置校验: {detail or f'exit={proc.returncode}'}")
-            return sb_cfg
+                detail_b = err_b if (err_b and err_b.strip()) else out_b
+                detail = (detail_b or b"").decode("utf-8", "replace").strip()[:200]
+                raise ValueError(f"代理节点未通过 {engine} 配置校验: {detail or f'exit={proc.returncode}'}")
+            return relay_cfg
         finally:
             for p in (chk_path, chk_path.with_name(chk_path.name + ".tmp")):
                 try:
@@ -179,12 +191,12 @@ class SingBoxRelay:
             if auto_recover and not self._auto_restart_attempted:
                 self._auto_restart_attempted = True
                 try:
-                    sb_cfg = build_singbox_config(self.listen_port, self.proxy_url)
+                    engine, relay_cfg = build_relay_config(self.listen_port, self.proxy_url)
                     self._generation += 1
-                    await self._spawn_locked(sb_cfg)
+                    await self._spawn_locked(engine, relay_cfg)
                     self.unexpected_exit = False
                     self.last_error = ""
-                    cfg.log(f"代理中继端口 {self.listen_port} 已自动恢复监听")
+                    cfg.log(f"代理中继端口 {self.listen_port} 已自动恢复监听 ({engine})")
                 except Exception as exc:
                     self.unexpected_exit = True
                     self.last_error = f"本地代理中继异常退出且自动恢复失败: {exc}"
@@ -217,16 +229,15 @@ class SingBoxRelay:
                 self._stderr_task.cancel()
             self._stderr_task = None
 
-    async def _spawn_locked(self, sb_cfg: dict) -> None:
-        _write_0600_json(self.config_path, sb_cfg)
+    async def _spawn_locked(self, engine: str, relay_cfg: dict) -> None:
+        _write_0600_json(self.config_path, relay_cfg)
         self._stderr_tail = []
         cur_gen = self._generation
+        bin_path, cmd_args = _relay_exec_cmd(engine, "run", self.config_path)
         try:
             proc = await asyncio.create_subprocess_exec(
-                cfg.SINGBOX_BIN,
-                "run",
-                "-c",
-                str(self.config_path),
+                bin_path,
+                *cmd_args,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
                 env=cfg._scrubbed_child_env(),
@@ -235,6 +246,7 @@ class SingBoxRelay:
             self._cleanup_files()
             raise
         self.proc = proc
+        self.relay_engine = engine
         self._stderr_task = asyncio.create_task(self._drain_stderr(proc))
 
         deadline = time.monotonic() + 4.5
@@ -244,7 +256,7 @@ class SingBoxRelay:
                 err_hint = "; ".join(self._stderr_tail[-2:]) if self._stderr_tail else f"code={proc.returncode}"
                 await self._terminate_proc_locked()
                 self._cleanup_files()
-                raise RuntimeError(f"本地代理中继进程启动失败 ({err_hint})")
+                raise RuntimeError(f"本地代理中继进程启动失败 ({engine}: {err_hint})")
             try:
                 _r, w = await asyncio.wait_for(
                     asyncio.open_connection("127.0.0.1", self.listen_port),
@@ -263,41 +275,43 @@ class SingBoxRelay:
         if not ready:
             await self._terminate_proc_locked()
             self._cleanup_files()
-            raise RuntimeError(f"本地代理中继端口 {self.listen_port} 就绪超时")
+            raise RuntimeError(f"本地代理中继端口 {self.listen_port} 就绪超时 ({engine})")
 
         self.unexpected_exit = False
         self.last_error = ""
         self._monitor_task = asyncio.create_task(self._monitor_proc(proc, cur_gen))
 
     async def start(self) -> None:
-        sb_cfg = build_singbox_config(self.listen_port, self.proxy_url)
+        engine, relay_cfg = build_relay_config(self.listen_port, self.proxy_url)
         async with self._op_lock:
             self._want_running = True
             self._auto_restart_attempted = False
             await self._terminate_proc_locked()
-            await self._spawn_locked(sb_cfg)
+            await self._spawn_locked(engine, relay_cfg)
 
     async def switch_upstream_with_rollback(self, new_proxy_url: str, fallback_proxy_url: str) -> None:
         new_cfg = parse_proxy_url(new_proxy_url)
-        new_sb_cfg = build_singbox_config(self.listen_port, new_proxy_url)
+        new_engine, new_relay_cfg = build_relay_config(self.listen_port, new_proxy_url)
         async with self._op_lock:
             if not self._want_running:
                 raise RuntimeError("代理中继已停止，取消热切换")
             await self._terminate_proc_locked()
             try:
-                await self._spawn_locked(new_sb_cfg)
+                await self._spawn_locked(new_engine, new_relay_cfg)
                 self.proxy_url = new_proxy_url
                 self.cfg = new_cfg
+                self.relay_engine = new_engine
                 self._auto_restart_attempted = False
             except Exception as switch_exc:
                 fb_url = (fallback_proxy_url or self.proxy_url).strip()
                 try:
                     fb_cfg = parse_proxy_url(fb_url)
-                    fb_sb_cfg = build_singbox_config(self.listen_port, fb_url)
+                    fb_engine, fb_relay_cfg = build_relay_config(self.listen_port, fb_url)
                     await self._terminate_proc_locked()
-                    await self._spawn_locked(fb_sb_cfg)
+                    await self._spawn_locked(fb_engine, fb_relay_cfg)
                     self.proxy_url = fb_url
                     self.cfg = fb_cfg
+                    self.relay_engine = fb_engine
                     self.unexpected_exit = False
                     self.last_error = ""
                 except Exception as rb_exc:
@@ -380,6 +394,7 @@ async def test_proxy_connectivity(proxy_url: str) -> dict:
             "exit_info": ip_val,
             "latency_ms": elapsed_ms,
             "scheme": cfg_parsed["scheme"],
+            "relay_engine": str(cfg_parsed.get("relay_engine") or "sing-box"),
         }
     except ValueError:
         raise
@@ -388,6 +403,7 @@ async def test_proxy_connectivity(proxy_url: str) -> dict:
             "ok": False,
             "error": str(exc),
             "scheme": cfg_parsed["scheme"],
+            "relay_engine": str(cfg_parsed.get("relay_engine") or "sing-box"),
         }
     finally:
         await relay.stop()

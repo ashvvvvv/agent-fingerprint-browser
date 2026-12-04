@@ -465,6 +465,146 @@ def _parse_vmess(scheme: str, main_part: str) -> dict:
     }
 
 
+def _build_xray_vless_outbound(
+    *,
+    host: str,
+    port: int,
+    uuid: str,
+    encryption: str,
+    flow: str,
+    net: str,
+    header_type: str,
+    req_host: str,
+    path: str,
+    service_name: str,
+    mode: str,
+    extra: str,
+    sec: str,
+    pbk: str,
+    sid: str,
+    spx: str,
+    pqv: str,
+    sni: str,
+    alpn: str,
+    fp: str,
+    insecure: bool,
+) -> dict:
+    """Build an Xray-core VLESS outbound (used for Xray-only features like VLESS encryption or xhttp)."""
+    user: dict = {
+        "id": uuid,
+        "encryption": encryption or "none",
+    }
+    if flow:
+        user["flow"] = flow
+
+    t = (net or "tcp").strip().lower()
+    stream: dict = {}
+    if t in ("", "tcp", "raw", "none"):
+        stream["network"] = "tcp"
+        if header_type.strip().lower() == "http":
+            req_cfg: dict = {}
+            if path.strip():
+                req_cfg["path"] = [path.strip()]
+            if req_host.strip():
+                req_cfg["headers"] = {"Host": [x.strip() for x in req_host.split(",") if x.strip()]}
+            tcp_hdr: dict = {"type": "http"}
+            if req_cfg:
+                tcp_hdr["request"] = req_cfg
+            stream["tcpSettings"] = {"header": tcp_hdr}
+    elif t in ("ws", "websocket"):
+        stream["network"] = "ws"
+        ws_cfg: dict = {"path": path.strip() or "/"}
+        if req_host.strip():
+            ws_cfg["host"] = req_host.strip()
+        stream["wsSettings"] = ws_cfg
+    elif t == "grpc":
+        stream["network"] = "grpc"
+        grpc_cfg: dict = {}
+        sn = (service_name or path).strip().lstrip("/")
+        if sn:
+            grpc_cfg["serviceName"] = sn
+        if mode.strip().lower() == "multi":
+            grpc_cfg["multiMode"] = True
+        stream["grpcSettings"] = grpc_cfg
+    elif t == "httpupgrade":
+        stream["network"] = "httpupgrade"
+        hu_cfg: dict = {"path": path.strip() or "/"}
+        if req_host.strip():
+            hu_cfg["host"] = req_host.strip()
+        stream["httpupgradeSettings"] = hu_cfg
+    elif t in ("xhttp", "splithttp"):
+        stream["network"] = "xhttp"
+        xh_cfg: dict = {"path": path.strip() or "/"}
+        if req_host.strip():
+            xh_cfg["host"] = req_host.strip()
+        if mode.strip():
+            xh_cfg["mode"] = mode.strip()
+        if extra.strip():
+            try:
+                extra_obj = json.loads(extra)
+            except Exception as exc:
+                raise ValueError("vless:// xhttp extra 参数不是有效 JSON") from exc
+            if not isinstance(extra_obj, dict):
+                raise ValueError("vless:// xhttp extra 参数必须为 JSON 对象")
+            xh_cfg["extra"] = extra_obj
+        stream["xhttpSettings"] = xh_cfg
+    else:
+        raise ValueError(f"Xray VLESS 不支持的传输层类型 '{t}'")
+
+    server_name = sni.strip()
+    if not server_name:
+        try:
+            ipaddress.ip_address(host.strip("[]"))
+        except ValueError:
+            server_name = host
+
+    if sec == "reality" or pbk:
+        stream["security"] = "reality"
+        r_cfg: dict = {
+            "publicKey": pbk,
+            "shortId": sid,
+            "fingerprint": fp.strip() or "chrome",
+        }
+        if server_name:
+            r_cfg["serverName"] = server_name
+        if spx:
+            r_cfg["spiderX"] = spx
+        if pqv:
+            r_cfg["mldsa65Verify"] = pqv
+        stream["realitySettings"] = r_cfg
+    elif sec == "tls":
+        stream["security"] = "tls"
+        t_cfg: dict = {}
+        if server_name:
+            t_cfg["serverName"] = server_name
+        if insecure:
+            t_cfg["allowInsecure"] = True
+        if alpn.strip():
+            alpn_list = [x.strip() for x in alpn.split(",") if x.strip()]
+            if alpn_list:
+                t_cfg["alpn"] = alpn_list
+        if fp.strip():
+            t_cfg["fingerprint"] = fp.strip()
+        stream["tlsSettings"] = t_cfg
+    else:
+        stream["security"] = "none"
+
+    return {
+        "tag": "proxy",
+        "protocol": "vless",
+        "settings": {
+            "vnext": [
+                {
+                    "address": host,
+                    "port": port,
+                    "users": [user],
+                }
+            ]
+        },
+        "streamSettings": stream,
+    }
+
+
 def _parse_vless(scheme: str, main_part: str) -> dict:
     auth_part, _, query_str = main_part.partition("?")
     auth_clean = auth_part.strip().rstrip("/")
@@ -477,15 +617,20 @@ def _parse_vless(scheme: str, main_part: str) -> dict:
     host, port = _parse_host_port(hostport, default_port=443)
     qmap = _parse_query_exact(query_str)
 
+    encryption = _qfirst(qmap, "encryption", default="none").strip() or "none"
     flow = _qfirst(qmap, "flow").strip()
     net = _qfirst(qmap, "type", "net", default="tcp")
     header_type = _qfirst(qmap, "headerType", default="")
     req_host = _qfirst(qmap, "host", default="")
     path = _qfirst(qmap, "path", default="")
     service_name = _qfirst(qmap, "serviceName", "service_name", default="")
+    mode = _qfirst(qmap, "mode", default="")
+    extra = _qfirst(qmap, "extra", default="")
     sec = _qfirst(qmap, "security", default="none").strip().lower()
     pbk = _qfirst(qmap, "pbk", "publicKey", default="").strip()
     sid = _qfirst(qmap, "sid", "shortId", default="").strip()
+    spx = _qfirst(qmap, "spx", "spiderX", default="").strip()
+    pqv = _qfirst(qmap, "pqv", "mldsa65Verify", default="").strip()
     if sec == "reality" and not pbk:
         raise ValueError("vless:// Reality 模式缺少 pbk 公钥参数")
     tls_enabled = sec in ("tls", "reality") or bool(pbk)
@@ -493,6 +638,41 @@ def _parse_vless(scheme: str, main_part: str) -> dict:
     alpn = _qfirst(qmap, "alpn", default="")
     fp = _qfirst(qmap, "fp", default="")
     insecure = _qbool(qmap, "insecure", "allowInsecure", "allow_insecure", "skip-cert-verify")
+
+    needs_xray = (encryption.lower() != "none") or (net.strip().lower() in ("xhttp", "splithttp")) or bool(pqv)
+    if needs_xray:
+        xray_outbound = _build_xray_vless_outbound(
+            host=host,
+            port=port,
+            uuid=uuid,
+            encryption=encryption,
+            flow=flow,
+            net=net,
+            header_type=header_type,
+            req_host=req_host,
+            path=path,
+            service_name=service_name,
+            mode=mode,
+            extra=extra,
+            sec=sec,
+            pbk=pbk,
+            sid=sid,
+            spx=spx,
+            pqv=pqv,
+            sni=sni,
+            alpn=alpn,
+            fp=fp,
+            insecure=insecure,
+        )
+        return {
+            "scheme": scheme,
+            "host": host,
+            "port": port,
+            "has_auth": True,
+            "relay_engine": "xray",
+            "outbound": None,
+            "xray_outbound": xray_outbound,
+        }
 
     outbound: dict = {
         "type": "vless",
@@ -524,6 +704,7 @@ def _parse_vless(scheme: str, main_part: str) -> dict:
         "host": host,
         "port": port,
         "has_auth": True,
+        "relay_engine": "sing-box",
         "outbound": outbound,
     }
 
@@ -793,6 +974,8 @@ def mask_proxy_url(proxy_url: str) -> str:
 
 def build_singbox_config(listen_port: int, proxy_url: str) -> dict:
     cfg = parse_proxy_url(proxy_url)
+    if cfg.get("relay_engine") == "xray" or not isinstance(cfg.get("outbound"), dict):
+        raise ValueError("该节点需要 Xray-core 引擎支持（如 VLESS encryption/xhttp），请使用 build_xray_config 或 build_relay_config")
     return {
         "log": {"level": "error"},
         "dns": {
@@ -816,3 +999,33 @@ def build_singbox_config(listen_port: int, proxy_url: str) -> dict:
             "default_domain_resolver": "dns-bootstrap",
         },
     }
+
+
+def build_xray_config(listen_port: int, proxy_url: str) -> dict:
+    cfg = parse_proxy_url(proxy_url)
+    xray_out = cfg.get("xray_outbound")
+    if not isinstance(xray_out, dict):
+        raise ValueError(f"代理协议 '{cfg.get('scheme', '')}' 默认由 sing-box 处理，无需 Xray 配置")
+    return {
+        "log": {"loglevel": "error"},
+        "inbounds": [
+            {
+                "tag": "http-in",
+                "listen": "127.0.0.1",
+                "port": int(listen_port),
+                "protocol": "http",
+                "settings": {},
+            }
+        ],
+        "outbounds": [
+            xray_out,
+        ],
+    }
+
+
+def build_relay_config(listen_port: int, proxy_url: str) -> tuple[str, dict]:
+    cfg = parse_proxy_url(proxy_url)
+    engine = str(cfg.get("relay_engine") or "sing-box")
+    if engine == "xray":
+        return "xray", build_xray_config(listen_port, proxy_url)
+    return "sing-box", build_singbox_config(listen_port, proxy_url)

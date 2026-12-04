@@ -27,6 +27,7 @@ DEFAULT_TIMEZONE: str
 GL_BACKEND: str
 CHROME_BIN: str
 SINGBOX_BIN: str
+XRAY_BIN: str
 SINGBOX_TMP_DIR: Path
 INTERNAL_TOKEN_FILE: Path
 INTERNAL_TOKEN_PATH: Path
@@ -74,7 +75,7 @@ def reload_from_env() -> None:
     global PROFILE_ROOT, MANAGER_DIR, ENVS_DIR, PROFILES_FILE
     global MANAGER_HOST, MANAGER_PORT, PUBLIC_GATEWAY_URL
     global DEFAULT_SEED, DEFAULT_PLATFORM, DEFAULT_LANG, DEFAULT_TIMEZONE
-    global GL_BACKEND, CHROME_BIN, SINGBOX_BIN, SINGBOX_TMP_DIR
+    global GL_BACKEND, CHROME_BIN, SINGBOX_BIN, XRAY_BIN, SINGBOX_TMP_DIR
     global INTERNAL_TOKEN_FILE, INTERNAL_TOKEN_PATH, VNC_SECRET_FILE
     global ADMIN_SESSION_COOKIE, ADMIN_SESSION_TTL_SEC, ADMIN_COOKIE_REFRESH_INTERVAL_SEC
     global LOGIN_RL_WINDOW_SEC, LOGIN_RL_MAX_FAILS, LOGIN_RL_GLOBAL_MAX_FAILS, LOGIN_RL_MAX_KEYS
@@ -107,6 +108,7 @@ def reload_from_env() -> None:
     GL_BACKEND = os.environ.get("GL_BACKEND", "gl")
     CHROME_BIN = os.environ.get("FP_CHROME_BIN", "/opt/fp-chromium/chrome")
     SINGBOX_BIN = os.environ.get("SINGBOX_BIN", "/usr/local/bin/sing-box")
+    XRAY_BIN = os.environ.get("XRAY_BIN", "/usr/local/bin/xray")
     SINGBOX_TMP_DIR = Path(
         os.environ.get("FP_TMP_DIR") or ("/tmp" if os.name != "nt" else tempfile.gettempdir())
     )
