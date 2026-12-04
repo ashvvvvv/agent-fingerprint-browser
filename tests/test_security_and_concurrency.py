@@ -2921,37 +2921,40 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
                         assert "<svg" in (await r_fav.text())
 
                 entrypoint_src = (REPO_ROOT / "server" / "entrypoint.sh").read_text(encoding="utf-8")
+                novnc_assets_dir = REPO_ROOT / "server" / "novnc_assets"
                 assert '-desktop "Fingerprint Browser"' in entrypoint_src
                 assert "fp-favicon.svg" in entrypoint_src
                 assert "fp-ui.css" in entrypoint_src
-                assert '@charset "UTF-8";' in entrypoint_src
-                assert "<title>指纹桌面</title>" in entrypoint_src
-                assert '<meta charset=\\"utf-8\\">' in entrypoint_src
+                assert "patch_vnc_html.py" in entrypoint_src
                 assert "-SecurityTypes VncAuth" in entrypoint_src
 
-                # Execute the embedded vnc.html patcher twice (empty dirs & populated dirs) to verify UTF-8 charset, curated 5-module preload, ?v=215, resize=scale, defaults.json, and byte-identical idempotency
-                assert 'href="fp-favicon.svg?v=215"' in entrypoint_src
-                assert 'href=\\"fp-favicon.svg?v=215\\"' in entrypoint_src
-                assert 'href=\\"fp-ui.css?v=215\\"' in entrypoint_src
-                assert 'src=\\"fp-sso.js?v=215\\"' in entrypoint_src
-                assert "?v=210" not in entrypoint_src
-                assert "?v=214" not in entrypoint_src
-                assert 'vnc.html?autoconnect=true&resize=scale' in entrypoint_src
-                assert 'localStorage.removeItem("password")' in entrypoint_src
-                assert 'localStorage.setItem("resize", "scale")' in entrypoint_src
-                assert 'localStorage.setItem("view_clip", "false")' in entrypoint_src
-                assert 'localStorage.removeItem("noVNC_setting_password")' in entrypoint_src
-                assert 'localStorage.removeItem("noVNC_setting_resize")' in entrypoint_src
-                assert 'localStorage.removeItem("noVNC_setting_clip")' in entrypoint_src
-                assert "/usr/share/novnc/defaults.json" in entrypoint_src
-                assert '{"resize": "scale"}' in entrypoint_src
+                css_src = (novnc_assets_dir / "fp-ui.css").read_text(encoding="utf-8")
+                idx_src = (novnc_assets_dir / "index.html").read_text(encoding="utf-8")
+                def_src = (novnc_assets_dir / "defaults.json").read_text(encoding="utf-8")
+                patcher_path = novnc_assets_dir / "patch_vnc_html.py"
+                patcher_src = patcher_path.read_text(encoding="utf-8")
 
-                patch_m = re.search(
-                    r"if \[ -f /usr/share/novnc/vnc\.html \]; then\s+python3 -c '(.*?)'\s+fi",
-                    entrypoint_src,
-                    flags=re.S,
-                )
-                assert patch_m is not None, "vnc.html patcher block missing from entrypoint.sh"
+                assert '@charset "UTF-8";' in css_src
+                assert "<title>指纹桌面</title>" in idx_src
+                assert '<meta charset="utf-8">' in idx_src
+                assert 'href="fp-favicon.svg?v=215"' in idx_src
+                assert 'ASSET_VER = "215"' in patcher_src
+                assert "?v=210" not in patcher_src and "?v=210" not in idx_src
+                assert "?v=214" not in patcher_src and "?v=214" not in idx_src
+                assert 'vnc.html?autoconnect=true&resize=scale' in idx_src
+                assert 'localStorage.removeItem("password")' in idx_src
+                assert 'localStorage.setItem("resize", "scale")' in idx_src
+                assert 'localStorage.setItem("view_clip", "false")' in idx_src
+                assert 'localStorage.removeItem("noVNC_setting_password")' in idx_src
+                assert 'localStorage.removeItem("noVNC_setting_resize")' in idx_src
+                assert 'localStorage.removeItem("noVNC_setting_clip")' in idx_src
+                assert '{"resize": "scale"}' in def_src
+
+                spec_patcher = importlib.util.spec_from_file_location("fp_novnc_patcher", str(patcher_path))
+                assert spec_patcher is not None and spec_patcher.loader is not None
+                patcher_mod = importlib.util.module_from_spec(spec_patcher)
+                spec_patcher.loader.exec_module(patcher_mod)
+
                 sample_vnc_html = (
                     '<!DOCTYPE html>\n'
                     '<html lang="en" class="noVNC_loading">\n'
@@ -2967,10 +2970,9 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
                 with tempfile.TemporaryDirectory() as novnc_td:
                     fake_vnc = Path(novnc_td) / "vnc.html"
                     fake_vnc.write_text(sample_vnc_html, encoding="utf-8")
-                    patch_code = patch_m.group(1).replace('"/usr/share/novnc/vnc.html"', repr(str(fake_vnc)))
-                    exec(compile(patch_code, "entrypoint_vnc_patch", "exec"), {})
+                    patcher_mod.patch_vnc_html_file(fake_vnc)
                     first_empty_bytes = fake_vnc.read_bytes()
-                    exec(compile(patch_code, "entrypoint_vnc_patch", "exec"), {})
+                    patcher_mod.patch_vnc_html_file(fake_vnc)
                     patched_bytes = fake_vnc.read_bytes()
                     assert patched_bytes == first_empty_bytes
                     patched_html = patched_bytes.decode("utf-8")
@@ -3008,10 +3010,9 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
                     # Directory literally named *.js must be excluded by is_file() guard
                     (pop_root / "app" / "fake-dir.js").mkdir(parents=True, exist_ok=True)
 
-                    pop_patch_code = patch_m.group(1).replace('"/usr/share/novnc/vnc.html"', repr(str(pop_vnc)))
-                    exec(compile(pop_patch_code, "entrypoint_vnc_patch_pop", "exec"), {})
+                    patcher_mod.patch_vnc_html_file(pop_vnc)
                     first_pop_bytes = pop_vnc.read_bytes()
-                    exec(compile(pop_patch_code, "entrypoint_vnc_patch_pop", "exec"), {})
+                    patcher_mod.patch_vnc_html_file(pop_vnc)
                     second_pop_bytes = pop_vnc.read_bytes()
                     assert second_pop_bytes == first_pop_bytes
 
@@ -3055,8 +3056,7 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
                     (dir_root / "app" / "ui.js").mkdir(parents=True, exist_ok=True)
                     (dir_root / "core").mkdir(parents=True, exist_ok=True)
                     (dir_root / "core" / "rfb.js").write_text("// stub\n", encoding="utf-8")
-                    dir_patch_code = patch_m.group(1).replace('"/usr/share/novnc/vnc.html"', repr(str(dir_vnc)))
-                    exec(compile(dir_patch_code, "entrypoint_vnc_patch_dir", "exec"), {})
+                    patcher_mod.patch_vnc_html_file(dir_vnc)
                     dir_preloads = re.findall(
                         r'<link rel="modulepreload" data-fp-preload="1" href="([^"]+)">',
                         dir_vnc.read_text(encoding="utf-8"),
@@ -3179,18 +3179,20 @@ async def test_sso_forward_auth_and_vnc_credential_handoff() -> None:
                     d404 = await r_404.json()
                     assert d404.get("error_code") == "VNC_DISABLED"
 
-    # 8) Verify entrypoint.sh security invariants (VncAuth enforced, secret handoff before unset, no URL/storage password)
+    # 8) Verify entrypoint.sh & novnc_assets security invariants (VncAuth enforced, secret handoff before unset, no URL/storage password)
     entry_txt = (SERVER_DIR / "entrypoint.sh").read_text(encoding="utf-8")
+    sso_js_txt = (SERVER_DIR / "novnc_assets" / "fp-sso.js").read_text(encoding="utf-8")
     assert "-SecurityTypes VncAuth -PasswordFile /tmp/.vncpasswd" in entry_txt
     assert "-SecurityTypes None" not in entry_txt
     assert "/run/fp-vnc.secret" in entry_txt
     secret_write_pos = entry_txt.index('printf \'%s\' "$VNC_PASSWORD" > /run/fp-vnc.secret')
     unset_after_write = entry_txt.index("unset VNC_PASSWORD VNC_PW", secret_write_pos)
     assert secret_write_pos < unset_after_write
-    assert "/panel/api/auth/session" in entry_txt
-    assert "/panel/api/auth/vnc-credential" in entry_txt
-    assert "sendCredentials" in entry_txt
+    assert "/panel/api/auth/session" in sso_js_txt
+    assert "/panel/api/auth/vnc-credential" in sso_js_txt
+    assert "sendCredentials" in sso_js_txt
     assert "?password=" not in entry_txt and "#password=" not in entry_txt
+    assert "?password=" not in sso_js_txt and "#password=" not in sso_js_txt
 
 
 @_async_test
@@ -3501,23 +3503,38 @@ async def test_v211_language_and_platform_fontconfig_isolation() -> None:
                     user_data_dir = Path(prof["user_data_dir"])
 
             inst = env.chromes[cdp_port]
-            assert "--lang=zh-CN" in inst.cmd_args
-            assert "--accept-lang=zh-CN,zh" in inst.cmd_args
+            # Default Apostate 155 engine propagates --fingerprint-locale, --fingerprint-timezone, locale env & GOOGLE_API_KEY=no
+            assert "--fingerprint-locale=zh-CN" in inst.cmd_args
+            assert "--fingerprint-timezone=Asia/Tokyo" in inst.cmd_args
+            assert "--fingerprint-noise" in inst.cmd_args
             assert inst.spawned_env.get("LANG") == "zh_CN.UTF-8"
             assert inst.spawned_env.get("LC_ALL") == "zh_CN.UTF-8"
             assert inst.spawned_env.get("LANGUAGE") == "zh_CN"
-            assert inst.spawned_env.get("FONTCONFIG_FILE") == str(fake_fc)
+            assert inst.spawned_env.get("GOOGLE_API_KEY") == "no"
+            assert "FONTCONFIG_FILE" not in inst.spawned_env
+
+            # Legacy Adryfish 150 adapter still propagates --lang, --accept-lang, and platform FONTCONFIG_FILE
+            with mock.patch.object(fm, "ensure_platform_fontconfig", return_value=fake_fc), mock.patch.object(
+                fm,
+                "_get_installed_glibc_locales",
+                return_value={fm._norm_locale_key("C.UTF-8"), fm._norm_locale_key("zh_CN.UTF-8")},
+            ):
+                adry_spec = fm.get_browser_engine("adryfish-chromium").build_launch_spec(prof)
+            assert "--lang=zh-CN" in adry_spec.args
+            assert "--accept-lang=zh-CN,zh" in adry_spec.args
+            assert adry_spec.env.get("FONTCONFIG_FILE") == str(fake_fc)
 
             prefs = json.loads((user_data_dir / "Default" / "Preferences").read_text(encoding="utf-8"))
             assert prefs["intl"]["accept_languages"] == "zh-CN,zh"
             assert prefs["intl"]["selected_languages"] == "zh-CN,zh"
 
-            # 4) /fp-check keeps zero innerHTML while surfacing audio, font, intl locale & viewport checks
+            # 4) /fp-check keeps zero innerHTML while surfacing audio, font, intl locale, WebGPU & viewport checks
             async with admin_sess.get(f"{env.mgr_base}/fp-check") as r_chk:
                 assert r_chk.status == 200
                 chk_html = await r_chk.text()
                 assert ".innerHTML" not in chk_html
                 assert "Audio 摘要" in chk_html
+                assert "WebGPU 适配器" in chk_html
                 assert "命中字体样本" in chk_html
                 assert "媒体外设" in chk_html
                 assert "Intl=" in chk_html
@@ -3719,9 +3736,10 @@ async def test_v213_locale_fallback_dynamic_screen_clamping_and_media_device_mod
 
 @_async_test
 async def test_v214_chromium_compatibility_flags_and_conditional_webrtc() -> None:
-    """Verify Chromium 150 compatibility flags (disable-spoofing canvas/clientrects, dynamic host device_memory, seed-derived hc, uniform real WebRTC UDP policy)."""
+    """Verify legacy Adryfish Chromium 150 compatibility flags (disable-spoofing canvas/clientrects, dynamic host device_memory, seed-derived hc, uniform real WebRTC UDP policy)."""
     async with ClusterTestEnv() as env:
         fm = env.fp_manager
+        env.mgr.engine = fm.get_browser_engine("adryfish-chromium")
         expected_mem_gb = fm.compute_host_device_memory_gb()
         assert expected_mem_gb in (2, 4, 8, 16, 32)
         expected_mem_flag = f"--fingerprint-memory={expected_mem_gb}"
@@ -5343,9 +5361,9 @@ async def test_v210_container_fp_decor_fp_sso_compose_and_dockerfiles() -> None:
 
     # 2) fp-sso.js state machine verification (static + live Node.js ESM harness)
     entry_src = (SERVER_DIR / "entrypoint.sh").read_text(encoding="utf-8")
-    sso_m = re.search(r"cat << 'FPSSOEOF' > /usr/share/novnc/fp-sso\.js\n(.*?)\nFPSSOEOF", entry_src, flags=re.S)
-    assert sso_m is not None, "fp-sso.js heredoc missing from entrypoint.sh"
-    sso_js = sso_m.group(1)
+    sso_js_path = SERVER_DIR / "novnc_assets" / "fp-sso.js"
+    assert sso_js_path.is_file(), "server/novnc_assets/fp-sso.js missing"
+    sso_js = sso_js_path.read_text(encoding="utf-8")
     assert "const abandonedRfbs = new WeakSet();" in sso_js
     assert "watchdogForceTimer" in sso_js
     assert "UI.reconnectCallback" in sso_js

@@ -1,0 +1,665 @@
+"""Persistent native CDP browser+target multiplexed WebSocket session."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import ssl
+import time
+from typing import Any
+
+try:
+    import websockets
+    import websockets.exceptions as ws_exc
+except ImportError:  # pragma: no cover
+    websockets = None  # type: ignore[assignment]
+    ws_exc = None  # type: ignore[assignment]
+
+from . import config as cfg
+from . import constants as const
+
+
+class NativeCDPSession:
+    """Persistent lightweight CDP browser+target multiplexed WebSocket client."""
+
+    _ALLOWED_DOMAINS = frozenset({
+        "Browser", "Target", "Page", "DOM", "DOMSnapshot", "Accessibility", "Input", "Network",
+    })
+
+    def __init__(
+        self,
+        env_id: str,
+        ws_url: str,
+        mode: str,
+        gw: const.GatewayEndpointConfig,
+    ) -> None:
+        self.env_id = env_id
+        self.ws_url = ws_url
+        self.mode = mode  # "exclusive" | "readonly"
+        self.gw = gw
+
+        self._ws: Any = None
+        self._reader_task: asyncio.Task | None = None
+        self._next_id: int = 1
+        self._pending: dict[int, asyncio.Future] = {}
+        self._closed_code: int | None = None
+        self._closed_reason: str = ""
+
+        # Active page target tracking
+        self.active_target_id: str = ""
+        self.active_session_id: str = ""
+        self.active_url: str = ""
+        self.active_title: str = ""
+        self.active_loader_id: str = ""
+        self.auto_followed_from: int | None = None
+        self.opener_stack: list[str] = []
+        self.agent_opened_targets: set[str] = set()
+        self.known_pages: dict[str, dict[str, Any]] = {}
+        self._session_to_target: dict[str, str] = {}
+        self._target_to_session: dict[str, str] = {}
+
+        # Event-driven micro-settle counters
+        self.inflight_requests: set[str] = set()
+        self.last_net_activity_mono: float = 0.0
+        self.last_nav_mono: float = 0.0
+        self.last_load_fired_mono: float = 0.0
+        self.new_popup_queue: list[str] = []
+        self.open_dialogs: list[dict[str, str]] = []
+        self._action_window_until_mono: float = 0.0
+
+        # Viewport, image scale & ref state
+        self.css_w: int = 1280
+        self.css_h: int = 860
+        self.dpr: float = 1.0
+        self.shot_css_w: float = 1280.0
+        self.shot_css_h: float = 860.0
+        self.sent_img_w: int = 1280
+        self.sent_img_h: int = 860
+        self.last_mouse_xy: tuple[int | float, int | float] = (640, 430)
+        self.ref_table: dict[int, const.InteractiveRef] = {}
+        self._prev_url_for_delta: str = ""
+        self._prev_signatures: set[tuple[str, str, str]] = set()
+
+        # Persisted passive compliance gate / AX text signal (cleared on URL change/navigation)
+        self.last_compliance_gate: str = "clear"
+        self.last_compliance_reason: str = ""
+        self.last_ax_texts: list[str] = []
+        self._last_compliance_url: str = ""
+
+    def clear_compliance_state(self) -> None:
+        self.last_compliance_gate = "clear"
+        self.last_compliance_reason = ""
+        self.last_ax_texts = []
+        self._last_compliance_url = ""
+
+    @property
+    def is_open(self) -> bool:
+        if self._ws is None:
+            return False
+        # websockets 15 ClientConnection uses .state; legacy uses .closed
+        state = getattr(self._ws, "state", None)
+        if state is not None:
+            return getattr(state, "name", str(state)) == "OPEN"
+        closed = getattr(self._ws, "closed", None)
+        if isinstance(closed, bool):
+            return not closed
+        return self._reader_task is not None and not self._reader_task.done()
+
+    async def connect(self, timeout: float = 15.0) -> None:
+        if websockets is None:
+            raise const.HarnessError("Python 'websockets' package is required.", error_code="DEPENDENCY_MISSING")
+        ssl_ctx = ssl.create_default_context() if self.ws_url.startswith("wss://") else None
+        try:
+            self._ws = await asyncio.wait_for(
+                websockets.connect(
+                    self.ws_url,
+                    ssl=ssl_ctx,
+                    max_size=None,
+                    ping_interval=20.0,
+                    ping_timeout=20.0,
+                    open_timeout=timeout,
+                ),
+                timeout=timeout + 2.0,
+            )
+        except Exception as exc:
+            msg = cfg.redact_secrets(exc, self.gw)
+            resp = getattr(exc, "response", None)
+            status_code = getattr(resp, "status_code", None)
+            if status_code is None:
+                status_code = getattr(exc, "status_code", None)
+
+            body_data: dict[str, Any] = {}
+            raw_body = getattr(resp, "body", None)
+            if raw_body:
+                try:
+                    body_text = (
+                        raw_body.decode("utf-8", errors="replace")
+                        if isinstance(raw_body, (bytes, bytearray))
+                        else str(raw_body)
+                    )
+                    parsed = json.loads(body_text)
+                    if isinstance(parsed, dict):
+                        body_data = parsed
+                except Exception:
+                    pass
+
+            err_code = str(body_data.get("error_code") or "").strip()
+            err_msg = cfg.redact_secrets(body_data.get("error") or "", self.gw) if body_data.get("error") else ""
+            clean_details = cfg.sanitize_public_dict(body_data, self.gw) if body_data else None
+
+            if status_code is None:
+                m_st = re.search(r"\bHTTP\s+(400|403|404|409|423)\b", msg)
+                if m_st:
+                    status_code = int(m_st.group(1))
+                elif "403" in msg:
+                    status_code = 403
+                elif "423" in msg:
+                    status_code = 423
+                elif "409" in msg:
+                    status_code = 409
+
+            if status_code == 403:
+                raise const.HarnessError(
+                    err_msg or f"Workspace '{self.env_id}' access denied (403 Forbidden).",
+                    err_code or "FORBIDDEN",
+                    403,
+                    clean_details,
+                ) from None
+            if status_code == 423:
+                raise const.HarnessError(
+                    err_msg or f"Workspace '{self.env_id}' is locked or awaiting human handoff (423).",
+                    err_code or "ENV_LOCKED",
+                    423,
+                    clean_details,
+                ) from None
+            if status_code == 409:
+                raise const.HarnessError(
+                    err_msg or f"Workspace '{self.env_id}' lease conflict (409).",
+                    err_code or "LEASE_CONFLICT",
+                    409,
+                    clean_details,
+                ) from None
+            if isinstance(status_code, int) and status_code >= 400:
+                default_code = (
+                    "BAD_REQUEST"
+                    if status_code == 400
+                    else ("NOT_FOUND" if status_code == 404 else f"HTTP_{status_code}")
+                )
+                raise const.HarnessError(
+                    err_msg or f"CDP WebSocket handshake rejected (HTTP {status_code}): {msg}",
+                    err_code or default_code,
+                    status_code,
+                    clean_details,
+                ) from None
+            raise ConnectionError(f"CDP WebSocket connect failed: {msg}") from None
+
+        self._reader_task = asyncio.create_task(self._reader_loop())
+        await self._bootstrap_targets()
+
+    async def close(self) -> None:
+        ws = self._ws
+        self._ws = None
+        if self._reader_task is not None:
+            self._reader_task.cancel()
+            try:
+                await self._reader_task
+            except (asyncio.CancelledError, Exception):
+                pass
+            self._reader_task = None
+        if ws is not None:
+            try:
+                await ws.close()
+            except Exception:
+                pass
+        for fut in list(self._pending.values()):
+            if not fut.done():
+                fut.set_exception(ConnectionError("CDP session closed"))
+        self._pending.clear()
+
+    async def _reader_loop(self) -> None:
+        try:
+            async for raw_msg in self._ws:
+                if isinstance(raw_msg, bytes):
+                    raw_msg = raw_msg.decode("utf-8", errors="replace")
+                try:
+                    pkt = json.loads(raw_msg)
+                except Exception:
+                    continue
+                if not isinstance(pkt, dict):
+                    continue
+                msg_id = pkt.get("id")
+                if msg_id is not None:
+                    fut = self._pending.pop(int(msg_id), None)
+                    if fut is not None and not fut.done():
+                        fut.set_result(pkt)
+                else:
+                    self._handle_event(pkt)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            code: int | None = None
+            reason = ""
+            rcvd = getattr(exc, "rcvd", None)
+            if rcvd is not None:
+                code = getattr(rcvd, "code", None)
+                reason = getattr(rcvd, "reason", "") or ""
+            else:
+                if not (ws_exc is not None and isinstance(exc, getattr(ws_exc, "ConnectionClosed", ()))):
+                    code = getattr(exc, "code", None)
+                    reason = getattr(exc, "reason", "") or ""
+            if code is None and getattr(self._ws, "close_code", None) is not None:
+                code = self._ws.close_code
+                reason = getattr(self._ws, "close_reason", "") or reason
+            if not reason:
+                reason = str(exc)
+            self._closed_code = int(code) if isinstance(code, int) else None
+            self._closed_reason = cfg.redact_secrets(reason, self.gw)
+        finally:
+            if self._ws is not None and getattr(self._ws, "close_code", None) is not None:
+                if self._closed_code is None:
+                    self._closed_code = self._ws.close_code
+                if not self._closed_reason:
+                    self._closed_reason = cfg.redact_secrets(getattr(self._ws, "close_reason", ""), self.gw)
+            err = self._build_disconnect_error()
+            for fut in list(self._pending.values()):
+                if not fut.done():
+                    fut.set_exception(err)
+            self._pending.clear()
+
+    def _build_disconnect_error(self) -> Exception:
+        if self._closed_code == 4423 or "HANDOFF" in self._closed_reason.upper():
+            return const.HarnessError(
+                f"Workspace '{self.env_id}' entered human handoff; automated access is paused (4423).",
+                error_code="ENV_HANDOFF_PENDING",
+                status=423,
+            )
+        if self._closed_code == 4403 or "FORBIDDEN" in self._closed_reason.upper():
+            return const.HarnessError(
+                f"Workspace '{self.env_id}' authorization was revoked (4403).",
+                error_code="FORBIDDEN",
+                status=403,
+            )
+        if self._closed_code == 4409 or "LEASE_EXPIRED" in self._closed_reason.upper():
+            return const.HarnessError(
+                f"Workspace '{self.env_id}' lease expired (4409).",
+                error_code="LEASE_EXPIRED",
+                status=409,
+            )
+        return ConnectionError(f"CDP WebSocket closed (code={self._closed_code}, reason={self._closed_reason})")
+
+    def _handle_event(self, pkt: dict[str, Any]) -> None:
+        method = str(pkt.get("method") or "")
+        params = pkt.get("params") if isinstance(pkt.get("params"), dict) else {}
+        sid = str(pkt.get("sessionId") or "")
+        now = time.monotonic()
+
+        if method in ("Target.targetCreated", "Target.targetInfoChanged"):
+            tinfo = params.get("targetInfo")
+            if isinstance(tinfo, dict):
+                tid = str(tinfo.get("targetId") or "")
+                ttype = str(tinfo.get("type") or "")
+                url = str(tinfo.get("url") or "")
+                if tid and ttype == "page" and not url.startswith("devtools://"):
+                    is_new = tid not in self.known_pages
+                    self.known_pages[tid] = tinfo
+                    if tid == self.active_target_id:
+                        prev_u_base = (self.active_url or "").split("#", 1)[0]
+                        next_u = url or self.active_url
+                        next_u_base = (next_u or "").split("#", 1)[0]
+                        self.active_url = next_u
+                        self.active_title = str(tinfo.get("title") or self.active_title)
+                        if prev_u_base and next_u_base and next_u_base != prev_u_base:
+                            self.clear_compliance_state()
+                    if method == "Target.targetCreated" and is_new and self.active_target_id:
+                        opener = str(tinfo.get("openerId") or "")
+                        in_window = now <= self._action_window_until_mono
+                        if opener == self.active_target_id or (in_window and not url.startswith("chrome://newtab")):
+                            if tid not in self.new_popup_queue:
+                                self.new_popup_queue.append(tid)
+                                self.agent_opened_targets.add(tid)
+
+        elif method == "Target.targetDestroyed":
+            tid = str(params.get("targetId") or "")
+            self.known_pages.pop(tid, None)
+            self.agent_opened_targets.discard(tid)
+            old_sid = self._target_to_session.pop(tid, "")
+            if old_sid:
+                self._session_to_target.pop(old_sid, None)
+            if tid and tid == self.active_target_id:
+                self.active_target_id = ""
+                if not old_sid or old_sid == self.active_session_id:
+                    self.active_session_id = ""
+                self.active_url = ""
+                self.active_title = ""
+                self.active_loader_id = ""
+                self.inflight_requests.clear()
+                self.open_dialogs.clear()
+                self.clear_compliance_state()
+
+        elif method == "Target.attachedToTarget":
+            asid = str(params.get("sessionId") or "")
+            tinfo = params.get("targetInfo") if isinstance(params.get("targetInfo"), dict) else {}
+            tid = str(tinfo.get("targetId") or "")
+            if asid and tid:
+                self._session_to_target[asid] = tid
+                self._target_to_session[tid] = asid
+
+        elif method == "Target.detachedFromTarget":
+            dsid = str(params.get("sessionId") or "")
+            tid = self._session_to_target.pop(dsid, "")
+            if tid and self._target_to_session.get(tid) == dsid:
+                self._target_to_session.pop(tid, None)
+            # Only clear active page handles if the detached session is the active top-level page session (ignore OOPIF child detach)
+            if dsid and dsid == self.active_session_id:
+                self.active_session_id = ""
+                if not tid or tid == self.active_target_id:
+                    self.active_target_id = ""
+                self.inflight_requests.clear()
+                self.open_dialogs.clear()
+                self.clear_compliance_state()
+
+        elif sid and sid == self.active_session_id:
+            if method == "Network.requestWillBeSent":
+                rtype = str(params.get("type") or "")
+                if rtype in ("Document", "XHR", "Fetch"):
+                    rid = str(params.get("requestId") or "")
+                    if rid:
+                        self.inflight_requests.add(rid)
+                        self.last_net_activity_mono = now
+            elif method in ("Network.loadingFinished", "Network.loadingFailed"):
+                rid = str(params.get("requestId") or "")
+                if rid in self.inflight_requests:
+                    self.inflight_requests.discard(rid)
+                    self.last_net_activity_mono = now
+            elif method == "Page.frameScheduledNavigation":
+                self.last_nav_mono = now
+            elif method == "Page.frameNavigated":
+                frame = params.get("frame") if isinstance(params.get("frame"), dict) else {}
+                if not frame.get("parentId"):
+                    self.active_url = str(frame.get("url") or self.active_url)
+                    self.active_loader_id = str(frame.get("loaderId") or self.active_loader_id)
+                    self.last_nav_mono = now
+                    self.clear_compliance_state()
+            elif method == "Page.loadEventFired":
+                self.last_load_fired_mono = now
+            elif method == "Page.javascriptDialogOpening":
+                self.open_dialogs.append({
+                    "type": str(params.get("type") or "alert"),
+                    "message": str(params.get("message") or "")[:200],
+                })
+
+    async def send(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        session_id: str | None = None,
+        timeout: float = 15.0,
+    ) -> dict[str, Any]:
+        # Strict client-side positive allowlist: never allow V8 runtime/debugger, script injection, or focus-steal!
+        domain = method.split(".", 1)[0]
+        if (
+            domain not in self._ALLOWED_DOMAINS
+            or "ScriptToEvaluate" in method
+            or method == "Target.activateTarget"
+            or method == "DOM.setOuterHTML"
+        ):
+            raise const.HarnessError(f"CDP method '{method}' is prohibited by harness integrity policy.", "FORBIDDEN_CDP_METHOD")
+
+        if self.mode == "readonly":
+            if method not in const.READONLY_WS_ALLOWED_METHODS:
+                raise const.HarnessError(f"CDP method '{method}' is not permitted in readonly mode.", "READONLY_RESTRICTED")
+            if method == "Target.setAutoAttach" and (params or {}).get("waitForDebuggerOnStart"):
+                raise const.HarnessError("waitForDebuggerOnStart=True is forbidden.", "READONLY_RESTRICTED")
+
+        if not self.is_open:
+            raise self._build_disconnect_error()
+
+        req_id = self._next_id
+        self._next_id += 1
+        pkt: dict[str, Any] = {"id": req_id, "method": method}
+        if params:
+            pkt["params"] = params
+        if session_id:
+            pkt["sessionId"] = session_id
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future = loop.create_future()
+        self._pending[req_id] = fut
+        try:
+            await self._ws.send(json.dumps(pkt, ensure_ascii=False))
+            resp = await asyncio.wait_for(fut, timeout=timeout)
+        except asyncio.TimeoutError:
+            self._pending.pop(req_id, None)
+            raise TimeoutError(f"CDP command '{method}' timed out after {timeout:.1f}s") from None
+        except Exception:
+            self._pending.pop(req_id, None)
+            raise
+
+        if "error" in resp:
+            err_obj = resp["error"] if isinstance(resp["error"], dict) else {"message": str(resp["error"])}
+            code = int(err_obj.get("code") or -32000)
+            msg = str(err_obj.get("message") or "CDP Error")
+            raise const.HarnessError(f"CDP {method} error ({code}): {msg}", error_code="CDP_ERROR", details={"cdp_code": code})
+        res = resp.get("result")
+        return res if isinstance(res, dict) else {}
+
+    async def _bootstrap_targets(self) -> None:
+        if self.mode == "exclusive":
+            try:
+                await self.send("Target.setDiscoverTargets", {"discover": True}, timeout=5.0)
+            except Exception:
+                pass
+        res = await self.send("Target.getTargets", timeout=8.0)
+        infos = res.get("targetInfos") if isinstance(res.get("targetInfos"), list) else []
+        pages: list[dict[str, Any]] = []
+        for t in infos:
+            if not isinstance(t, dict):
+                continue
+            tid = str(t.get("targetId") or "")
+            ttype = str(t.get("type") or "")
+            url = str(t.get("url") or "")
+            if tid and ttype == "page" and not url.startswith("devtools://") and "127.0.0.1:9300" not in url:
+                self.known_pages[tid] = t
+                pages.append(t)
+        if not pages:
+            for t in infos:
+                if isinstance(t, dict) and t.get("type") == "page" and t.get("targetId"):
+                    tid = str(t["targetId"])
+                    self.known_pages[tid] = t
+                    pages.append(t)
+        if not pages:
+            if self.mode == "exclusive":
+                created = await self.send("Target.createTarget", {"url": "about:blank"}, timeout=8.0)
+                new_tid = str(created.get("targetId") or "")
+                if new_tid:
+                    self.known_pages[new_tid] = {"targetId": new_tid, "type": "page", "url": "about:blank", "title": ""}
+                    await self.attach_page(new_tid)
+                    return
+            raise const.HarnessError(f"No inspectable page targets found in workspace '{self.env_id}'.", "NO_PAGE_TARGET")
+
+        chosen = pages[0]
+        for p in pages:
+            u = str(p.get("url") or "")
+            if u and u not in ("about:blank", "chrome://newtab/"):
+                chosen = p
+                break
+        await self.attach_page(str(chosen["targetId"]))
+
+    async def attach_page(self, target_id: str, *, auto_followed_from_idx: int | None = None) -> None:
+        """Switch active CDP sessionId to target_id WITHOUT calling Target.activateTarget."""
+        prev_sid = self.active_session_id
+        att = await self.send(
+            "Target.attachToTarget",
+            {"targetId": target_id, "flatten": True},
+            timeout=8.0,
+        )
+        sid = str(att.get("sessionId") or "")
+        if not sid:
+            raise const.HarnessError(f"Failed to attach to page target {target_id}.", "ATTACH_FAILED")
+
+        self.active_target_id = target_id
+        self.active_session_id = sid
+        self._target_to_session[target_id] = sid
+        self._session_to_target[sid] = target_id
+        self.auto_followed_from = auto_followed_from_idx
+        self.inflight_requests.clear()
+        self.open_dialogs.clear()
+        self.clear_compliance_state()
+        self.shot_css_w = float(self.css_w)
+        self.shot_css_h = float(self.css_h)
+
+        # Detach previous session ONLY after updating active_session_id and only when prev_sid != sid
+        if prev_sid and prev_sid != sid:
+            old_tid = self._session_to_target.pop(prev_sid, "")
+            if old_tid and self._target_to_session.get(old_tid) == prev_sid:
+                self._target_to_session.pop(old_tid, None)
+            try:
+                await self.send("Target.detachFromTarget", {"sessionId": prev_sid}, timeout=3.0)
+            except Exception:
+                pass
+
+        tinfo = self.known_pages.get(target_id) or {}
+        self.active_url = str(tinfo.get("url") or "")
+        self.active_title = str(tinfo.get("title") or "")
+
+        init_tasks = [
+            self.send("Page.enable", session_id=sid, timeout=6.0),
+            self.send("DOM.enable", session_id=sid, timeout=6.0),
+            self.send(
+                "Target.setAutoAttach",
+                {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True},
+                session_id=sid,
+                timeout=6.0,
+            ),
+        ]
+        if self.mode == "exclusive":
+            init_tasks.append(self.send("Network.enable", {"maxPostDataSize": 0}, session_id=sid, timeout=6.0))
+        await asyncio.gather(*init_tasks, return_exceptions=True)
+
+        try:
+            ft = await self.send("Page.getFrameTree", session_id=sid, timeout=5.0)
+            frame = (ft.get("frameTree") or {}).get("frame") or {}
+            if frame.get("url"):
+                self.active_url = str(frame["url"])
+            if frame.get("id"):
+                self.active_loader_id = str(frame.get("loaderId") or "")
+        except Exception:
+            pass
+
+    async def refresh_tab_list(self) -> tuple[list[dict[str, Any]], int]:
+        try:
+            res = await self.send("Target.getTargets", timeout=5.0)
+            infos = res.get("targetInfos") if isinstance(res.get("targetInfos"), list) else []
+            fresh_pages: dict[str, dict[str, Any]] = {}
+            ordered: list[dict[str, Any]] = []
+            for t in infos:
+                if not isinstance(t, dict):
+                    continue
+                tid = str(t.get("targetId") or "")
+                ttype = str(t.get("type") or "")
+                url = str(t.get("url") or "")
+                if tid and ttype == "page" and not url.startswith("devtools://"):
+                    fresh_pages[tid] = t
+                    ordered.append(t)
+            self.known_pages = fresh_pages
+            active_idx = 1
+            for idx, p in enumerate(ordered, start=1):
+                if p.get("targetId") == self.active_target_id:
+                    active_idx = idx
+                    self.active_url = str(p.get("url") or self.active_url)
+                    self.active_title = str(p.get("title") or self.active_title)
+                    break
+            return ordered, active_idx
+        except Exception:
+            pages = list(self.known_pages.values())
+            return pages, 1
+
+    async def ensure_active_page(self) -> None:
+        """Ensure active_target_id and active_session_id refer to a live page target."""
+        tabs, _ = await self.refresh_tab_list()
+        if (
+            self.active_target_id
+            and self.active_session_id
+            and self.active_target_id in self.known_pages
+        ):
+            return
+        usable = [
+            p
+            for p in tabs
+            if p.get("targetId")
+            and not str(p.get("url") or "").startswith("devtools://")
+            and "127.0.0.1:9300" not in str(p.get("url") or "")
+        ]
+        if not usable:
+            usable = [p for p in tabs if p.get("targetId")]
+        if usable:
+            chosen = usable[0]
+            for p in usable:
+                u = str(p.get("url") or "")
+                if u and u not in ("about:blank", "chrome://newtab/"):
+                    chosen = p
+                    break
+            await self.attach_page(str(chosen["targetId"]))
+            return
+        if self.mode == "exclusive":
+            created = await self.send("Target.createTarget", {"url": "about:blank"}, timeout=8.0)
+            new_tid = str(created.get("targetId") or "")
+            if new_tid:
+                self.known_pages[new_tid] = {"targetId": new_tid, "type": "page", "url": "about:blank", "title": ""}
+                await self.attach_page(new_tid)
+                return
+        raise const.HarnessError(f"No inspectable page targets found in workspace '{self.env_id}'.", "NO_PAGE_TARGET")
+
+    async def check_and_follow_popup(self) -> bool:
+        """If a click/Enter spawned a new page target, follow its sessionId without stealing X11 focus."""
+        while self.new_popup_queue:
+            new_tid = self.new_popup_queue.pop(0)
+            if new_tid in self.known_pages and new_tid != self.active_target_id:
+                _, prev_idx = await self.refresh_tab_list()
+                if self.active_target_id:
+                    self.opener_stack.append(self.active_target_id)
+                await self.attach_page(new_tid, auto_followed_from_idx=prev_idx)
+                return True
+        return False
+
+    async def micro_settle(self, *, base_wait_ms: int = 100, max_settle_ms: int = 2500) -> bool:
+        """Event-driven micro-settle (80~2500ms) with popup auto-follow and network-quiet hold."""
+        start = time.monotonic()
+        deadline = start + (max(80, min(5000, max_settle_ms)) / 1000.0)
+        init_wait = max(0.080, min(0.500, base_wait_ms / 1000.0))
+        await asyncio.sleep(init_wait)
+
+        followed = await self.check_and_follow_popup()
+        if followed:
+            await asyncio.sleep(0.18)
+
+        had_activity = (
+            bool(self.inflight_requests)
+            or self.last_nav_mono >= start - 0.05
+            or self.last_net_activity_mono >= start - 0.05
+            or followed
+        )
+        if not had_activity:
+            return followed
+
+        quiet_since: float | None = None
+        while time.monotonic() < deadline:
+            if await self.check_and_follow_popup():
+                followed = True
+                quiet_since = None
+            if self.open_dialogs:
+                break
+            now = time.monotonic()
+            nav_recent = (now - self.last_nav_mono) < 0.22 and self.last_load_fired_mono < self.last_nav_mono
+            if not self.inflight_requests and not nav_recent:
+                if quiet_since is None:
+                    quiet_since = now
+                elif (now - quiet_since) >= 0.15:
+                    break
+            else:
+                quiet_since = None
+            await asyncio.sleep(0.05)
+
+        return followed

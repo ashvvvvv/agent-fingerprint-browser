@@ -1,0 +1,64 @@
+# Background 1: Light slate panel bar
+rounded = 0
+border_width = 1
+border_sides = T
+background_color = #fafafa 100
+border_color = #e4e4e7 100
+
+# Background 2: Workspace console button
+rounded = 5
+border_width = 1
+border_sides = TBLR
+background_color = #18181b 100
+border_color = #18181b 100
+
+# Background 3: Inactive taskbar window card
+rounded = 6
+border_width = 1
+border_sides = TBLR
+background_color = #f4f4f5 100
+border_color = #e4e4e7 100
+
+# Background 4: Active taskbar window card
+rounded = 6
+border_width = 1
+border_sides = TBLR
+background_color = #ffffff 100
+border_color = #d4d4d8 100
+
+panel_items = ETSC
+panel_size = 100% 40
+panel_margin = 0 0
+panel_padding = 8 4 8
+panel_background_id = 1
+panel_position = bottom center horizontal
+panel_layer = top
+panel_monitor = all
+strut_policy = follow_size
+
+execp = new
+execp_command = curl -sf --max-time 1 -K /run/fp-curl-internal.cfg http://127.0.0.1:9300/api/taskbar || echo " 浏览环境 "
+execp_interval = 3
+execp_continuous = 0
+execp_has_icon = 0
+execp_cache_icon = 0
+execp_padding = 11 4
+execp_background_id = 2
+execp_font = Noto Sans CJK SC Bold 10
+execp_font_color = #ffffff 100
+execp_lclick_command = /usr/local/bin/open-fp-panel
+
+taskbar_mode = single_desktop
+taskbar_padding = 4 2 6
+task_text = 1
+task_icon = 1
+task_maximum_size = 250 32
+task_padding = 8 3 6
+task_background_id = 3
+task_active_background_id = 4
+task_font = Noto Sans CJK SC 10
+task_font_color = #475569 100
+task_active_font_color = #0f172a 100
+time1_format = %H:%M
+time1_font = Liberation Sans Bold 10
+clock_font_color = #1e293b 100

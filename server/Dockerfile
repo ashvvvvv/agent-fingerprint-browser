@@ -33,31 +33,43 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Stage 2: Runtime image (Steps 1-8 cached!)
 FROM debian:trixie-slim
-ARG FP_URL=https://github.com/adryfish/fingerprint-chromium/releases/download/150.0.7871.186/ungoogled-chromium-150.0.7871.186-1-x86_64_linux.tar.xz
+ARG FP_BROWSER_ENGINE=apostate-chromium
+ARG FP_URL=https://github.com/heretic-tech/apostate/releases/download/v0.5.1/apostate-155.0.8059.31-linux-x64.tar.zst
+ARG FP_SHA256=351955271b7ba1aed314bf14c2d64f6bd59bfdcb5c4a1541c9c921c570ff97bb
 ENV DEBIAN_FRONTEND=noninteractive
+ENV FP_BROWSER_ENGINE=${FP_BROWSER_ENGINE}
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl xz-utils openssl \
+    ca-certificates curl xz-utils zstd openssl \
     xrdp xserver-xorg-core xorgxrdp \
     libx264-164 libturbojpeg0 libopus0 libpam0g \
     tigervnc-scraping-server tigervnc-common tigervnc-tools novnc python3-websockify \
     x11-utils x11-xserver-utils xauth dbus-x11 \
     openbox tint2 xdotool xclip xsel \
-    libnss3 libxss1 libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libcups2t64 libdrm2 \
+    libnss3 libxss1 libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcups2t64 libdrm2 \
     libgbm1 libgl1 libgl1-mesa-dri libegl1 libgles2 libvulkan1 \
     libpango-1.0-0 libcairo2 libxcomposite1 libxdamage1 libxrandr2 \
     libxkbcommon0 libgtk-3-0t64 \
-    fonts-liberation fonts-dejavu-core \
+    fonts-liberation fonts-dejavu-core fonts-cantarell \
     fonts-crosextra-carlito fonts-crosextra-caladea \
     fonts-open-sans fonts-inter fonts-inconsolata \
     fonts-noto-cjk fonts-noto-color-emoji \
     && fc-cache -f \
     && rm -rf /var/lib/apt/lists/*
 
-RUN mkdir -p /opt/fp-chromium && cd /opt/fp-chromium \
-    && curl -sfL --retry 3 -o fp.tar.xz "$FP_URL" \
-    && tar -xJf fp.tar.xz --strip-components=1 \
-    && rm fp.tar.xz
+RUN set -eux \
+    && mkdir -p /opt/fp-chromium && cd /opt/fp-chromium \
+    && curl -sfL --retry 3 -o fp.archive "$FP_URL" \
+    && if [ -n "$FP_SHA256" ]; then echo "${FP_SHA256}  fp.archive" | sha256sum -c -; fi \
+    && case "$FP_URL" in \
+         *.tar.zst|*.tzst) tar --zstd -xf fp.archive --strip-components=1 ;; \
+         *.tar.xz|*.txz)   tar -xJf fp.archive --strip-components=1 ;; \
+         *.tar.gz|*.tgz)   tar -xzf fp.archive --strip-components=1 ;; \
+         *)                tar -xf fp.archive --strip-components=1 ;; \
+       esac \
+    && rm -rf fp.archive /opt/fp-chromium/WidevineCdm \
+    && test -x /opt/fp-chromium/chrome \
+    && useradd -m -s /bin/sh fpbrowser
 
 COPY --from=xrdp-builder /tmp/xrdp-install/ /
 RUN rm -f /etc/xrdp/cert.pem /etc/xrdp/key.pem && ldconfig
@@ -97,6 +109,8 @@ COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY fp_manager.py /usr/local/bin/fp_manager.py
 COPY fp_manager_pkg /usr/local/bin/fp_manager_pkg
 COPY fp_decor.py /usr/local/bin/fp_decor.py
-RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/fp_manager.py /usr/local/bin/fp_decor.py
+COPY novnc_assets /opt/fp-assets/novnc
+COPY desktop_assets /opt/fp-assets/desktop
+RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/fp_manager.py /usr/local/bin/fp_decor.py /opt/fp-assets/novnc/patch_vnc_html.py
 EXPOSE 3389 6080 9222 9224 9300
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

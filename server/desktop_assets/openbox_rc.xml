@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc" xmlns:xi="http://www.w3.org/2001/XInclude">
+  <theme><name>MinimalLight</name></theme>
+  <desktops><number>1</number></desktops>
+  <focus><focusNew>no</focusNew></focus>
+  <menu><file>menu.xml</file></menu>
+  <keyboard>
+    <keybind key="C-A-m">
+      <action name="Execute"><command>/usr/local/bin/open-fp-panel</command></action>
+    </keybind>
+  </keyboard>
+  <applications>
+    <application class="*">
+      <decor>yes</decor>
+      <focus>no</focus>
+    </application>
+    <application class="fp-manager-ui">
+      <decor>yes</decor>
+      <maximized>no</maximized>
+      <layer>above</layer>
+      <size><width>1260</width><height>800</height></size>
+      <position force="yes"><x>center</x><y>center</y></position>
+      <focus>yes</focus>
+    </application>
+  </applications>
+</openbox_config>

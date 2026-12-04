@@ -1,4 +1,4 @@
-"""Pluggable Chromium browser engine adapter interface and default Adryfish Chromium 150 implementation."""
+"""Pluggable Chromium browser engine adapters (default Apostate Chromium 155 + legacy Adryfish 150)."""
 
 from __future__ import annotations
 
@@ -6,12 +6,120 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import subprocess
 from typing import Any
 import urllib.error
 import urllib.parse
 
+try:
+    import pwd  # type: ignore[import-not-found]
+except ImportError:
+    pwd = None  # type: ignore[assignment]
+
 from . import config as cfg
 from . import fingerprint_env
+
+_SANDBOX_AUTO_CACHE: dict[str, bool] = {}
+
+
+def resolve_browser_user() -> tuple[str | None, str | None, str | None]:
+    """Resolve optional dedicated non-root Linux user for Chromium processes (enables WebGPU & UID isolation)."""
+    if pwd is None or os.name == "nt" or not hasattr(os, "geteuid"):
+        return None, None, None
+    try:
+        if os.geteuid() != 0:
+            return None, None, None
+    except OSError:
+        return None, None, None
+    want = (os.environ.get("FP_BROWSER_USER") or cfg.FP_BROWSER_USER or "").strip()
+    if not want or want == "root":
+        return None, None, None
+    try:
+        pw = pwd.getpwnam(want)
+    except KeyError:
+        return None, None, None
+    return pw.pw_name, str(pw.pw_gid), pw.pw_dir
+
+
+def _probe_userns_sandbox(browser_user: str | None) -> bool:
+    """Return True if unprivileged user namespaces are usable for Chromium's real sandbox."""
+    if os.name == "nt":
+        return False
+    cache_key = browser_user or "__self__"
+    if cache_key in _SANDBOX_AUTO_CACHE:
+        return _SANDBOX_AUTO_CACHE[cache_key]
+
+    usable = False
+    try:
+        aa_flag = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+        if aa_flag.is_file() and aa_flag.read_text(encoding="utf-8").strip() == "1":
+            _SANDBOX_AUTO_CACHE[cache_key] = False
+            return False
+    except OSError:
+        pass
+
+    try:
+        kw: dict[str, Any] = {
+            "capture_output": True,
+            "timeout": 2.0,
+            "env": cfg._scrubbed_child_env(),
+        }
+        if browser_user and pwd is not None and hasattr(os, "geteuid") and os.geteuid() == 0:
+            pw = pwd.getpwnam(browser_user)
+            kw["user"] = pw.pw_uid
+            kw["group"] = pw.pw_gid
+        res = subprocess.run(["unshare", "-Ur", "true"], **kw)
+        usable = res.returncode == 0
+    except Exception:
+        usable = False
+
+    _SANDBOX_AUTO_CACHE[cache_key] = usable
+    return usable
+
+
+def should_use_sandbox(browser_user: str | None) -> bool:
+    """Determine whether Chromium should launch with its real sandbox (omitting --no-sandbox)."""
+    if os.name == "nt":
+        return False
+    if browser_user is None and hasattr(os, "geteuid"):
+        try:
+            if os.geteuid() == 0:
+                return False
+        except OSError:
+            return False
+    mode = (os.environ.get("FP_USE_SANDBOX") or cfg.FP_USE_SANDBOX or "auto").strip().lower()
+    if mode in ("0", "false", "no", "off"):
+        return False
+    if mode in ("1", "true", "yes", "on"):
+        return True
+    return _probe_userns_sandbox(browser_user)
+
+
+def ensure_dir_owned_by_browser_user(user_data_dir: Path, browser_user: str | None) -> None:
+    """Ensure workspace files touched by root manager are writable by the dedicated browser user."""
+    if not browser_user or pwd is None or os.name == "nt" or not hasattr(os, "geteuid"):
+        return
+    try:
+        if os.geteuid() != 0:
+            return
+        pw = pwd.getpwnam(browser_user)
+        uid, gid = pw.pw_uid, pw.pw_gid
+    except (KeyError, OSError):
+        return
+
+    targets = (
+        user_data_dir,
+        user_data_dir / "Default",
+        user_data_dir / "Default" / "Preferences",
+        user_data_dir / "Local State",
+        user_data_dir / "apostate",
+    )
+    for target in targets:
+        try:
+            if target.exists() and not target.is_symlink():
+                os.chown(target, uid, gid)
+        except OSError:
+            pass
 
 
 @dataclass(frozen=True)
@@ -25,6 +133,8 @@ class BrowserLaunchSpec:
     eff_window_size: str
     eff_media_mode: str
     runtime_metadata: dict[str, Any] = field(default_factory=dict)
+    user: str | None = None
+    group: str | None = None
 
 
 class BrowserEngineAdapter:
@@ -33,6 +143,8 @@ class BrowserEngineAdapter:
     engine_id: str = "chromium-base"
     window_wm_classes: tuple[bytes, ...] = (b"chromium-browser", b"chrome")
     startup_url: str = "about:blank"
+    webrtc_policy_flag: str = "--webrtc-ip-handling-policy=disable_non_proxied_udp"
+    use_platform_fontconfig: bool = True
 
     @staticmethod
     def prepare_chromium_profile_dir(user_data_dir: Path, prof: dict | None = None) -> None:
@@ -104,6 +216,9 @@ class BrowserEngineAdapter:
         except Exception as exc:
             cfg.log(f"Local State 主题写入跳过 ({local_state_file}): {exc}")
 
+        browser_user, _, _ = resolve_browser_user()
+        ensure_dir_owned_by_browser_user(user_data_dir, browser_user)
+
     def prepare_profile_dir(self, user_data_dir: Path, prof: dict | None = None) -> None:
         self.prepare_chromium_profile_dir(user_data_dir, prof)
 
@@ -115,11 +230,13 @@ class BrowserEngineAdapter:
         eff_media_mode: str,
         disp_geom: dict,
         relay_port: int | None,
+        use_sandbox: bool = False,
     ) -> list[str]:
-        args = [
-            "--hide-crash-restore-bubble",
-            "--no-sandbox",
-            "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+        args = ["--hide-crash-restore-bubble"]
+        if not use_sandbox:
+            args.append("--no-sandbox")
+        args.extend([
+            self.webrtc_policy_flag,
             "--enable-unsafe-swiftshader",
             "--use-gl=angle",
             f"--use-angle={cfg.GL_BACKEND}",
@@ -132,7 +249,7 @@ class BrowserEngineAdapter:
             f"--user-data-dir={prof_snap['user_data_dir']}",
             "--no-first-run",
             "--no-default-browser-check",
-        ]
+        ])
         if eff_media_mode == "fake":
             args.append("--use-fake-device-for-media-stream")
         if abs(eff_dpr - 1.0) > 1e-6:
@@ -151,19 +268,41 @@ class BrowserEngineAdapter:
     def build_fingerprint_args(self, prof_snap: dict) -> list[str]:
         raise NotImplementedError
 
-    def build_child_env(self, prof_snap: dict) -> dict[str, str]:
+    def build_child_env(
+        self,
+        prof_snap: dict,
+        *,
+        browser_user: str | None = None,
+        browser_home: str | None = None,
+    ) -> dict[str, str]:
         primary_lang = fingerprint_env.extract_primary_lang(prof_snap.get("lang"))
         locale_env_updates, remove_lc_all = fingerprint_env.build_child_locale_env(primary_lang)
-        fontconfig_path = fingerprint_env.ensure_platform_fontconfig(prof_snap.get("platform") or cfg.DEFAULT_PLATFORM)
-        child_env = cfg._scrubbed_child_env({
+        extra_env: dict[str, str] = {
             "DISPLAY": ":99",
             "TZ": prof_snap["timezone"],
-        })
+            "GOOGLE_API_KEY": "no",
+            "GOOGLE_DEFAULT_CLIENT_ID": "no",
+            "GOOGLE_DEFAULT_CLIENT_SECRET": "no",
+        }
+        if browser_user and browser_home:
+            extra_env.update({
+                "HOME": browser_home,
+                "USER": browser_user,
+                "LOGNAME": browser_user,
+                "XDG_RUNTIME_DIR": f"/tmp/runtime-{browser_user}",
+                "XDG_CONFIG_HOME": f"{browser_home}/.config",
+                "XDG_CACHE_HOME": f"{browser_home}/.cache",
+            })
+        child_env = cfg._scrubbed_child_env(extra_env)
         if remove_lc_all:
             child_env.pop("LC_ALL", None)
         child_env.update(locale_env_updates)
-        if fontconfig_path is not None:
-            child_env["FONTCONFIG_FILE"] = str(fontconfig_path)
+        if self.use_platform_fontconfig:
+            fontconfig_path = fingerprint_env.ensure_platform_fontconfig(prof_snap.get("platform") or cfg.DEFAULT_PLATFORM)
+            if fontconfig_path is not None:
+                child_env["FONTCONFIG_FILE"] = str(fontconfig_path)
+        else:
+            child_env.pop("FONTCONFIG_FILE", None)
         return child_env
 
     def build_launch_spec(self, prof_snap: dict, *, relay_port: int | None = None) -> BrowserLaunchSpec:
@@ -171,6 +310,8 @@ class BrowserEngineAdapter:
         eff_win_size = fingerprint_env.normalize_window_size(prof_snap.get("window_size"))
         eff_media_mode = fingerprint_env.normalize_media_device_mode(prof_snap.get("media_device_mode"))
         disp_geom = fingerprint_env.compute_effective_display(eff_dpr, eff_win_size)
+        browser_user, browser_group, browser_home = resolve_browser_user()
+        use_sandbox = should_use_sandbox(browser_user)
 
         common_args = self.build_common_chromium_args(
             prof_snap,
@@ -178,16 +319,20 @@ class BrowserEngineAdapter:
             eff_media_mode=eff_media_mode,
             disp_geom=disp_geom,
             relay_port=relay_port,
+            use_sandbox=use_sandbox,
         )
         fp_args = self.build_fingerprint_args(prof_snap)
-        args = common_args[:2] + fp_args + common_args[2:] + [self.startup_url]
+        prefix_len = 2 if (len(common_args) >= 2 and common_args[1] == "--no-sandbox") else 1
+        args = common_args[:prefix_len] + fp_args + common_args[prefix_len:] + [self.startup_url]
         return BrowserLaunchSpec(
             binary=cfg.CHROME_BIN,
             args=args,
-            env=self.build_child_env(prof_snap),
+            env=self.build_child_env(prof_snap, browser_user=browser_user, browser_home=browser_home),
             eff_dpr=eff_dpr,
             eff_window_size=eff_win_size,
             eff_media_mode=eff_media_mode,
+            user=browser_user,
+            group=browser_group,
         )
 
     def has_runtime_config_drifted(self, prof: dict, rt: Any) -> bool:
@@ -233,11 +378,92 @@ class BrowserEngineAdapter:
             return cfg._http_json_sync(f"http://127.0.0.1:{cdp_port}/json/new?{encoded}", method="GET", timeout=3.0)
 
 
+class ApostateChromiumEngine(BrowserEngineAdapter):
+    """Default adapter for heretic-tech/apostate (Chromium 155, native C++ device catalogue + edge noise)."""
+
+    engine_id: str = "apostate-chromium"
+    window_wm_classes: tuple[bytes, ...] = (b"chromium-browser", b"chrome", b"apostate")
+    webrtc_policy_flag: str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+    use_platform_fontconfig: bool = False
+
+    @staticmethod
+    def build_locale_switch_value(raw_lang: str | None) -> str:
+        """Preserve a single tag so Apostate uses Chrome's natural fallback list; keep multi-tag lists exact."""
+        raw_items = [item.strip() for item in str(raw_lang or "").split(",") if item.strip()]
+        if len(raw_items) <= 1:
+            return fingerprint_env.extract_primary_lang(raw_lang)
+        return fingerprint_env.build_accept_languages(raw_lang)
+
+    def build_fingerprint_args(self, prof_snap: dict) -> list[str]:
+        locale_val = self.build_locale_switch_value(prof_snap.get("lang"))
+        args = [
+            f"--fingerprint={prof_snap['seed']}",
+            f"--fingerprint-platform={prof_snap['platform']}",
+            f"--fingerprint-locale={locale_val}",
+            f"--fingerprint-timezone={prof_snap['timezone']}",
+        ]
+        noise_env = os.environ.get("FP_APOSTATE_NOISE")
+        noise_enabled = (
+            noise_env.strip().lower() not in ("0", "false", "no", "off")
+            if noise_env is not None
+            else cfg.FP_APOSTATE_NOISE
+        )
+        if noise_enabled:
+            args.append("--fingerprint-noise")
+        anchor = (os.environ.get("FP_APOSTATE_ANCHOR") or cfg.FP_APOSTATE_ANCHOR or "").strip()
+        if anchor:
+            args.append(f"--fingerprint-anchor={anchor}")
+        return args
+
+    def build_launch_spec(self, prof_snap: dict, *, relay_port: int | None = None) -> BrowserLaunchSpec:
+        eff_dpr = fingerprint_env.normalize_dpr(prof_snap.get("dpr"))
+        eff_win_size = fingerprint_env.normalize_window_size(prof_snap.get("window_size"))
+        eff_media_mode = fingerprint_env.normalize_media_device_mode(prof_snap.get("media_device_mode"))
+        disp_geom = fingerprint_env.compute_effective_display(eff_dpr, eff_win_size)
+        browser_user, browser_group, browser_home = resolve_browser_user()
+        use_sandbox = should_use_sandbox(browser_user)
+
+        common_args = self.build_common_chromium_args(
+            prof_snap,
+            eff_dpr=eff_dpr,
+            eff_media_mode=eff_media_mode,
+            disp_geom=disp_geom,
+            relay_port=relay_port,
+            use_sandbox=use_sandbox,
+        )
+        fp_args = self.build_fingerprint_args(prof_snap)
+
+        # Align Apostate's reported CSS screen dimensions with the virtual desktop so window.outerWidth <= screen.width
+        scr_parts = str(disp_geom.get("effective_screen") or "").split("x", 1)
+        if len(scr_parts) == 2 and scr_parts[0].isdigit() and scr_parts[1].isdigit():
+            fp_args.append(f"--fingerprint-screen-width={scr_parts[0]}")
+            fp_args.append(f"--fingerprint-screen-height={scr_parts[1]}")
+
+        if relay_port is not None:
+            fp_args.append("--fingerprint-webrtc-udp=block")
+
+        prefix_len = 2 if (len(common_args) >= 2 and common_args[1] == "--no-sandbox") else 1
+        args = common_args[:prefix_len] + fp_args + common_args[prefix_len:] + [self.startup_url]
+        return BrowserLaunchSpec(
+            binary=cfg.CHROME_BIN,
+            args=args,
+            env=self.build_child_env(prof_snap, browser_user=browser_user, browser_home=browser_home),
+            eff_dpr=eff_dpr,
+            eff_window_size=eff_win_size,
+            eff_media_mode=eff_media_mode,
+            runtime_metadata={"engine": self.engine_id},
+            user=browser_user,
+            group=browser_group,
+        )
+
+
 class AdryfishChromiumEngine(BrowserEngineAdapter):
-    """Default adapter for adryfish/fingerprint-chromium (Chromium 150)."""
+    """Optional legacy adapter for adryfish/fingerprint-chromium (Chromium 150)."""
 
     engine_id: str = "adryfish-chromium"
     window_wm_classes: tuple[bytes, ...] = (b"chromium-browser", b"chrome")
+    webrtc_policy_flag: str = "--webrtc-ip-handling-policy=disable_non_proxied_udp"
+    use_platform_fontconfig: bool = True
 
     def build_fingerprint_args(self, prof_snap: dict) -> list[str]:
         primary_lang = fingerprint_env.extract_primary_lang(prof_snap.get("lang"))
@@ -257,9 +483,18 @@ class AdryfishChromiumEngine(BrowserEngineAdapter):
         ]
 
 
-_DEFAULT_ENGINE = AdryfishChromiumEngine()
+_APOSTATE_ENGINE = ApostateChromiumEngine()
+_ADRYFISH_ENGINE = AdryfishChromiumEngine()
+_DEFAULT_ENGINE: BrowserEngineAdapter = _APOSTATE_ENGINE
+
+ENGINE_ALIASES: dict[str, str] = {
+    "apostate": _APOSTATE_ENGINE.engine_id,
+    "adryfish": _ADRYFISH_ENGINE.engine_id,
+}
+
 ENGINE_REGISTRY: dict[str, BrowserEngineAdapter] = {
-    _DEFAULT_ENGINE.engine_id: _DEFAULT_ENGINE,
+    _APOSTATE_ENGINE.engine_id: _APOSTATE_ENGINE,
+    _ADRYFISH_ENGINE.engine_id: _ADRYFISH_ENGINE,
 }
 
 
@@ -268,10 +503,11 @@ def register_browser_engine(adapter: BrowserEngineAdapter) -> None:
 
 
 def get_browser_engine(engine_id: str | None = None) -> BrowserEngineAdapter:
-    selected = (engine_id or os.environ.get("FP_BROWSER_ENGINE") or _DEFAULT_ENGINE.engine_id).strip()
+    raw = (engine_id or os.environ.get("FP_BROWSER_ENGINE") or cfg.FP_BROWSER_ENGINE or _DEFAULT_ENGINE.engine_id).strip()
+    selected = ENGINE_ALIASES.get(raw.lower(), raw)
     if selected in ENGINE_REGISTRY:
         return ENGINE_REGISTRY[selected]
-    raise ValueError(f"未知浏览器内核适配器: {selected}")
+    raise ValueError(f"未知浏览器内核适配器: {raw}")
 
 
 def _sanitize_profile_before_launch(user_data_dir: Path, prof: dict | None = None) -> None:

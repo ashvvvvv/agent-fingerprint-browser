@@ -231,12 +231,27 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp, cfg.PROFILES_FILE)
+            try:
+                os.chmod(cfg.PROFILES_FILE, 0o600)
+            except OSError:
+                pass
         except Exception:
             try:
                 tmp.unlink(missing_ok=True)
             except OSError:
                 pass
             raise
+
+    def _generate_distinct_seed(self) -> int:
+        """Generate a high-entropy seed whose low 12 bits do not collide with existing workspaces."""
+        used_low12 = {int(p.get("seed", 0)) & 0xFFF for p in self.state.get("profiles", [])}
+        used_seeds = {int(p.get("seed", 0)) for p in self.state.get("profiles", [])}
+        candidate = secrets.randbelow(899_999_999) + 100_000_000
+        for _ in range(64):
+            candidate = secrets.randbelow(899_999_999) + 100_000_000
+            if candidate not in used_seeds and (candidate & 0xFFF) not in used_low12:
+                return candidate
+        return candidate
 
     def _allocate_cdp_port(self) -> int:
         used = {int(p["cdp_port"]) for p in self.state.get("profiles", [])}
@@ -373,12 +388,19 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
             log_path.parent.mkdir(parents=True, exist_ok=True)
             log_fh = open(log_path, "w", encoding="utf-8", errors="replace")
             try:
+                exec_kwargs: dict = {
+                    "stdout": log_fh,
+                    "stderr": asyncio.subprocess.STDOUT,
+                    "env": launch_spec.env,
+                }
+                if launch_spec.user and os.name != "nt":
+                    exec_kwargs["user"] = launch_spec.user
+                    if launch_spec.group:
+                        exec_kwargs["group"] = int(launch_spec.group) if launch_spec.group.isdigit() else launch_spec.group
                 proc = await asyncio.create_subprocess_exec(
                     launch_spec.binary,
                     *launch_spec.args,
-                    stdout=log_fh,
-                    stderr=asyncio.subprocess.STDOUT,
-                    env=launch_spec.env,
+                    **exec_kwargs,
                 )
             finally:
                 log_fh.close()
@@ -720,6 +742,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
         scr_w, scr_h = fingerprint_env.get_desktop_screen_size()
         return {
             "agent_active_id": active_id or None,
+            "browser_engine": self.engine.engine_id,
             "handoff_head_id": head_id,
             "handoff_queue": h_queue,
             "public_gateway_url": cfg.PUBLIC_GATEWAY_URL,
@@ -796,7 +819,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
         if isinstance(seed_raw, bool):
             raise ValueError("Seed 必须为正整数")
         if seed_raw in (None, "", 0, "0"):
-            seed = secrets.randbelow(899_999_999) + 100_000_000
+            seed = self._generate_distinct_seed()
         else:
             try:
                 seed = int(seed_raw)
@@ -1142,13 +1165,15 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
             return
         while not self.shutting_down:
             try:
+                decor_env_extra: dict[str, str] = {"DISPLAY": ":99"}
+                if cfg.INTERNAL_TOKEN_FILE.is_file():
+                    decor_env_extra["FP_INTERNAL_TOKEN_FILE"] = str(cfg.INTERNAL_TOKEN_FILE)
+                else:
+                    decor_env_extra["MANAGER_INTERNAL_TOKEN"] = self.internal_token
                 self.decor_proc = await asyncio.create_subprocess_exec(
                     sys.executable,
                     cfg.DECOR_BIN,
-                    env=cfg._scrubbed_child_env({
-                        "DISPLAY": ":99",
-                        "MANAGER_INTERNAL_TOKEN": self.internal_token,
-                    }),
+                    env=cfg._scrubbed_child_env(decor_env_extra),
                 )
                 code = await self.decor_proc.wait()
                 if not self.shutting_down:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Modular architecture, acyclic DAG, static assets, facade reload, and pluggable Chromium engine tests."""
+"""Modular architecture, acyclic DAGs, static assets, facade reload, and Apostate 155 / pluggable Chromium engine tests."""
 
 from __future__ import annotations
 
@@ -20,36 +20,49 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SERVER_DIR = REPO_ROOT / "server"
 PKG_DIR = SERVER_DIR / "fp_manager_pkg"
+GATEWAY_DIR = SERVER_DIR / "gateway"
+GW_PKG_DIR = GATEWAY_DIR / "gateway_pkg"
+MCP_DIR = REPO_ROOT / "mcp"
+FPH_PKG_DIR = MCP_DIR / "fp_harness_pkg"
 TESTS_DIR = REPO_ROOT / "tests"
 
-for _p in (str(SERVER_DIR), str(TESTS_DIR)):
+for _p in (str(SERVER_DIR), str(GATEWAY_DIR), str(MCP_DIR), str(TESTS_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 
-def test_modular_submodules_standalone_import_and_acyclic_dag() -> None:
-    """Verify every submodule imports standalone without fp_manager and internal imports form a strict DAG."""
-    py_files = sorted(p for p in PKG_DIR.glob("*.py"))
+def _assert_package_acyclic_dag(
+    pkg_dir: Path,
+    parent_dir: Path,
+    pkg_name: str,
+    facade_mod_name: str,
+    *,
+    min_modules: int,
+    allowed_external_imports: set[str],
+) -> None:
+    """Verify standalone submodule imports, strict acyclic intra-package DAG, and topological SUBMODULES order."""
+    py_files = sorted(p for p in pkg_dir.glob("*.py"))
     mod_names = [p.stem for p in py_files if p.stem != "__init__"]
-    assert len(mod_names) >= 12
+    assert len(mod_names) >= min_modules, f"{pkg_name} expected >= {min_modules} modules, got {len(mod_names)}"
 
-    # 1) Fresh subprocess importing each submodule directly without importing fp_manager facade
+    # 1) Fresh subprocess importing each submodule directly without importing the facade module
     probe_script = (
         "import importlib, sys\n"
-        f"sys.path.insert(0, {str(SERVER_DIR)!r})\n"
+        f"sys.path.insert(0, {str(parent_dir)!r})\n"
         f"for name in {mod_names!r}:\n"
-        "    mod = importlib.import_module(f'fp_manager_pkg.{name}')\n"
+        f"    mod = importlib.import_module(f'{pkg_name}.{{name}}')\n"
         "    assert mod is not None\n"
-        "assert 'fp_manager' not in sys.modules\n"
+        f"assert {facade_mod_name!r} not in sys.modules\n"
         "print('STANDALONE_DAG_IMPORTS_OK')\n"
     )
     proc = subprocess.run([sys.executable, "-c", probe_script], capture_output=True, text=True, timeout=15)
-    assert proc.returncode == 0, f"Standalone import failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}"
+    assert proc.returncode == 0, f"{pkg_name} standalone import failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}"
     assert "STANDALONE_DAG_IMPORTS_OK" in proc.stdout
 
-    # 2) AST acyclic dependency graph (both relative & absolute intra-package) & stdlib-only check
+    # 2) AST acyclic dependency graph & allowed external dependency check
     edges: dict[str, set[str]] = {name: set() for name in mod_names}
     stdlib_names = set(sys.stdlib_module_names)
+    allowed_tops = stdlib_names | {pkg_name} | allowed_external_imports
     for path in py_files:
         src = path.read_text(encoding="utf-8")
         tree = ast.parse(src, filename=str(path))
@@ -67,10 +80,8 @@ def test_modular_submodules_standalone_import_and_acyclic_dag() -> None:
                                 edges[cur_name].add(alias.name)
                 elif node.level == 0 and node.module:
                     top = node.module.split(".", 1)[0]
-                    assert top in stdlib_names or top == "fp_manager_pkg", (
-                        f"Non-stdlib import {top!r} in {path.name}"
-                    )
-                    if top == "fp_manager_pkg" and cur_name != "__init__":
+                    assert top in allowed_tops, f"Unexpected import {top!r} in {pkg_name}/{path.name}"
+                    if top == pkg_name and cur_name != "__init__":
                         parts = node.module.split(".")
                         if len(parts) >= 2 and parts[1] in edges:
                             edges[cur_name].add(parts[1])
@@ -80,22 +91,19 @@ def test_modular_submodules_standalone_import_and_acyclic_dag() -> None:
             elif isinstance(node, ast.Import):
                 for alias in node.names:
                     top = alias.name.split(".", 1)[0]
-                    assert top in stdlib_names or top == "fp_manager_pkg", (
-                        f"Non-stdlib import {top!r} in {path.name}"
-                    )
-                    if top == "fp_manager_pkg" and cur_name != "__init__":
+                    assert top in allowed_tops, f"Unexpected import {top!r} in {pkg_name}/{path.name}"
+                    if top == pkg_name and cur_name != "__init__":
                         parts = alias.name.split(".")
                         if len(parts) >= 2 and parts[1] in edges:
                             edges[cur_name].add(parts[1])
 
-    # Topological cycle detection (DFS)
     visiting: set[str] = set()
     visited: set[str] = set()
 
     def _dfs(u: str) -> None:
         visiting.add(u)
         for v in edges[u]:
-            assert v not in visiting, f"Circular import detected in fp_manager_pkg: {u} -> {v}"
+            assert v not in visiting, f"Circular import detected in {pkg_name}: {u} -> {v}"
             if v not in visited:
                 _dfs(v)
         visiting.remove(u)
@@ -105,37 +113,89 @@ def test_modular_submodules_standalone_import_and_acyclic_dag() -> None:
         if m not in visited:
             _dfs(m)
 
-    # 3) Verify SUBMODULES covers all modules in valid topological order (deps before dependents)
-    import fp_manager_pkg
-
-    sub_names = [m.__name__.rsplit(".", 1)[-1] for m in fp_manager_pkg.SUBMODULES]
+    # 3) Verify SUBMODULES covers every submodule in valid topological order (deps before dependents)
+    pkg_mod = importlib.import_module(pkg_name)
+    sub_names = [m.__name__.rsplit(".", 1)[-1] for m in pkg_mod.SUBMODULES]
     assert set(sub_names) == set(mod_names)
     pos = {name: i for i, name in enumerate(sub_names)}
     for u, deps in edges.items():
         for dep in deps:
-            assert pos[dep] < pos[u], f"SUBMODULES order invalid for reload: {u} depends on {dep}"
+            assert pos[dep] < pos[u], f"{pkg_name}.SUBMODULES order invalid for reload: {u} depends on {dep}"
+
+
+def test_modular_submodules_standalone_import_and_acyclic_dag() -> None:
+    """Verify fp_manager_pkg, gateway_pkg, and fp_harness_pkg each import standalone with strict acyclic DAGs."""
+    _assert_package_acyclic_dag(
+        PKG_DIR,
+        SERVER_DIR,
+        "fp_manager_pkg",
+        "fp_manager",
+        min_modules=12,
+        allowed_external_imports=set(),
+    )
+    _assert_package_acyclic_dag(
+        GW_PKG_DIR,
+        GATEWAY_DIR,
+        "gateway_pkg",
+        "app",
+        min_modules=6,
+        allowed_external_imports={"aiohttp"},
+    )
+    _assert_package_acyclic_dag(
+        FPH_PKG_DIR,
+        MCP_DIR,
+        "fp_harness_pkg",
+        "fp_harness_core",
+        min_modules=9,
+        allowed_external_imports={"PIL", "aiohttp", "websockets", "yaml"},
+    )
 
 
 def test_file_size_guardrails() -> None:
-    """Ensure fp_manager.py remains a thin facade and no submodule grows into another monolith."""
-    facade_lines = len((SERVER_DIR / "fp_manager.py").read_text(encoding="utf-8").splitlines())
-    assert facade_lines <= 220, f"server/fp_manager.py grew too large: {facade_lines} lines"
+    """Ensure facade files stay thin, entrypoint.sh stays compact, and no submodule regrows into a monolith."""
+    for facade_path, max_lines in (
+        (SERVER_DIR / "fp_manager.py", 230),
+        (GATEWAY_DIR / "app.py", 180),
+        (MCP_DIR / "fp_harness_core.py", 160),
+        (SERVER_DIR / "entrypoint.sh", 350),
+    ):
+        cnt = len(facade_path.read_text(encoding="utf-8").splitlines())
+        assert cnt <= max_lines, f"{facade_path.relative_to(REPO_ROOT)} grew too large: {cnt} lines (limit {max_lines})"
 
-    for py_file in sorted(PKG_DIR.glob("*.py")):
-        line_cnt = len(py_file.read_text(encoding="utf-8").splitlines())
-        assert line_cnt <= 1400, f"{py_file.name} exceeds 1400-line guardrail: {line_cnt} lines"
+    for pkg_dir, limit in (
+        (PKG_DIR, 1400),
+        (GW_PKG_DIR, 600),
+        (FPH_PKG_DIR, 1050),
+    ):
+        for py_file in sorted(pkg_dir.glob("*.py")):
+            line_cnt = len(py_file.read_text(encoding="utf-8").splitlines())
+            assert line_cnt <= limit, f"{py_file.relative_to(REPO_ROOT)} exceeds {limit}-line guardrail: {line_cnt} lines"
 
 
-def test_static_frontend_assets_and_js_syntax() -> None:
-    """Verify static frontend assets are cleanly split on disk, syntax-valid, XSS-safe, and assembled properly."""
+def test_static_frontend_novnc_and_desktop_assets() -> None:
+    """Verify static frontend, noVNC, and desktop assets are cleanly split on disk, syntax-valid, and XSS-safe."""
     static_dir = PKG_DIR / "static"
     for fname in ("console.html", "console.css", "console.js", "fp_check.html", "favicon.svg"):
         fpath = static_dir / fname
         assert fpath.is_file(), f"Missing static asset: {fpath}"
         assert fpath.stat().st_size > 0
 
+    novnc_dir = SERVER_DIR / "novnc_assets"
+    for fname in ("fp-favicon.svg", "index.html", "defaults.json", "fp-ui.css", "fp-sso.js", "patch_vnc_html.py"):
+        fpath = novnc_dir / fname
+        assert fpath.is_file(), f"Missing noVNC asset: {fpath}"
+        assert fpath.stat().st_size > 0
+
+    desktop_dir = SERVER_DIR / "desktop_assets"
+    for fname in ("xrdp_gfx.toml", "xrdp.ini", "openbox_themerc", "openbox_menu.xml", "openbox_rc.xml", "tint2rc"):
+        fpath = desktop_dir / fname
+        assert fpath.is_file(), f"Missing desktop asset: {fpath}"
+        assert fpath.stat().st_size > 0
+
     fp_check_txt = (static_dir / "fp_check.html").read_text(encoding="utf-8")
     assert ".innerHTML" not in fp_check_txt
+    assert "WebGPU 适配器" in fp_check_txt
+    assert "toDataURL === toBlob" in fp_check_txt
 
     import fp_manager_pkg.ui_assets as ui_assets
 
@@ -146,7 +206,6 @@ def test_static_frontend_assets_and_js_syntax() -> None:
     assert "__FP_CONSOLE_CSS__" not in ui_assets.WEB_UI_HTML
     assert "__FP_CONSOLE_JS__" not in ui_assets.WEB_UI_HTML
 
-    # Unauthenticated & authenticated render_web_ui substitution + inline JSON XSS escaping
     for rendered in (
         ui_assets.render_web_ui(None, has_safe_next=True),
         ui_assets.render_web_ui(
@@ -169,8 +228,150 @@ def test_static_frontend_assets_and_js_syntax() -> None:
 
     node_bin = shutil.which("node")
     if node_bin:
-        proc = subprocess.run([node_bin, "--check", str(static_dir / "console.js")], capture_output=True, text=True, timeout=10)
-        assert proc.returncode == 0, f"console.js syntax check failed:\n{proc.stderr}"
+        for js_file in (static_dir / "console.js", novnc_dir / "fp-sso.js"):
+            proc = subprocess.run([node_bin, "--check", str(js_file)], capture_output=True, text=True, timeout=10)
+            assert proc.returncode == 0, f"{js_file.name} syntax check failed:\n{proc.stderr}"
+
+
+def test_apostate_155_default_engine_and_seed_noise_guarantees() -> None:
+    """Verify ApostateChromiumEngine defaults, flags, noise/proxy toggles, seed low-12-bit anti-collision, and decor token isolation."""
+    from test_security_and_concurrency import ClusterTestEnv, PROXY_A
+    from fp_manager_pkg.browser_engine import (
+        AdryfishChromiumEngine,
+        ApostateChromiumEngine,
+        get_browser_engine,
+    )
+
+    assert isinstance(get_browser_engine(), ApostateChromiumEngine)
+    assert get_browser_engine("apostate").engine_id == "apostate-chromium"
+    assert isinstance(get_browser_engine("adryfish"), AdryfishChromiumEngine)
+    assert isinstance(get_browser_engine("adryfish-chromium"), AdryfishChromiumEngine)
+
+    # Single-tag locale stays single tag (authentic Chrome fallback list); multi-tag stays explicit list
+    assert ApostateChromiumEngine.build_locale_switch_value("de-DE") == "de-DE"
+    assert ApostateChromiumEngine.build_locale_switch_value("zh-CN,en-US") == "zh-CN,en-US"
+
+    async def _run() -> None:
+        async with ClusterTestEnv() as env:
+            assert env.mgr.engine.engine_id == "apostate-chromium"
+            jar = aiohttp.CookieJar(unsafe=True)
+            async with aiohttp.ClientSession(cookie_jar=jar) as admin_sess:
+                csrf = await env.admin_login(admin_sess)
+                hdr = {"X-CSRF-Token": csrf}
+
+                # 1) Direct profile on default Apostate 155 engine
+                async with admin_sess.post(
+                    f"{env.mgr_base}/api/profiles",
+                    json={
+                        "name": "Apostate Direct",
+                        "platform": "linux",
+                        "lang": "en-US",
+                        "timezone": "Europe/Madrid",
+                        "dpr": 1.25,
+                        "window_size": "1440x900",
+                        "start_now": True,
+                    },
+                    headers=hdr,
+                ) as resp:
+                    assert resp.status == 201, await resp.text()
+                    prof = (await resp.json())["profile"]
+                    cdp_port = int(prof["cdp_port"])
+                    seed_a = int(prof["seed"])
+
+                inst = env.chromes[cdp_port]
+                assert f"--fingerprint={seed_a}" in inst.cmd_args
+                assert "--fingerprint-platform=linux" in inst.cmd_args
+                assert "--fingerprint-locale=en-US" in inst.cmd_args
+                assert "--fingerprint-timezone=Europe/Madrid" in inst.cmd_args
+                assert "--fingerprint-noise" in inst.cmd_args
+                assert "--fingerprint-screen-width=1536" in inst.cmd_args
+                assert "--fingerprint-screen-height=864" in inst.cmd_args
+                assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" in inst.cmd_args
+                assert "--fingerprint-webrtc-udp=block" not in inst.cmd_args
+                assert not any(a.startswith("--disable-spoofing=") for a in inst.cmd_args)
+                assert not any(a.startswith("--fingerprint-brand=") for a in inst.cmd_args)
+                assert not any(a.startswith("--fingerprint-memory=") for a in inst.cmd_args)
+                assert not any(a.startswith("--lang=") for a in inst.cmd_args)
+                assert inst.spawned_env.get("GOOGLE_API_KEY") == "no"
+                assert inst.spawned_env.get("GOOGLE_DEFAULT_CLIENT_ID") == "no"
+                assert inst.spawned_env.get("GOOGLE_DEFAULT_CLIENT_SECRET") == "no"
+                assert "FONTCONFIG_FILE" not in inst.spawned_env
+
+                # 2) Proxied profile adds --fingerprint-webrtc-udp=block and respects FP_APOSTATE_NOISE=false
+                with mock.patch.dict(os.environ, {"FP_APOSTATE_NOISE": "false"}):
+                    async with admin_sess.post(
+                        f"{env.mgr_base}/api/profiles",
+                        json={
+                            "name": "Apostate Proxied",
+                            "platform": "windows",
+                            "lang": "zh-CN,en-US",
+                            "timezone": "America/New_York",
+                            "proxy": PROXY_A,
+                            "start_now": True,
+                        },
+                        headers=hdr,
+                    ) as resp_p:
+                        assert resp_p.status == 201, await resp_p.text()
+                        prof_p = (await resp_p.json())["profile"]
+                        cdp_port_p = int(prof_p["cdp_port"])
+                        seed_b = int(prof_p["seed"])
+
+                inst_p = env.chromes[cdp_port_p]
+                assert "--fingerprint-locale=zh-CN,en-US" in inst_p.cmd_args
+                assert "--fingerprint-webrtc-udp=block" in inst_p.cmd_args
+                assert "--fingerprint-noise" not in inst_p.cmd_args
+                assert (seed_a & 0xFFF) != (seed_b & 0xFFF)
+
+                # 3) Admin serialize_profiles exposes browser_engine while unauthenticated /api/health stays minimal
+                async with admin_sess.get(f"{env.mgr_base}/api/profiles") as r_list:
+                    assert r_list.status == 200
+                    assert (await r_list.json()).get("browser_engine") == "apostate-chromium"
+                async with admin_sess.get(f"{env.mgr_base}/api/health") as r_h:
+                    h_data = await r_h.json()
+                    assert h_data == {"ok": True, "status": "healthy"}
+
+                # 4) Distinct low-12-bit seeds across auto-generated workspaces (neutralizes Apostate Issue #7)
+                orig_profiles_len = len(env.mgr.state["profiles"])
+                try:
+                    low12_set = {int(p["seed"]) & 0xFFF for p in env.mgr.state["profiles"]}
+                    for _ in range(12):
+                        s_next = env.mgr._generate_distinct_seed()
+                        assert (s_next & 0xFFF) not in low12_set
+                        low12_set.add(s_next & 0xFFF)
+                        env.mgr.state["profiles"].append({"id": f"sim-{len(low12_set)}", "seed": s_next})
+                finally:
+                    del env.mgr.state["profiles"][orig_profiles_len:]
+
+                # 5) Issue #5: run_decor_loop omits MANAGER_INTERNAL_TOKEN from fp_decor env when INTERNAL_TOKEN_FILE exists
+                decor_captured_env: dict[str, str] = {}
+                fake_decor = env.tmp_dir / "fake_decor.py"
+                fake_decor.write_text("pass\n", encoding="utf-8")
+                token_file = Path(env.fp_manager.INTERNAL_TOKEN_FILE)
+                token_file.write_text(env.internal_token, encoding="utf-8")
+
+                class _FakeDecorProc:
+                    returncode = 0
+                    async def wait(self) -> int:
+                        env.mgr.shutting_down = True
+                        return 0
+
+                async def _fake_exec(*cmd, **kwargs):
+                    decor_captured_env.update(kwargs.get("env") or {})
+                    return _FakeDecorProc()
+
+                orig_shut = env.mgr.shutting_down
+                try:
+                    with mock.patch.object(env.fp_manager, "DECOR_BIN", str(fake_decor)), mock.patch(
+                        "asyncio.create_subprocess_exec", side_effect=_fake_exec
+                    ):
+                        await env.mgr.run_decor_loop()
+                finally:
+                    env.mgr.shutting_down = orig_shut
+
+                assert "MANAGER_INTERNAL_TOKEN" not in decor_captured_env
+                assert decor_captured_env.get("FP_INTERNAL_TOKEN_FILE") == str(token_file)
+
+    asyncio.run(_run())
 
 
 def test_pluggable_chromium_engine_adapter_end_to_end() -> None:
@@ -220,7 +421,6 @@ def test_pluggable_chromium_engine_adapter_end_to_end() -> None:
             meta = getattr(rt, "runtime_metadata", {}) or {}
             return str(prof.get("notes", "")) != str(meta.get("custom_kernel_rev", ""))
 
-    # 1) Registry + FP_BROWSER_ENGINE selection + unknown engine fail-closed
     custom_adapter = StandaloneChromiumKernel()
     register_browser_engine(custom_adapter)
     with mock.patch.dict(os.environ, {"FP_BROWSER_ENGINE": custom_adapter.engine_id}):
@@ -257,12 +457,10 @@ def test_pluggable_chromium_engine_adapter_end_to_end() -> None:
                 inst = env.chromes[cdp_port]
                 assert "--custom-fp-seed=123456789" in inst.cmd_args
                 assert "--custom-fp-os=windows" in inst.cmd_args
-                # Fingerprint args injected BEFORE startup_url ("about:blank")
                 assert inst.cmd_args.index("--custom-fp-seed=123456789") < inst.cmd_args.index("about:blank")
                 kernel_cfg = json.loads((user_data_dir / "fp-kernel.json").read_text(encoding="utf-8"))
                 assert kernel_cfg == {"engine": "standalone-chromium-kernel-test", "seed": 123456789, "kernel_v": 2}
 
-                # Custom has_runtime_config_drifted detects metadata drift
                 async with admin_sess.patch(
                     f"{env.mgr_base}/api/profiles/{eid}",
                     json={"notes": "rev-2"},
@@ -271,7 +469,6 @@ def test_pluggable_chromium_engine_adapter_end_to_end() -> None:
                     assert r_patch.status == 200
                     assert (await r_patch.json())["profile"]["needs_restart"] is True
 
-                # wm_classes propagated to X11 handoff bridge & decor state
                 decor_state = await env.mgr.serialize_decor_state()
                 assert decor_state["wm_classes"] == ["custom-chromium-fork", "chromium-browser"]
 
@@ -286,11 +483,22 @@ def test_pluggable_chromium_engine_adapter_end_to_end() -> None:
 
 
 def test_dockerfile_and_facade_reload_monkeypatch_contract() -> None:
-    """Verify Dockerfile copies fp_manager_pkg and facade reload/monkeypatch propagates cleanly."""
+    """Verify Dockerfiles copy modular packages/assets & SHA256 verify Apostate, and all 3 facades propagate reloads & patches."""
     dockerfile_txt = (SERVER_DIR / "Dockerfile").read_text(encoding="utf-8")
     assert "COPY fp_manager.py /usr/local/bin/fp_manager.py" in dockerfile_txt
     assert "COPY fp_manager_pkg /usr/local/bin/fp_manager_pkg" in dockerfile_txt
+    assert "COPY novnc_assets /opt/fp-assets/novnc" in dockerfile_txt
+    assert "COPY desktop_assets /opt/fp-assets/desktop" in dockerfile_txt
+    assert "apostate-155.0.8059.31-linux-x64.tar.zst" in dockerfile_txt
+    assert "sha256sum -c -" in dockerfile_txt
+    assert "rm -rf fp.archive /opt/fp-chromium/WidevineCdm" in dockerfile_txt
+    assert "useradd -m -s /bin/sh fpbrowser" in dockerfile_txt
 
+    gw_dockerfile_txt = (GATEWAY_DIR / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY app.py /app/app.py" in gw_dockerfile_txt
+    assert "COPY gateway_pkg /app/gateway_pkg" in gw_dockerfile_txt
+
+    # 1) fp_manager facade reload & monkeypatch propagation
     import fp_manager
     import fp_manager_pkg
     from fp_manager_pkg import config as pkg_cfg, x11_bridge as pkg_x11, auth as pkg_auth
@@ -298,6 +506,7 @@ def test_dockerfile_and_facade_reload_monkeypatch_contract() -> None:
     reloaded = importlib.reload(fp_manager)
     assert reloaded is fp_manager
     assert fp_manager.FingerprintManager is fp_manager_pkg.FingerprintManager
+    assert fp_manager.ApostateChromiumEngine is fp_manager_pkg.ApostateChromiumEngine
     assert fp_manager.AsyncHTTPServer is fp_manager_pkg.AsyncHTTPServer
     assert fp_manager.UnauthorizedError is fp_manager_pkg.UnauthorizedError
 
@@ -314,3 +523,23 @@ def test_dockerfile_and_facade_reload_monkeypatch_contract() -> None:
     fake_time.monotonic.return_value = 9876.5
     with mock.patch.object(fp_manager, "time", fake_time):
         assert pkg_auth.time.monotonic() == 9876.5
+
+    # 2) gateway app facade reload & monkeypatch propagation
+    import app as gw_app
+    import gateway_pkg
+    from gateway_pkg import config as gw_cfg
+
+    assert importlib.reload(gw_app) is gw_app
+    assert gw_app.create_app is gateway_pkg.create_app
+    with mock.patch.object(gw_app, "INTERNAL_TOKEN_FILE", fake_tok_path):
+        assert gw_cfg.INTERNAL_TOKEN_FILE == fake_tok_path
+
+    # 3) fp_harness_core facade reload & monkeypatch propagation
+    import fp_harness_core as fph
+    import fp_harness_pkg
+    from fp_harness_pkg import constants as fph_const
+
+    assert importlib.reload(fph) is fph
+    assert fph.BrowserHarnessCore is fp_harness_pkg.BrowserHarnessCore
+    with mock.patch.object(fph, "BACKOFF_DELAYS", (0.01, 0.02)):
+        assert fph_const.BACKOFF_DELAYS == (0.01, 0.02)

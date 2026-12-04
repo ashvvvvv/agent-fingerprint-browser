@@ -111,6 +111,29 @@
     hash = Math.imul(hash, 16777619);
   }
   const canvasHash = '0x' + (hash >>> 0).toString(16).padStart(8, '0');
+  let canvasBlobConsistent = 'N/A';
+  try {
+    const blobUrl = await new Promise(resolve => c2d.toBlob(b => {
+      if (!b) return resolve('');
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ''));
+      fr.onerror = () => resolve('');
+      fr.readAsDataURL(b);
+    }, 'image/png'));
+    canvasBlobConsistent = blobUrl ? (blobUrl === dataUrl ? '一致 (toDataURL === toBlob)' : '不一致') : 'N/A';
+  } catch (_) {}
+
+  let webgpuInfo = '不可用 (null)';
+  try {
+    if (navigator.gpu && navigator.gpu.requestAdapter) {
+      const adapter = await navigator.gpu.requestAdapter();
+      if (adapter && adapter.info) {
+        webgpuInfo = [adapter.info.vendor, adapter.info.architecture, adapter.info.device].filter(Boolean).join(' / ') || '已就绪';
+      } else if (adapter) {
+        webgpuInfo = '已就绪';
+      }
+    }
+  } catch (_) {}
 
   let audioHash = 'N/A';
   try {
@@ -214,7 +237,8 @@
     ['屏幕与窗口', '屏幕 ' + screen.width + 'x' + screen.height + ' (可用 ' + screen.availWidth + 'x' + screen.availHeight + ') · 窗口 ' + innerWidth + 'x' + innerHeight + ' · DPR=' + devicePixelRatio],
     ['色彩偏好', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'],
     ['WebGL 渲染器', vendor + ' | ' + renderer],
-    ['Canvas 摘要', canvasHash],
+    ['WebGPU 适配器', webgpuInfo],
+    ['Canvas 摘要 / 一致性', canvasHash + ' · ' + canvasBlobConsistent],
     ['Audio 摘要', audioHash],
     ['命中字体样本', detectedFonts.length ? detectedFonts.join(', ') : '(无)'],
     ['媒体外设', mediaInfo],

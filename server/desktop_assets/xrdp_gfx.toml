@@ -1,0 +1,61 @@
+[codec]
+order = [ "H.264", "RFX" ]
+h264_encoder = "x264"
+
+[x264.default]
+preset = "ultrafast"
+tune = "zerolatency"
+profile = "main"
+vbv_max_bitrate = 1_600
+vbv_buffer_size = 110
+fps_num = 20
+fps_den = 1
+threads = 2
+
+[x264.lan]
+preset = "ultrafast"
+tune = "zerolatency"
+profile = "main"
+vbv_max_bitrate = 2_400
+vbv_buffer_size = 160
+threads = 2
+
+[x264.wan]
+preset = "ultrafast"
+tune = "zerolatency"
+profile = "main"
+vbv_max_bitrate = 1_600
+vbv_buffer_size = 110
+threads = 2
+
+[x264.broadband_high]
+preset = "ultrafast"
+tune = "zerolatency"
+profile = "main"
+vbv_max_bitrate = 1_600
+vbv_buffer_size = 110
+threads = 2
+
+[x264.satellite]
+preset = "ultrafast"
+tune = "zerolatency"
+profile = "main"
+vbv_max_bitrate = 1_400
+vbv_buffer_size = 100
+threads = 2
+
+[x264.broadband_low]
+preset = "ultrafast"
+tune = "zerolatency"
+profile = "main"
+vbv_max_bitrate = 1_200
+vbv_buffer_size = 90
+threads = 2
+
+[x264.modem]
+preset = "ultrafast"
+tune = "zerolatency"
+profile = "main"
+vbv_max_bitrate = 900
+vbv_buffer_size = 80
+threads = 2

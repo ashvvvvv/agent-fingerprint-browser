@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#18181b">
+<title>指纹桌面</title>
+<link rel="icon" type="image/svg+xml" href="fp-favicon.svg?v=215">
+<style>html,body{margin:0;height:100%;background:#0c0d10;}</style>
+<script>
+try {
+  localStorage.removeItem("password");
+  localStorage.setItem("resize", "scale");
+  localStorage.setItem("view_clip", "false");
+  localStorage.removeItem("noVNC_setting_password");
+  localStorage.removeItem("noVNC_setting_resize");
+  localStorage.removeItem("noVNC_setting_clip");
+} catch (e) {}
+window.location.replace("vnc.html?autoconnect=true&resize=scale&reconnect=true&reconnect_delay=1000&quality=4&compression=6");
+</script>
+</head>
+<body></body>
+</html>

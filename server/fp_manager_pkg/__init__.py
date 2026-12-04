@@ -39,6 +39,7 @@ def _bind_exports() -> None:
     """Bind or refresh top-level convenience exports from submodules."""
     globals().update({
         "AdryfishChromiumEngine": browser_engine.AdryfishChromiumEngine,
+        "ApostateChromiumEngine": browser_engine.ApostateChromiumEngine,
         "BrowserEngineAdapter": browser_engine.BrowserEngineAdapter,
         "BrowserLaunchSpec": browser_engine.BrowserLaunchSpec,
         "_sanitize_profile_before_launch": browser_engine._sanitize_profile_before_launch,
@@ -104,6 +105,7 @@ __all__ = [
     "SingBoxRelay",
     "LocalProxyRelay",
     "BrowserEngineAdapter",
+    "ApostateChromiumEngine",
     "AdryfishChromiumEngine",
     "BrowserLaunchSpec",
     "get_browser_engine",

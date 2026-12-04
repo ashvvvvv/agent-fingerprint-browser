@@ -57,6 +57,11 @@ DEFAULT_DPR: float
 DEFAULT_WINDOW_SIZE: str
 ALLOWED_MEDIA_DEVICE_MODES: tuple[str, ...]
 DEFAULT_MEDIA_DEVICE_MODE: str
+FP_BROWSER_ENGINE: str
+FP_BROWSER_USER: str
+FP_USE_SANDBOX: str
+FP_APOSTATE_NOISE: bool
+FP_APOSTATE_ANCHOR: str
 FP_DISABLE_SPOOFING: str
 FP_HARDWARE_CONCURRENCY_CHOICES: tuple[int, ...]
 TASKBAR_HEIGHT_PX: int
@@ -80,6 +85,7 @@ def reload_from_env() -> None:
     global CDP_PORT_MIN, CDP_PORT_MAX, RELAY_PORT_OFFSET, ENV_ID_RE
     global ALLOWED_PLATFORMS, ALLOWED_DPRS, DEFAULT_DPR, DEFAULT_WINDOW_SIZE
     global ALLOWED_MEDIA_DEVICE_MODES, DEFAULT_MEDIA_DEVICE_MODE
+    global FP_BROWSER_ENGINE, FP_BROWSER_USER, FP_USE_SANDBOX, FP_APOSTATE_NOISE, FP_APOSTATE_ANCHOR
     global FP_DISABLE_SPOOFING, FP_HARDWARE_CONCURRENCY_CHOICES
     global TASKBAR_HEIGHT_PX, WINDOW_SIZE_RE, DECOR_BIN
 
@@ -133,7 +139,12 @@ def reload_from_env() -> None:
     DEFAULT_WINDOW_SIZE = "maximized"
     ALLOWED_MEDIA_DEVICE_MODES = ("fake", "none", "real")
     DEFAULT_MEDIA_DEVICE_MODE = "fake"
-    # Temporary workaround for Chromium 150.0.7871.186 canvas measureText/getImageData spoofing bug.
+    FP_BROWSER_ENGINE = os.environ.get("FP_BROWSER_ENGINE", "apostate-chromium").strip() or "apostate-chromium"
+    FP_BROWSER_USER = os.environ.get("FP_BROWSER_USER", "").strip()
+    FP_USE_SANDBOX = os.environ.get("FP_USE_SANDBOX", "auto").strip().lower() or "auto"
+    FP_APOSTATE_NOISE = os.environ.get("FP_APOSTATE_NOISE", "true").strip().lower() not in ("0", "false", "no", "off")
+    FP_APOSTATE_ANCHOR = os.environ.get("FP_APOSTATE_ANCHOR", "").strip()
+    # Legacy workaround only used by the optional Adryfish Chromium 150 adapter.
     FP_DISABLE_SPOOFING = "canvas,clientrects"
     FP_HARDWARE_CONCURRENCY_CHOICES = (4, 8, 12, 16)
     TASKBAR_HEIGHT_PX = max(0, int(os.environ.get("FP_TASKBAR_HEIGHT", "40")))

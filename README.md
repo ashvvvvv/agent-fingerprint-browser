@@ -4,7 +4,7 @@
 
 # Agent Fingerprint Browser
 
-[![Chromium](https://img.shields.io/badge/fingerprint--chromium-150.0.7871-2563eb?style=flat-square)](https://github.com/adryfish/fingerprint-chromium)
+[![Chromium](https://img.shields.io/badge/Apostate%20Chromium-155.0.8059-2563eb?style=flat-square)](https://github.com/heretic-tech/apostate)
 [![sing-box](https://img.shields.io/badge/sing--box-v1.14.4-7c3aed?style=flat-square)](https://github.com/SagerNet/sing-box)
 [![MCP](https://img.shields.io/badge/MCP-stdio%20JSON--RPC%202.0-10b981?style=flat-square)](#按需接入-ai-助手mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
@@ -30,10 +30,10 @@
 ## 主要功能
 
 ### 1. 多账号环境隔离
-- **单容器多开**：基于 [adryfish/fingerprint-chromium](https://github.com/adryfish/fingerprint-chromium)（Chrome 150）（上游仓库原生存在bug已修复），由内置的 `fp_manager.py` 在单个容器内管理多个独立浏览器进程（`env-01`、`env-02` ...）。每个环境单独存目录，关掉或重启单个窗口不影响其他账号，Cookie 和登录态持久保留。
-- **独立指纹配置**：每个环境可以分别设置指纹 Seed、模拟系统（`windows` / `macos` / `linux`）、语言、时区、DPR 缩放（`1.0` / `1.25` / `1.5`）、窗口尺寸和媒体设备模式（模拟设备 / 无设备 / 真实设备）。
-- **语言与字体隔离**：镜像内置 12 种常用 UTF-8 系统 Locale（遇到未内置的 Locale 会安全回退到 `C.UTF-8`）和 58 族字体，按目标操作系统生成独立的 Fontconfig 配置（比如 macOS 环境会屏蔽 `Calibri`、`Cambria` 等 Windows 特征字体），避免跨系统特征穿帮。
-- **自带指纹核验页**：内置 `/fp-check` 页面，打开即可直接核对当前窗口的 UA、语言、`Intl` 时区、屏幕/窗口尺寸、DPR、WebGL 和媒体设备是否与配置一致。
+- **单容器多开与可插拔内核**：默认基于真正开源的 C++ 指纹内核 [heretic-tech/apostate](https://github.com/heretic-tech/apostate)（Chromium `155.0.8059.31`，无 `WidevineCdm` 跨系统泄露，支持 GPU/WebGPU、Canvas 确定性边缘噪声、4 路一致 `deviceMemory`），通过 `server/fp_manager_pkg/browser_engine.py` 的 `BrowserEngineAdapter` 接口支持随时切换其他 Chromium 兼容内核（也保留 `FP_BROWSER_ENGINE=adryfish-chromium` 兼容适配器）。工作区浏览器默认以容器内独立非 root 用户（`fpbrowser`）运行，同时解锁 Linux 端 WebGPU 适配器并与宿主机/管理器敏感文件（`profiles.json`、`/run/fp-internal.token`）做 UID 隔离。
+- **独立指纹配置**：每个环境可以分别设置指纹 Seed（自动生成时保障低 12 位互不冲突）、模拟系统（`windows` / `macos` / `linux`）、语言、时区、DPR 缩放（`1.0` / `1.25` / `1.5`）、窗口尺寸和媒体设备模式（模拟设备 / 无设备 / 真实设备）。
+- **语言与字体隔离**：镜像内置 12 种常用 UTF-8 系统 Locale（遇到未内置的 Locale 会安全回退到 `C.UTF-8`）及常用开源字体，同时支持将真实的 Windows / macOS 字体放到 `./profile/_fp_fonts` 目录自动挂入 `fontconfig`（无需重建镜像）。
+- **自带指纹核验页**：内置 `/fp-check` 页面，打开即可直接核对当前窗口的 UA、语言、`Intl` 时区、屏幕/窗口尺寸、DPR、WebGL、WebGPU、Canvas `toDataURL === toBlob` 一致性和媒体设备是否与配置一致。
 
 ### 2. 每个环境独立代理出口
 - 内置 `sing-box v1.14.4`，在管理台给某个环境贴一条代理链接后，会自动为该环境分配单独的本地代理端口，并强制走远端解析 DNS，防止本地 DNS 泄露。
@@ -69,8 +69,8 @@ flowchart LR
         GW["fp-gateway :9224（CDP 鉴权 / 租约锁 / 只读过滤）"]
         X11["Xorg :99 + Openbox + 彩色窗口边框"]
         SB["sing-box（按环境独立代理端口）"]
-        E1["env-01 (Chrome 150)"]
-        E2["env-02 .. env-N (Chrome 150)"]
+        E1["env-01 (Apostate 155 / fpbrowser)"]
+        E2["env-02 .. env-N (Apostate 155 / fpbrowser)"]
 
         GW <-->|"内部鉴权"| MGR
         GW <-->|"CDP"| E1
@@ -119,6 +119,9 @@ openssl rand -hex 32   # 填入 MANAGER_INTERNAL_TOKEN
 | `VNC_PASSWORD` | 条件必填 | `ENABLE_NOVNC=true` 时必填，强制 `VncAuth`（缺失会中止启动，不会无密运行） |
 | `PUBLIC_GATEWAY_URL` | 否 | 公网网关地址（如 `https://cdp.example.com`），用于管理台展示 |
 | `PUBLIC_WS_BASE` | 否 | 公网 WSS 地址（如 `wss://cdp.example.com`），用于重写 CDP WebSocket 地址 |
+| `FP_BROWSER_ENGINE` | 否 | 默认 `apostate-chromium`（Chromium 155）；可选 `adryfish-chromium` 回退旧适配器 |
+| `FP_USE_SANDBOX` | 否 | 默认 `auto`（宿主机允许非特权 userns 时自动启用真实沙箱并去掉 `--no-sandbox` 提示条） |
+| `FP_APOSTATE_NOISE` | 否 | 默认 `true`；为 Apostate 开启按种子确定的 Canvas/WebGL 边缘读回噪声 |
 | `FP_SEED` / `FP_PLATFORM` | 否 | 默认环境 `env-01` 的初始种子和平台（`windows` / `macos` / `linux`） |
 | `FP_LANG` / `FP_TIMEZONE` | 否 | 默认环境的语言（如 `en-US`）与时区（如 `UTC`、`Asia/Shanghai`） |
 | `SCREEN_SIZE` | 否 | 虚拟桌面分辨率，默认 `1920,1080` |
@@ -345,25 +348,30 @@ Windows 下将 `command` 替换为 `C:\\Users\\your-user\\.fp-browser-venv\\Scri
 ├── .github/workflows/tests.yml          # CI 回归测试工作流
 ├── docs/assets/                         # README 海报、社交封面与界面截图
 ├── server/
-│   ├── Dockerfile                       # fp-browser 镜像（Chrome 150 + xrdp H.264 + sing-box + Locales + Fonts）
-│   ├── entrypoint.sh                    # Xorg / xrdp / noVNC / Openbox 启动脚本
+│   ├── Dockerfile                       # fp-browser 镜像（Apostate 155 + xrdp H.264 + sing-box + Locales + Fonts）
+│   ├── entrypoint.sh                    # 精简启动编排脚本（Xorg / xrdp / noVNC / 非 root 权限 / 自定义字体挂入）
+│   ├── novnc_assets/                    # 独立抽离的 noVNC UI 样式、SSO 状态机 JS 与 HTML 补丁脚本
+│   ├── desktop_assets/                  # 独立抽离的 xrdp / Openbox / tint2 配置文件
 │   ├── fp_manager.py                    # 多环境管理守护进程薄入口与兼容外观层
 │   ├── fp_manager_pkg/                  # 模块化管理后端（配置/代理/环境/内核适配/租约/HTTP/静态前端）
-│   │   ├── browser_engine.py            # 可插拔 Chromium 内核适配器
+│   │   ├── browser_engine.py            # 可插拔 Chromium 内核适配器（Apostate 155 / Adryfish 150）
 │   │   └── static/                      # 独立抽离的控制台 HTML/CSS/JS 与 /fp-check 页面
 │   ├── fp_decor.py                      # X11 彩色边框与顶部状态条
 │   ├── compose.yaml                     # Docker Compose 编排
 │   └── gateway/
 │       ├── Dockerfile                   # fp-gateway 镜像
-│       └── app.py                       # CDP 网关、租约锁与只读白名单
+│       ├── app.py                       # CDP 网关薄入口与兼容外观层
+│       └── gateway_pkg/                 # 模块化网关（配置/SSRF 安全校验/只读清洗/Manager 客户端/代理/路由）
 ├── mcp/
 │   ├── fp_browser_mcp.py                # 标准 stdio MCP Server
-│   ├── fp_harness_core.py               # 原生 CDP 调度与 Pillow 离屏标注
+│   ├── fp_harness_core.py               # 原生 CDP 调度薄入口与兼容外观层
+│   ├── fp_harness_pkg/                  # 模块化 CDP 执行核（会话/输入分发/DOM+AX 观测/Pillow SoM/租约）
 │   └── requirements.txt
 ├── skills/remote-shared-browser/
 │   └── SKILL.md                         # 配套 AI 助手使用规范
 ├── tests/
-│   └── test_security_and_concurrency.py # 20 项鉴权、代理回滚、指纹配置与并发竞态测试
+│   ├── test_security_and_concurrency.py # 鉴权、代理回滚、指纹配置、隔离与并发竞态回归套件
+│   └── test_fp_manager_modular_architecture.py # 模块化 DAG、体量门禁、资产校验与内核适配器测试
 ├── .env.example
 ├── LICENSE
 └── README.md
@@ -374,13 +382,13 @@ Windows 下将 `command` 替换为 `C:\\Users\\your-user\\.fp-browser-venv\\Scri
 ## 运行测试
 
 ```bash
-pytest tests/test_security_and_concurrency.py -v
+pytest tests -v
 ```
 
-测试覆盖登录鉴权与 CSRF/XSS 防护、内部令牌隔离、代理热切换与回滚、语言/字体/DPR/窗口尺寸配置、noVNC 编码以及多连接并发租约锁等 20 项回归用例。
+测试覆盖登录鉴权与 CSRF/XSS 防护、内部令牌隔离、代理热切换与回滚、Apostate 155 与 Adryfish 150 双内核适配、语言/字体/DPR/窗口尺寸配置、noVNC SSO 状态机、模块化无环依赖护栏以及多连接并发租约锁等完整回归用例。
 
 ---
 
 ## License
 
-[MIT](LICENSE)
+本项目自身源码采用 [MIT](LICENSE) 协议开源。Docker 构建阶段默认下载运行的外部预编译浏览器二进制（[heretic-tech/apostate](https://github.com/heretic-tech/apostate)）遵循其上游 GPL-3.0 协议，你也可以通过 `FP_BROWSER_ENGINE` 与 `FP_URL` 构建参数替换为任意自有或第三方 Chromium 兼容内核。
