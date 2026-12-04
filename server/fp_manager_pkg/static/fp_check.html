@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#ffffff">
+<title>指纹核验</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%221%22%20y%3D%221%22%20width%3D%2230%22%20height%3D%2230%22%20rx%3D%228%22%20fill%3D%22%23059669%22%2F%3E%3Cpath%20d%3D%22M16%206.5l8%203.2v5.8c0%205-3.4%209.1-8%2010.5-4.6-1.4-8-5.5-8-10.5V9.7l8-3.2z%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.2%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M12.5%2016.2l2.4%202.4%204.8-5%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.3%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E">
+<style>
+  :root {
+    --border: #e4e4e7;
+    --border-row: #f1f1f3;
+    --fg: #09090b;
+    --fg-2: #3f3f46;
+    --fg-muted: #71717a;
+    --bg-subtle: #fafafa;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    --mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 36px 24px;
+    background: #ffffff;
+    color: var(--fg);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  .head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding-bottom: 14px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+  }
+  h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--fg-2);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #10b981; }
+  .dot.err { background: #dc2626; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1px solid var(--border);
+  }
+  th, td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-row);
+    text-align: left;
+    vertical-align: top;
+  }
+  tr:last-child th, tr:last-child td { border-bottom: 0; }
+  th {
+    width: 210px;
+    background: var(--bg-subtle);
+    border-right: 1px solid var(--border);
+    color: var(--fg-muted);
+    font-weight: 500;
+    font-size: 12px;
+  }
+  td {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--fg);
+    word-break: break-all;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>浏览器指纹参数核验</h1>
+    <span class="status" id="stWrap"><span class="dot" id="stDot"></span><span id="stTxt">检测中...</span></span>
+  </div>
+  <table><tbody id="tbl"></tbody></table>
+</div>
+<script>
+(async () => {
+  const envParam = new URLSearchParams(location.search).get('env') || '当前实例';
+  const glCanvas = document.createElement('canvas');
+  const gl = glCanvas.getContext('webgl') || glCanvas.getContext('experimental-webgl');
+  let vendor = 'N/A', renderer = 'N/A';
+  if (gl) {
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    vendor = dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR);
+    renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  }
+
+  const c2d = document.createElement('canvas');
+  c2d.width = 240; c2d.height = 48;
+  const ctx = c2d.getContext('2d');
+  ctx.textBaseline = 'top';
+  ctx.font = '15px Arial';
+  ctx.fillStyle = '#2563eb';
+  ctx.fillRect(10, 8, 90, 24);
+  ctx.fillStyle = '#0f172a';
+  ctx.fillText('FP-Canvas-Check-99', 14, 12);
+  const dataUrl = c2d.toDataURL();
+  let hash = 2166136261;
+  for (let i = 0; i < dataUrl.length; i++) {
+    hash ^= dataUrl.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const canvasHash = '0x' + (hash >>> 0).toString(16).padStart(8, '0');
+
+  let audioHash = 'N/A';
+  try {
+    const oac = new OfflineAudioContext(1, 4410, 44100);
+    const osc = oac.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(10000, 0);
+    const comp = oac.createDynamicsCompressor();
+    osc.connect(comp);
+    comp.connect(oac.destination);
+    osc.start(0);
+    const abuf = await oac.startRendering();
+    const ch = abuf.getChannelData(0);
+    let ah = 2166136261;
+    for (let i = 450; i < 650; i++) {
+      const sv = ch[i].toFixed(8);
+      for (let j = 0; j < sv.length; j++) {
+        ah ^= sv.charCodeAt(j);
+        ah = Math.imul(ah, 16777619);
+      }
+    }
+    audioHash = '0x' + (ah >>> 0).toString(16).padStart(8, '0');
+  } catch (_) {}
+
+  const fontSamples = ['Arial', 'Times New Roman', 'Courier New', 'Segoe UI', 'Calibri', 'Consolas', 'Helvetica Neue', 'Menlo', 'PingFang SC', 'Microsoft YaHei', 'DejaVu Sans', 'Liberation Sans'];
+  const detectedFonts = [];
+  try {
+    const bases = ['monospace', 'sans-serif', 'serif'];
+    const sp = document.createElement('span');
+    sp.style.cssText = 'position:absolute;left:-9999px;font-size:72px;';
+    sp.textContent = 'mmmmmmmmmmlliWWWW0123';
+    document.body.appendChild(sp);
+    const baseMetrics = {};
+    for (const bf of bases) {
+      sp.style.fontFamily = bf;
+      baseMetrics[bf] = [sp.offsetWidth, sp.offsetHeight];
+    }
+    for (const fn of fontSamples) {
+      for (const bf of bases) {
+        sp.style.fontFamily = '"' + fn + '",' + bf;
+        if (sp.offsetWidth !== baseMetrics[bf][0] || sp.offsetHeight !== baseMetrics[bf][1]) {
+          detectedFonts.push(fn);
+          break;
+        }
+      }
+    }
+    sp.remove();
+  } catch (_) {}
+
+  let mediaInfo = 'N/A (非安全上下文)';
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      const kinds = devs.map(d => d.kind);
+      mediaInfo = devs.length + (kinds.length ? ' (' + kinds.join(', ') + ')' : ' (无外设)');
+    }
+  } catch (_) {}
+
+  let rtcCands = [];
+  try {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    pc.createDataChannel('chk');
+    const gatherDone = new Promise(resolve => {
+      pc.onicecandidate = e => {
+        if (e.candidate && e.candidate.candidate) {
+          rtcCands.push(e.candidate.candidate);
+        } else if (!e.candidate) {
+          resolve();
+        }
+      };
+      pc.onicegatheringstatechange = () => {
+        if (pc.iceGatheringState === 'complete') resolve();
+      };
+    });
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await Promise.race([gatherDone, new Promise(r => setTimeout(r, 700))]);
+    pc.close();
+  } catch (_) {}
+
+  const wd = navigator.webdriver;
+  document.getElementById('stDot').className = wd ? 'dot err' : 'dot';
+  document.getElementById('stTxt').textContent = wd ? 'webdriver = true (异常)' : 'webdriver = false (正常)';
+
+  const dtOpt = Intl.DateTimeFormat().resolvedOptions();
+  const nowDate = new Date();
+  const rtcHasHost = rtcCands.some(c => /\btyp\s+host\b/i.test(c));
+  const rtcHasSrflx = rtcCands.some(c => /\btyp\s+srflx\b/i.test(c));
+  const rtcKinds = [rtcHasHost ? 'host' : '', rtcHasSrflx ? 'srflx' : ''].filter(Boolean).join('/');
+  const rtcSummary = rtcCands.length
+    ? rtcCands.length + ' (' + (rtcKinds ? rtcKinds + ' ' : '') + '请核查)'
+    : '0 (未泄露非代理 UDP/局域网候选)';
+  const rows = [
+    ['环境标识', envParam],
+    ['navigator.webdriver', String(navigator.webdriver)],
+    ['navigator.platform', navigator.platform],
+    ['navigator.userAgent', navigator.userAgent],
+    ['硬件并发 / 内存', navigator.hardwareConcurrency + ' Cores / ' + (navigator.deviceMemory || '?') + ' GB'],
+    ['语言与区域', navigator.language + ' · ' + JSON.stringify(navigator.languages) + ' · Intl=' + dtOpt.locale],
+    ['时区与本地时间', dtOpt.timeZone + ' · 本地 ' + nowDate.toLocaleString() + ' · UTC ' + nowDate.toISOString()],
+    ['屏幕与窗口', '屏幕 ' + screen.width + 'x' + screen.height + ' (可用 ' + screen.availWidth + 'x' + screen.availHeight + ') · 窗口 ' + innerWidth + 'x' + innerHeight + ' · DPR=' + devicePixelRatio],
+    ['色彩偏好', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'],
+    ['WebGL 渲染器', vendor + ' | ' + renderer],
+    ['Canvas 摘要', canvasHash],
+    ['Audio 摘要', audioHash],
+    ['命中字体样本', detectedFonts.length ? detectedFonts.join(', ') : '(无)'],
+    ['媒体外设', mediaInfo],
+    ['WebRTC 候选数', rtcSummary]
+  ];
+  const tbl = document.getElementById('tbl');
+  const frag = document.createDocumentFragment();
+  for (const [k, v] of rows) {
+    const tr = document.createElement('tr');
+    const th = document.createElement('th');
+    th.textContent = String(k);
+    const td = document.createElement('td');
+    td.textContent = String(v == null ? '' : v);
+    tr.appendChild(th);
+    tr.appendChild(td);
+    frag.appendChild(tr);
+  }
+  tbl.textContent = '';
+  tbl.appendChild(frag);
+})();
+</script>
+</body>
+</html>

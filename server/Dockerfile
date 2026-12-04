@@ -95,6 +95,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends locales \
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY fp_manager.py /usr/local/bin/fp_manager.py
+COPY fp_manager_pkg /usr/local/bin/fp_manager_pkg
 COPY fp_decor.py /usr/local/bin/fp_decor.py
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/fp_manager.py /usr/local/bin/fp_decor.py
 EXPOSE 3389 6080 9222 9224 9300

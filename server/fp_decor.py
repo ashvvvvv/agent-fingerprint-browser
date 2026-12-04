@@ -334,7 +334,11 @@ def send_ewmh_activate_and_focus(dpy, root: int, wid: int, atom_active_window: i
     libx11.XSetInputFocus(dpy, wid, REVERT_TO_PARENT, CURRENT_TIME)
 
 
+_LAST_WM_CLASSES: tuple[bytes, ...] = (b"chromium-browser", b"chrome")
+
+
 def fetch_manager_snapshot() -> tuple[list[dict], str | None, bool]:
+    global _LAST_WM_CLASSES
     try:
         tok = _resolve_internal_token()
         req = urllib.request.Request(
@@ -348,6 +352,15 @@ def fetch_manager_snapshot() -> tuple[list[dict], str | None, bool]:
             profs = data.get("profiles", [])
             if not isinstance(profs, list):
                 return [], None, False
+            raw_wm_classes = data.get("wm_classes")
+            if isinstance(raw_wm_classes, list):
+                parsed_wm = tuple(
+                    str(c).strip().lower().encode("ascii", "ignore")
+                    for c in raw_wm_classes
+                    if str(c).strip()
+                )
+                if parsed_wm:
+                    _LAST_WM_CLASSES = parsed_wm
             head_id = data.get("handoff_head_id")
             if not head_id:
                 for p in profs:
@@ -789,7 +802,9 @@ def main() -> int:
                         continue
 
                     matched_prof = match_wid_to_profile(dpy, wid, wm_class, active_profs, atom_wm_pid)
-                    is_browser_win = (matched_prof is not None) or (b"chromium-browser" in wm_class_low or b"chrome" in wm_class_low)
+                    is_browser_win = (matched_prof is not None) or any(
+                        cls_tok in wm_class_low for cls_tok in _LAST_WM_CLASSES
+                    )
 
                     if is_browser_win:
                         want_above = bool(head_eid and matched_prof is not None and matched_prof.get("id") == head_eid)

@@ -34,4 +34,4 @@ jobs:
 
       - name: Run security and concurrency regression suite
         run: |
-          python -m pytest tests/test_security_and_concurrency.py -v
+          python -m pytest tests/ -v

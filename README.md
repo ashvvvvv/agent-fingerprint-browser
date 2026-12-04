@@ -347,7 +347,10 @@ Windows 下将 `command` 替换为 `C:\\Users\\your-user\\.fp-browser-venv\\Scri
 ├── server/
 │   ├── Dockerfile                       # fp-browser 镜像（Chrome 150 + xrdp H.264 + sing-box + Locales + Fonts）
 │   ├── entrypoint.sh                    # Xorg / xrdp / noVNC / Openbox 启动脚本
-│   ├── fp_manager.py                    # 多环境管理守护进程、Web 控制台、/fp-check 与代理中继
+│   ├── fp_manager.py                    # 多环境管理守护进程薄入口与兼容外观层
+│   ├── fp_manager_pkg/                  # 模块化管理后端（配置/代理/环境/内核适配/租约/HTTP/静态前端）
+│   │   ├── browser_engine.py            # 可插拔 Chromium 内核适配器
+│   │   └── static/                      # 独立抽离的控制台 HTML/CSS/JS 与 /fp-check 页面
 │   ├── fp_decor.py                      # X11 彩色边框与顶部状态条
 │   ├── compose.yaml                     # Docker Compose 编排
 │   └── gateway/
