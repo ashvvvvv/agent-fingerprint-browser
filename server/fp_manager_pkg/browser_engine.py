@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 from typing import Any
 import urllib.error
@@ -158,6 +159,17 @@ class BrowserEngineAdapter:
                     lp.unlink()
             except Exception:
                 pass
+
+        # Strip any Linux WidevineCdm downloaded into user_data_dir by Chromium's component updater:
+        # on Linux, Widevine leaks "Linux x86-64" inside EME handshakes (triggers iphey "(whale)" & FPJS anti_detect).
+        wv_dir = user_data_dir / "WidevineCdm"
+        try:
+            if wv_dir.is_symlink() or wv_dir.is_file():
+                wv_dir.unlink(missing_ok=True)
+            elif wv_dir.is_dir():
+                shutil.rmtree(wv_dir, ignore_errors=True)
+        except Exception:
+            pass
 
         color_hex = cfg.resolve_color_hex(prof.get("color") if prof else "blue")
         sk_color = cfg.hex_to_skcolor(color_hex)
@@ -401,6 +413,8 @@ class ApostateChromiumEngine(BrowserEngineAdapter):
             f"--fingerprint-platform={prof_snap['platform']}",
             f"--fingerprint-locale={locale_val}",
             f"--fingerprint-timezone={prof_snap['timezone']}",
+            # Prevent Chromium's background component updater from re-downloading Linux WidevineCdm into user_data_dir
+            "--disable-component-update",
         ]
         # Optional Canvas/WebGL edge readback noise (default OFF):
         # - Pros when ON: separates Canvas hashes across same-OS workspaces sharing one host (deterministic per seed).

@@ -283,8 +283,20 @@ def test_apostate_155_default_engine_and_seed_noise_guarantees() -> None:
                 assert "--fingerprint-platform=linux" in inst.cmd_args
                 assert "--fingerprint-locale=en-US" in inst.cmd_args
                 assert "--fingerprint-timezone=Europe/Madrid" in inst.cmd_args
+                assert "--disable-component-update" in inst.cmd_args
                 assert "--fingerprint-noise" not in inst.cmd_args
                 assert prof.get("canvas_noise") is False
+
+                # Verify prepare_profile_dir removes stale user_data_dir/WidevineCdm without touching user cookies
+                wv_test_dir = Path(prof["user_data_dir"]) / "WidevineCdm"
+                wv_test_dir.mkdir(parents=True, exist_ok=True)
+                (wv_test_dir / "manifest.json").write_text("{}", encoding="utf-8")
+                cookies_marker = Path(prof["user_data_dir"]) / "Default" / "Cookies"
+                cookies_marker.parent.mkdir(parents=True, exist_ok=True)
+                cookies_marker.write_text("keep", encoding="utf-8")
+                env.mgr.engine.prepare_profile_dir(Path(prof["user_data_dir"]), prof)
+                assert not wv_test_dir.exists()
+                assert cookies_marker.read_text(encoding="utf-8") == "keep"
                 assert "--fingerprint-screen-width=1536" in inst.cmd_args
                 assert "--fingerprint-screen-height=864" in inst.cmd_args
                 assert "--force-webrtc-ip-handling-policy=disable_non_proxied_udp" in inst.cmd_args
