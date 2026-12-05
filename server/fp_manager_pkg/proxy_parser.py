@@ -639,8 +639,9 @@ def _parse_vless(scheme: str, main_part: str) -> dict:
     fp = _qfirst(qmap, "fp", default="")
     insecure = _qbool(qmap, "insecure", "allowInsecure", "allow_insecure", "skip-cert-verify")
 
-    needs_xray = (encryption.lower() != "none") or (net.strip().lower() in ("xhttp", "splithttp")) or bool(pqv)
-    if needs_xray:
+    xray_only = (encryption.lower() != "none") or (net.strip().lower() in ("xhttp", "splithttp")) or bool(pqv)
+    is_reality = (sec == "reality") or bool(pbk)
+    if xray_only or is_reality:
         xray_outbound = _build_xray_vless_outbound(
             host=host,
             port=port,
@@ -664,13 +665,40 @@ def _parse_vless(scheme: str, main_part: str) -> dict:
             fp=fp,
             insecure=insecure,
         )
+        compat_outbound: dict | None = None
+        if not xray_only:
+            compat_outbound = {
+                "type": "vless",
+                "tag": "proxy",
+                "server": host,
+                "server_port": port,
+                "uuid": uuid,
+                "packet_encoding": _qfirst(qmap, "packetEncoding", "packet_encoding", default="xudp") or "xudp",
+            }
+            if flow:
+                compat_outbound["flow"] = flow
+            tls_cfg = _build_tls_config(
+                enabled=tls_enabled,
+                host=host,
+                sni=sni,
+                insecure=insecure,
+                alpn=alpn,
+                fp=fp,
+                reality_pbk=pbk if is_reality else "",
+                reality_sid=sid,
+            )
+            if tls_cfg:
+                compat_outbound["tls"] = tls_cfg
+            tr_cfg = _build_v2ray_transport(net, path=path, req_host=req_host, service_name=service_name, header_type=header_type)
+            if tr_cfg:
+                compat_outbound["transport"] = tr_cfg
         return {
             "scheme": scheme,
             "host": host,
             "port": port,
             "has_auth": True,
             "relay_engine": "xray",
-            "outbound": None,
+            "outbound": compat_outbound,
             "xray_outbound": xray_outbound,
         }
 
@@ -974,7 +1002,7 @@ def mask_proxy_url(proxy_url: str) -> str:
 
 def build_singbox_config(listen_port: int, proxy_url: str) -> dict:
     cfg = parse_proxy_url(proxy_url)
-    if cfg.get("relay_engine") == "xray" or not isinstance(cfg.get("outbound"), dict):
+    if not isinstance(cfg.get("outbound"), dict):
         raise ValueError("该节点需要 Xray-core 引擎支持（如 VLESS encryption/xhttp），请使用 build_xray_config 或 build_relay_config")
     return {
         "log": {"level": "error"},

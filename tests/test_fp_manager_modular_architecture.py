@@ -625,10 +625,10 @@ def test_xray_auto_fallback_for_vless_encryption_and_xhttp() -> None:
     from test_security_and_concurrency import FakeAsyncProcess
     import fp_manager as fm
 
-    # 1) Standard VLESS (encryption=none) stays on sing-box
+    # 1) Standard VLESS+TLS (encryption=none, non-Reality) stays on sing-box
     vless_std = (
         "vless://11111111-2222-3333-4444-555555555555@std.example.test:443"
-        "?encryption=none&security=reality&pbk=AbCdEf123456&sid=abcd1234&sni=www.example.com&fp=chrome&type=tcp&flow=xtls-rprx-vision"
+        "?encryption=none&security=tls&sni=www.example.com&fp=chrome&type=tcp&flow=xtls-rprx-vision"
     )
     p_std = fm.parse_proxy_url(vless_std)
     assert p_std["relay_engine"] == "sing-box"
@@ -636,6 +636,21 @@ def test_xray_auto_fallback_for_vless_encryption_and_xhttp() -> None:
     eng_std, cfg_std = fm.build_relay_config(20250, vless_std)
     assert eng_std == "sing-box"
     assert cfg_std["inbounds"][0]["listen_port"] == 20250
+
+    # 1b) VLESS+Reality (encryption=none) auto-routes to xray (reference Reality client for X25519MLKEM768/minClientVer)
+    # while keeping backward-compatible sing-box outbound dict populated
+    vless_reality = (
+        "vless://11111111-2222-3333-4444-555555555555@reality.example.test:443"
+        "?encryption=none&security=reality&pbk=AbCdEf123456&sid=abcd1234&sni=www.example.com&fp=chrome&type=tcp&flow=xtls-rprx-vision"
+    )
+    p_real = fm.parse_proxy_url(vless_reality)
+    assert p_real["relay_engine"] == "xray"
+    assert isinstance(p_real["outbound"], dict)
+    assert isinstance(p_real["xray_outbound"], dict)
+    eng_real, cfg_real = fm.build_relay_config(20253, vless_reality)
+    assert eng_real == "xray"
+    assert cfg_real["inbounds"][0]["port"] == 20253
+    assert cfg_real["outbounds"][0]["streamSettings"]["security"] == "reality"
 
     # 2) VLESS with mlkem768x25519plus encryption auto-routes to xray and preserves exact '+' / '=' / spiderX / serverName
     vless_mlkem = (
