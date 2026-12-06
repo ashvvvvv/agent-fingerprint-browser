@@ -771,7 +771,7 @@ class CdpBridgeForwarder:
                 if dst.can_write_eof():
                     try:
                         dst.write_eof()
-                    except OSError:
+                    except (OSError, RuntimeError):
                         pass
                 return
             dst.write(chunk)
@@ -828,13 +828,23 @@ class CdpBridgeForwarder:
         except Exception:
             pass
         finally:
-            for t in pump_tasks:
-                if not t.done():
-                    t.cancel()
-            if pump_tasks:
-                await asyncio.gather(*pump_tasks, return_exceptions=True)
-            if upstream_writer is not None:
-                await _close_stream_writer(upstream_writer)
-            await _close_stream_writer(client_writer)
-            if cur_task is not None:
-                self._active_tasks.discard(cur_task)
+            try:
+                for t in pump_tasks:
+                    if not t.done():
+                        t.cancel()
+                if pump_tasks:
+                    await asyncio.gather(*pump_tasks, return_exceptions=True)
+            finally:
+                for w in (upstream_writer, client_writer):
+                    if w is not None and not w.is_closing():
+                        try:
+                            w.close()
+                        except Exception:
+                            pass
+                try:
+                    for w in (upstream_writer, client_writer):
+                        if w is not None:
+                            await _close_stream_writer(w)
+                finally:
+                    if cur_task is not None:
+                        self._active_tasks.discard(cur_task)

@@ -6808,6 +6808,14 @@ async def test_scheme_a_cdp_bridge_forwarder_and_manager_lifecycle() -> None:
     assert sec_fwd_off._is_peer_rejected(_FakeWriter(("127.0.0.1", 50002))) is False  # type: ignore[arg-type]
 
     # 3) Live TCP tests against FakeChromeInstance (strict Host: 127.0.0.1:{cdp_port})
+    async def _safe_close_writer(writer: asyncio.StreamWriter) -> None:
+        try:
+            if not writer.is_closing():
+                writer.close()
+            await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
+        except OSError:
+            pass
+
     cdp_port = _free_tcp_port()
     bridge_port = _free_tcp_port()
     chrome = FakeChromeInstance(cdp_port, [f"--remote-debugging-port={cdp_port}"])
@@ -6828,13 +6836,16 @@ async def test_scheme_a_cdp_bridge_forwarder_and_manager_lifecycle() -> None:
             assert strict_fwd.bound_endpoints == [("127.0.0.1", bridge_port)]
             r_self, w_self = await asyncio.open_connection("127.0.0.1", bridge_port)
             try:
-                w_self.write(f"GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:{cdp_port}\r\nConnection: close\r\n\r\n".encode("ascii"))
-                await w_self.drain()
-                leaked = await asyncio.wait_for(r_self.read(4096), timeout=3.0)
+                leaked = b""
+                try:
+                    w_self.write(f"GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:{cdp_port}\r\nConnection: close\r\n\r\n".encode("ascii"))
+                    await w_self.drain()
+                    leaked = await asyncio.wait_for(r_self.read(4096), timeout=3.0)
+                except (ConnectionResetError, BrokenPipeError):
+                    leaked = b""
                 assert leaked == b"", f"reject_self_peers leaked bytes: {leaked!r}"
             finally:
-                w_self.close()
-                await w_self.wait_closed()
+                await _safe_close_writer(w_self)
             assert chrome.recorded_http_requests == []
         finally:
             await strict_fwd.stop()
@@ -6903,8 +6914,7 @@ async def test_scheme_a_cdp_bridge_forwarder_and_manager_lifecycle() -> None:
             writer.write(b"HALF_CLOSE_OK:" + body)
             await writer.drain()
         finally:
-            writer.close()
-            await writer.wait_closed()
+            await _safe_close_writer(writer)
 
     hc_srv = await asyncio.start_server(_half_close_echo, host="127.0.0.1", port=hc_up_port)
     hc_fwd = CdpBridgeForwarder(
@@ -6924,8 +6934,7 @@ async def test_scheme_a_cdp_bridge_forwarder_and_manager_lifecycle() -> None:
             got = await asyncio.wait_for(r_hc.read(), timeout=3.0)
             assert got == b"HALF_CLOSE_OK:ping-payload", f"Unexpected half-close reply: {got!r}"
         finally:
-            w_hc.close()
-            await w_hc.wait_closed()
+            await _safe_close_writer(w_hc)
     finally:
         await hc_fwd.stop()
         hc_srv.close()
@@ -6945,11 +6954,13 @@ async def test_scheme_a_cdp_bridge_forwarder_and_manager_lifecycle() -> None:
     try:
         r_ref, w_ref = await asyncio.open_connection("127.0.0.1", refused_br_port)
         try:
-            eof_bytes = await asyncio.wait_for(r_ref.read(1024), timeout=3.0)
+            try:
+                eof_bytes = await asyncio.wait_for(r_ref.read(1024), timeout=3.0)
+            except (ConnectionResetError, BrokenPipeError):
+                eof_bytes = b""
             assert eof_bytes == b""
         finally:
-            w_ref.close()
-            await w_ref.wait_closed()
+            await _safe_close_writer(w_ref)
     finally:
         await refused_fwd.stop()
 
@@ -7023,10 +7034,13 @@ async def test_scheme_a_cdp_bridge_forwarder_and_manager_lifecycle() -> None:
             ep_host, ep_port = br1.bound_endpoints[0]
             r_b, w_b = await asyncio.open_connection(ep_host, ep_port)
             try:
-                assert await asyncio.wait_for(r_b.read(256), timeout=2.0) == b""
+                try:
+                    got_b = await asyncio.wait_for(r_b.read(256), timeout=2.0)
+                except (ConnectionResetError, BrokenPipeError):
+                    got_b = b""
+                assert got_b == b""
             finally:
-                w_b.close()
-                await w_b.wait_closed()
+                await _safe_close_writer(w_b)
 
             # Idempotent second start_profile preserves existing running bridge without leaking
             await env.mgr.start_profile("env-01", focus_window=False)
