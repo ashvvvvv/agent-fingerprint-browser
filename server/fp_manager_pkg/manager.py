@@ -113,9 +113,13 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
     def _reconcile_agent_active(self) -> bool:
         cur = self.state.get("agent_active_id") or ""
         cur_prof = self.find_profile(cur) if cur else None
-        if cur_prof and cur_prof.get("agent_enabled", False):
+        if cur_prof and cur_prof.get("agent_enabled", False) and cur_prof.get("pool_eligible", True):
             return False
-        authorized = [p["id"] for p in self.state.get("profiles", []) if p.get("agent_enabled", False)]
+        authorized = [
+            p["id"]
+            for p in self.state.get("profiles", [])
+            if p.get("agent_enabled", False) and p.get("pool_eligible", True)
+        ]
         new_active = authorized[0] if authorized else ""
         if new_active != cur:
             self.state["agent_active_id"] = new_active
@@ -145,6 +149,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                         "name": "默认工作区",
                         "color": "blue",
                         "agent_enabled": True,
+                        "pool_eligible": True,
                         "seed": cfg.DEFAULT_SEED,
                         "platform": cfg.DEFAULT_PLATFORM,
                         "lang": cfg.DEFAULT_LANG,
@@ -161,6 +166,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                         "name": "工作区 02",
                         "color": "emerald",
                         "agent_enabled": False,
+                        "pool_eligible": True,
                         "seed": 618392047,
                         "platform": cfg.DEFAULT_PLATFORM,
                         "lang": cfg.DEFAULT_LANG,
@@ -177,6 +183,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                         "name": "工作区 03",
                         "color": "amber",
                         "agent_enabled": False,
+                        "pool_eligible": True,
                         "seed": 482910375,
                         "platform": cfg.DEFAULT_PLATFORM,
                         "lang": cfg.DEFAULT_LANG,
@@ -201,6 +208,9 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                 changed = True
             if "agent_enabled" not in prof:
                 prof["agent_enabled"] = bool(prof["id"] == "env-01" or prof["id"] == legacy_active)
+                changed = True
+            if "pool_eligible" not in prof or not isinstance(prof.get("pool_eligible"), bool):
+                prof["pool_eligible"] = bool(prof.get("pool_eligible", True))
                 changed = True
             norm_tags = cfg.normalize_tags(prof.get("tags"))
             if prof.get("tags") != norm_tags:
@@ -695,6 +705,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
             "color": prof.get("color", "blue"),
             "color_hex": cfg.resolve_color_hex(prof.get("color")),
             "agent_enabled": agent_enabled,
+            "pool_eligible": bool(prof.get("pool_eligible", True)),
             "seed": prof["seed"],
             "platform": prof["platform"],
             "lang": prof["lang"],
@@ -725,7 +736,9 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
             "cdp_ready": cdp_ready,
             "tabs_count": tabs_count,
             "active_tab": cfg._build_active_tab(tabs_list),
-            "is_agent_active": bool(agent_enabled and active_id and eid == active_id),
+            "is_agent_active": bool(
+                agent_enabled and bool(prof.get("pool_eligible", True)) and active_id and eid == active_id
+            ),
             "needs_restart": needs_restart,
             "availability": availability,
             "lease": lease_pub,
@@ -810,6 +823,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
             out.append(await self.serialize_profile(prof, active_id))
         summary = {
             "authorized": len(out),
+            "pool_eligible": sum(1 for p in out if p.get("pool_eligible", True)),
             "running": sum(1 for p in out if p.get("running")),
             "free": sum(1 for p in out if p.get("availability") == "free"),
             "leased": sum(1 for p in out if p.get("availability") == "leased"),
@@ -903,6 +917,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
         notes = str(payload.get("notes") or "").strip()
         auto_start = bool(payload.get("auto_start", False))
         agent_enabled = bool(payload.get("agent_enabled", False))
+        pool_eligible = bool(payload.get("pool_eligible", True))
 
         async with self.state_lock:
             env_id = raw_id or self._next_env_id()
@@ -923,6 +938,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                 "name": name,
                 "color": color,
                 "agent_enabled": agent_enabled,
+                "pool_eligible": pool_eligible,
                 "seed": seed,
                 "platform": platform,
                 "lang": lang,
@@ -1038,6 +1054,9 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
 
             if "agent_enabled" in payload:
                 staged["agent_enabled"] = bool(payload["agent_enabled"])
+
+            if "pool_eligible" in payload:
+                staged["pool_eligible"] = bool(payload["pool_eligible"])
 
             want_immediate_restart = bool(payload.get("apply_immediately", False))
             force_restart = bool(payload.get("force", False))

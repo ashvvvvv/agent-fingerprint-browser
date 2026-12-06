@@ -158,7 +158,7 @@ __FP_CONSOLE_CSS__
               <th style="width:126px">状态</th>
               <th style="width:22%">指纹参数</th>
               <th style="width:14%">代理网络</th>
-              <th style="width:112px">Agent 权限</th>
+              <th style="width:144px">Agent 权限</th>
               <th style="width:158px">操作</th>
             </tr>
           </thead>
@@ -376,7 +376,17 @@ __FP_CONSOLE_CSS__
           <div class="toggle-row-sub">开启后可通过受控 CDP 网关发现并连接此环境</div>
         </div>
         <label class="switch">
-          <input id="fAgent" type="checkbox">
+          <input id="fAgent" type="checkbox" onchange="syncPoolRowState()">
+          <span class="switch-track"></span>
+        </label>
+      </div>
+      <div class="toggle-row" id="poolToggleRow">
+        <div>
+          <div class="toggle-row-title">允许加入自动派号池</div>
+          <div class="toggle-row-sub">开启时允许未指定环境的任务自动领用；关闭则设为“仅点名使用”（保护重要大号不被随机抓去爬取）</div>
+        </div>
+        <label class="switch">
+          <input id="fPoolEligible" type="checkbox" checked>
           <span class="switch-track"></span>
         </label>
       </div>

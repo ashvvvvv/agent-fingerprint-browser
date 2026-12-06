@@ -247,6 +247,8 @@ class AgentLeaseMixin:
                 raise KeyError(f"工作区 '{env_id}' 不存在")
             if not prof.get("agent_enabled", False) and not allow_auto_grant:
                 raise PermissionError(f"工作区 '{env_id}' 未开启 Agent 控制权限")
+            if not allow_auto_grant and not prof.get("pool_eligible", True):
+                raise PermissionError(f"工作区 '{env_id}' 已设为“仅点名使用”，不可设为无指定默认路由")
             if not allow_auto_grant:
                 if self.handoffs.get(env_id, {}).get("state") == "pending":
                     raise cfg.LockedError(
@@ -296,8 +298,11 @@ class AgentLeaseMixin:
                 raise KeyError(f"工作区 '{env_id}' 不存在")
             if allow_auto_grant:
                 prof["agent_enabled"] = True
+                prof["pool_eligible"] = True
             else:
                 self._require_agent_profile_locked(env_id)
+                if not prof.get("pool_eligible", True):
+                    raise PermissionError(f"工作区 '{env_id}' 已设为“仅点名使用”，不可设为无指定默认路由")
                 if self.handoffs.get(env_id, {}).get("state") == "pending":
                     raise cfg.LockedError(f"工作区 '{env_id}' 正等待人工处理", "ENV_HANDOFF_PENDING", {"env_id": env_id})
                 ex_after = self.exclusive_leases.get(env_id)
@@ -361,7 +366,15 @@ class AgentLeaseMixin:
                     self.save_state_sync()
                 active_id = self.state.get("agent_active_id") or ""
                 prof = self.find_profile(active_id) if active_id else None
-                if not prof or not prof.get("agent_enabled", False):
+                if not prof or not prof.get("agent_enabled", False) or not prof.get("pool_eligible", True):
+                    has_explicit_only = any(
+                        p.get("agent_enabled", False) and not p.get("pool_eligible", True)
+                        for p in self.state.get("profiles", [])
+                    )
+                    if has_explicit_only:
+                        raise PermissionError(
+                            "当前没有开启“允许自动派号”的工作区（已授权环境均处于“仅点名使用”保护状态，请显式指定环境 ID）"
+                        )
                     raise PermissionError("当前没有已授予 Agent 权限的浏览器工作区，请先在工作台开启权限")
                 target_id = active_id
 
@@ -504,7 +517,15 @@ class AgentLeaseMixin:
                     self.save_state_sync()
                 active_id = self.state.get("agent_active_id") or ""
                 prof = self.find_profile(active_id) if active_id else None
-                if not prof or not prof.get("agent_enabled", False):
+                if not prof or not prof.get("agent_enabled", False) or not prof.get("pool_eligible", True):
+                    has_explicit_only = any(
+                        p.get("agent_enabled", False) and not p.get("pool_eligible", True)
+                        for p in self.state.get("profiles", [])
+                    )
+                    if has_explicit_only:
+                        raise PermissionError(
+                            "当前没有开启“允许自动派号”的工作区（已授权环境均处于“仅点名使用”保护状态，请显式指定环境 ID）"
+                        )
                     raise PermissionError("当前没有已授予 Agent 权限的浏览器工作区，请先在工作台开启权限")
                 target_id = active_id
 
@@ -809,6 +830,7 @@ class AgentLeaseMixin:
                         p
                         for p in self.state.get("profiles", [])
                         if p.get("agent_enabled", False)
+                        and p.get("pool_eligible", True)
                         and p["id"] not in excl_set
                         and (not req_plat or p.get("platform") == req_plat)
                         and (
@@ -817,6 +839,14 @@ class AgentLeaseMixin:
                         )
                     ]
                     if not auth_profs:
+                        has_explicit_only = any(
+                            p.get("agent_enabled", False) and not p.get("pool_eligible", True)
+                            for p in self.state.get("profiles", [])
+                        )
+                        if has_explicit_only and not req_tags_low and not req_plat:
+                            raise PermissionError(
+                                "当前没有允许自动派号的工作区（已授权环境均处于“仅点名使用”保护状态，请显式指定 env_id）"
+                            )
                         raise PermissionError("当前没有符合条件且已授予 Agent 权限的工作区")
 
                     def _sort_key(p: dict) -> tuple[int, int]:
@@ -901,6 +931,8 @@ class AgentLeaseMixin:
             self._sweep_expired_locked(now_after)
             try:
                 target_prof = dict(self._require_agent_profile_locked(chosen_id))
+                if not env_id and not target_prof.get("pool_eligible", True):
+                    raise PermissionError(f"工作区 '{chosen_id}' 已切换为“仅点名使用”，取消自动派号")
             except Exception:
                 _rollback_claim_locked()
                 raise

@@ -101,13 +101,30 @@ def load_gateway_config() -> const.GatewayEndpointConfig:
     origin_http = f"{sp_h.scheme}://{sp_h.netloc}"
     origin_ws = f"{sp_w.scheme}://{sp_w.netloc}"
     path_parts = [p for p in sp_h.path.split("/") if p]
+    extracted_env = ""
+    if len(path_parts) >= 3 and path_parts[-2] == "p" and const.ENV_ID_RE.fullmatch(path_parts[-1]):
+        extracted_env = path_parts[-1]
+        path_parts = path_parts[:-2]
+    elif len(path_parts) >= 2 and path_parts[-2] == "json":
+        path_parts = path_parts[:-2]
+
     token = path_parts[0] if path_parts else ""
+    clean_prefix = ("/" + "/".join(path_parts)) if path_parts else ""
+    http_root = f"{origin_http}{clean_prefix}"
+    ws_root = f"{origin_ws}{clean_prefix}"
+
+    raw_def_env = os.environ.get("FP_BROWSER_ENV_ID", "").strip() or extracted_env
+    def_env_id = raw_def_env if (raw_def_env and const.ENV_ID_RE.fullmatch(raw_def_env)) else ""
+    def_tags = tuple(normalize_tags(os.environ.get("FP_BROWSER_TAGS", "")))
+
     return const.GatewayEndpointConfig(
-        http_base=http_base,
-        ws_base=ws_base,
+        http_base=http_root,
+        ws_base=ws_root,
         origin_http=origin_http,
         origin_ws=origin_ws,
         token=token,
+        default_env_id=def_env_id,
+        default_tags=def_tags,
     )
 
 
