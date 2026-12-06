@@ -20,7 +20,7 @@ from . import singbox_relay
 from . import x11_bridge
 from .agent_lease import AgentLeaseMixin
 from .auth import AdminAuthMixin
-from .browser_engine import BrowserEngineAdapter, get_browser_engine
+from .browser_engine import BrowserEngineAdapter, CdpBridgeForwarder, get_browser_engine
 from .handoff import HandoffMixin
 
 
@@ -41,10 +41,12 @@ class ProfileRuntime:
         launched_window_size: str = "",
         launched_media_device_mode: str = "",
         runtime_metadata: dict | None = None,
+        cdp_bridge: CdpBridgeForwarder | None = None,
     ):
         self.env_id = env_id
         self.proc = proc
         self.relay = relay
+        self.cdp_bridge = cdp_bridge
         self.launched_proxy = launched_proxy
         self.launched_color = launched_color
         self.launched_seed = launched_seed
@@ -78,6 +80,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
         self.profile_locks: dict[str, asyncio.Lock] = {}
         self.config_locks: dict[str, asyncio.Lock] = {}
         self.runtimes: dict[str, ProfileRuntime] = {}
+        self.cdp_bridges: dict[str, CdpBridgeForwarder] = {}
         self.state: dict = {}
         self.shutting_down = False
         self.decor_proc: asyncio.subprocess.Process | None = None
@@ -323,9 +326,32 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                 await self.focus_profile_window(head_eid, retry_sec=0.5)
                 await self._sync_handoff_x11(focus_head=True)
 
+    async def _stop_cdp_bridge(self, env_id: str, expected: CdpBridgeForwarder | None = None) -> None:
+        async with self.state_lock:
+            bridge = self.cdp_bridges.get(env_id)
+            if bridge is None or (expected is not None and bridge is not expected):
+                return
+            self.cdp_bridges.pop(env_id, None)
+        try:
+            await bridge.stop()
+        except Exception as exc:
+            cfg.log(f"停止工作区 {env_id} CDP 桥接转发失败: {exc}")
+
+    async def _ensure_cdp_bridge(self, env_id: str, cdp_port: int) -> CdpBridgeForwarder | None:
+        await self._stop_cdp_bridge(env_id)
+        bridge = CdpBridgeForwarder(cdp_port, cfg.FP_CDP_BIND_ADDR)
+        if not bridge.listen_hosts:
+            return None
+        await bridge.start()
+        async with self.state_lock:
+            self.cdp_bridges[env_id] = bridge
+        return bridge
+
     async def _watch_process(self, env_id: str, rt: ProfileRuntime) -> None:
         code = await rt.proc.wait()
         cfg.log(f"工作区 {env_id} 浏览器进程已退出 (pid={rt.proc.pid}, code={code})，容器保持运行")
+        if rt.cdp_bridge is not None:
+            await self._stop_cdp_bridge(env_id, expected=rt.cdp_bridge)
         if rt.relay is not None:
             await rt.relay.stop()
         async with self.state_lock:
@@ -350,6 +376,8 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
             if old_rt.proc.returncode is None:
                 ready, _ = await self._probe_cdp(prof_snap["cdp_port"])
                 if ready:
+                    if env_id not in self.cdp_bridges:
+                        old_rt.cdp_bridge = await self._ensure_cdp_bridge(env_id, int(prof_snap["cdp_port"]))
                     if focus_window:
                         await self.focus_profile_window(env_id)
                     async with self.state_lock:
@@ -365,10 +393,12 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
 
         proxy_url = (prof_snap.get("proxy") or "").strip()
         relay: singbox_relay.LocalProxyRelay | None = None
+        cdp_bridge: CdpBridgeForwarder | None = None
         relay_port = int(prof_snap["cdp_port"]) + cfg.RELAY_PORT_OFFSET
         proc: asyncio.subprocess.Process | None = None
         new_rt: ProfileRuntime | None = None
         try:
+            await self._stop_cdp_bridge(env_id)
             if self.shutting_down:
                 raise RuntimeError(f"服务正在关闭，中止启动工作区 {env_id}")
             if proxy_url:
@@ -438,7 +468,13 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
 
             if not ready:
                 raise RuntimeError(f"工作区 {env_id} CDP 端口 {prof_snap['cdp_port']} 就绪超时")
+            cdp_bridge = await self._ensure_cdp_bridge(env_id, int(prof_snap["cdp_port"]))
+            new_rt.cdp_bridge = cdp_bridge
+            if self.shutting_down or proc.returncode is not None:
+                raise RuntimeError(f"工作区 {env_id} 启动完成前已退出或服务正在关闭")
         except Exception:
+            if cdp_bridge is not None:
+                await self._stop_cdp_bridge(env_id, expected=cdp_bridge)
             if proc is not None and proc.returncode is None:
                 try:
                     proc.kill()
@@ -502,6 +538,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                 next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=clear_handoff)
                 self.ws_stats.pop(env_id, None)
 
+        await self._stop_cdp_bridge(env_id)
         if rt:
             if rt.proc.returncode is None:
                 try:
@@ -1208,5 +1245,8 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                 await asyncio.wait_for(self.decor_proc.wait(), timeout=2.0)
             except Exception:
                 pass
-        ids = list(self.runtimes.keys())
+        ids = list(dict.fromkeys(list(self.runtimes.keys()) + list(self.cdp_bridges.keys())))
         await asyncio.gather(*(self.stop_profile(eid) for eid in ids), return_exceptions=True)
+        rem_bridges = list(self.cdp_bridges.keys())
+        if rem_bridges:
+            await asyncio.gather(*(self._stop_cdp_bridge(eid) for eid in rem_bridges), return_exceptions=True)
