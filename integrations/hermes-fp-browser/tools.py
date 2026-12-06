@@ -124,7 +124,7 @@ def handle_fp_workspaces(
     task_id: str | None = None,
 ) -> str:
     action = str((args or {}).get("action") or "").strip().lower()
-    session_name = str((args or {}).get("session") or "").strip()
+    session_name = str((args or {}).get("session") or (args or {}).get("session_name") or "").strip()
     tid = str(task_id or "default")
 
     try:
@@ -161,11 +161,11 @@ def handle_fp_workspaces(
         except ValueError as ve:
             return json.dumps({"ok": False, "error": str(ve)}, ensure_ascii=False)
 
-    if action == "clear_pin":
+    if action in ("clear_pin", "unpin"):
         removed = provider.clear_pin(task_id=tid, session_name=session_name)
         return json.dumps({"ok": True, "cleared": removed}, ensure_ascii=False)
 
-    if action == "current":
+    if action in ("current", "status"):
         eff_key = f"bu-named-{session_name}" if session_name else tid
         pin = provider.get_effective_pin(eff_key, cfg)
         active = provider.get_active_session_for_task(task_id=tid, session_name=session_name)
@@ -208,7 +208,7 @@ def handle_fp_handoff(
     task_id: str | None = None,
 ) -> str:
     tid = str(task_id or "default")
-    session_name = str((args or {}).get("session") or "").strip()
+    session_name = str((args or {}).get("session") or (args or {}).get("session_name") or "").strip()
     raw_eid = str((args or {}).get("env_id") or "").strip()
     reason = str((args or {}).get("reason") or "manual_assist").strip().lower()
     message = str((args or {}).get("message") or "").strip()
