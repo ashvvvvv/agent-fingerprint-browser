@@ -38,6 +38,7 @@ PORT = _cfg.PORT
 CDP_TOKEN = _cfg.CDP_TOKEN
 INTERNAL_TOKEN_FILE = _cfg.INTERNAL_TOKEN_FILE
 PUBLIC_WS_BASE = _cfg.PUBLIC_WS_BASE
+STEALTH_GUARD = _cfg.STEALTH_GUARD
 ENV_ID_RE = _cfg.ENV_ID_RE
 _IPV4_ZERO_NET = _cfg._IPV4_ZERO_NET
 _MAX_TARGET_MSG_DEPTH = _cfg._MAX_TARGET_MSG_DEPTH
@@ -49,6 +50,8 @@ _READONLY_SENSITIVE_FRAME_KEYWORDS = _cfg._READONLY_SENSITIVE_FRAME_KEYWORDS
 _READONLY_FAST_ID_RE = _cfg._READONLY_FAST_ID_RE
 _READONLY_FAST_SID_RE = _cfg._READONLY_FAST_SID_RE
 _WS_NAV_FAST_MARKERS = _cfg._WS_NAV_FAST_MARKERS
+_WS_STEALTH_FAST_MARKERS = _cfg._WS_STEALTH_FAST_MARKERS
+is_stealth_guard_enabled = _cfg.is_stealth_guard_enabled
 HOP_BY_HOP = _cfg.HOP_BY_HOP
 ALLOWED_PROFILE_ACTIONS = _cfg.ALLOWED_PROFILE_ACTIONS
 READONLY_HTTP_JSON_PATHS = _cfg.READONLY_HTTP_JSON_PATHS
@@ -106,6 +109,7 @@ sync_ws_presence_once = _mgr.sync_ws_presence_once
 ws_sync_loop = _mgr.ws_sync_loop
 
 # Proxy & HTTP routes
+_check_cdp_ws_stealth_guard = _proxy._check_cdp_ws_stealth_guard
 proxy_cdp = _proxy.proxy_cdp
 upstream_error_middleware = _routes.upstream_error_middleware
 healthz = _routes.healthz

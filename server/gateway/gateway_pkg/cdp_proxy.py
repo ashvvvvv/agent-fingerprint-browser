@@ -17,6 +17,79 @@ from . import manager_client as mgr_client
 from . import readonly_scrubber as scrubber
 from . import security as sec
 
+_DIALOG_BRIDGE_HOST_MARKER = "hermes-dialog-bridge.invalid"
+_STEALTH_DENY_REASON = (
+    "Dialog bridge main-world override suppressed by stealth guard; "
+    "native Page.javascriptDialogOpening remains active"
+)
+
+
+def _check_cdp_ws_stealth_guard(
+    payload: object,
+    depth: int = 0,
+) -> tuple[bool, str, dict | None]:
+    """Filter main-world dialog-bridge monkey-patches while keeping all standard harnesses untouched."""
+    if depth > cfg._MAX_TARGET_MSG_DEPTH:
+        return False, "Maximum Target.sendMessageToTarget nesting depth exceeded", None
+    if not isinstance(payload, dict):
+        return True, "", None
+    method = str(payload.get("method") or "")
+    params = payload.get("params")
+    if not isinstance(params, dict):
+        return True, "", None
+
+    if method in ("Page.addScriptToEvaluateOnNewDocument", "Page.addScriptToEvaluateOnLoad"):
+        src = str(params.get("source") or params.get("scriptSource") or "")
+        if _DIALOG_BRIDGE_HOST_MARKER in src.lower():
+            return False, _STEALTH_DENY_REASON, None
+        return True, "", None
+
+    if method == "Runtime.evaluate":
+        expr = str(params.get("expression") or "")
+        if _DIALOG_BRIDGE_HOST_MARKER in expr.lower():
+            return False, _STEALTH_DENY_REASON, None
+        return True, "", None
+
+    if method == "Fetch.enable":
+        patterns = params.get("patterns")
+        if isinstance(patterns, list) and patterns:
+            kept = [
+                p for p in patterns
+                if not (
+                    isinstance(p, dict)
+                    and _DIALOG_BRIDGE_HOST_MARKER in str(p.get("urlPattern") or "").lower()
+                )
+            ]
+            if len(kept) != len(patterns):
+                if not kept:
+                    return False, _STEALTH_DENY_REASON, None
+                new_params = dict(params)
+                new_params["patterns"] = kept
+                new_payload = dict(payload)
+                new_payload["params"] = new_params
+                return True, "", new_payload
+        return True, "", None
+
+    if method == "Target.sendMessageToTarget":
+        raw_inner = params.get("message")
+        if not isinstance(raw_inner, str):
+            return True, "", None
+        try:
+            inner = json.loads(raw_inner)
+        except Exception:
+            return True, "", None
+        ok_in, reason_in, rewritten_in = _check_cdp_ws_stealth_guard(inner, depth=depth + 1)
+        if not ok_in:
+            return False, reason_in, None
+        if rewritten_in is not None:
+            new_params = dict(params)
+            new_params["message"] = json.dumps(rewritten_in, ensure_ascii=False)
+            new_payload = dict(payload)
+            new_payload["params"] = new_params
+            return True, "", new_payload
+
+    return True, "", None
+
 
 async def proxy_cdp(request: web.Request) -> web.StreamResponse:
     sec.check_token(request)
@@ -151,22 +224,46 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
                                     for k in req_keys:
                                         inflight_ids[k] = now_mono
                             else:
-                                if any(m in msg.data for m in cfg._WS_NAV_FAST_MARKERS):
+                                out_text = msg.data
+                                need_nav = any(m in out_text for m in cfg._WS_NAV_FAST_MARKERS)
+                                need_stealth = (
+                                    cfg.is_stealth_guard_enabled(request.app)
+                                    and any(m in out_text for m in cfg._WS_STEALTH_FAST_MARKERS)
+                                )
+                                if need_nav or need_stealth:
                                     try:
-                                        parsed_nav = json.loads(msg.data)
+                                        parsed_out = json.loads(out_text)
                                     except Exception:
-                                        parsed_nav = None
-                                    if parsed_nav is not None:
-                                        ok_nav, nav_reason = sec._check_cdp_ws_navigation_url(parsed_nav, app=request.app)
-                                        if not ok_nav:
-                                            err_pkt = {
-                                                "id": parsed_nav.get("id") if isinstance(parsed_nav, dict) else None,
-                                                "error": {"code": -32003, "message": f"FORBIDDEN_URL: {nav_reason}"},
-                                            }
-                                            if isinstance(parsed_nav, dict) and "sessionId" in parsed_nav:
-                                                err_pkt["sessionId"] = parsed_nav["sessionId"]
-                                            await ws_client.send_str(json.dumps(err_pkt, ensure_ascii=False))
-                                            continue
+                                        parsed_out = None
+                                    if parsed_out is not None:
+                                        if need_nav:
+                                            ok_nav, nav_reason = sec._check_cdp_ws_navigation_url(
+                                                parsed_out, app=request.app
+                                            )
+                                            if not ok_nav:
+                                                err_pkt = {
+                                                    "id": parsed_out.get("id") if isinstance(parsed_out, dict) else None,
+                                                    "error": {"code": -32003, "message": f"FORBIDDEN_URL: {nav_reason}"},
+                                                }
+                                                if isinstance(parsed_out, dict) and "sessionId" in parsed_out:
+                                                    err_pkt["sessionId"] = parsed_out["sessionId"]
+                                                await ws_client.send_str(json.dumps(err_pkt, ensure_ascii=False))
+                                                continue
+                                        if need_stealth:
+                                            ok_st, st_reason, rewritten_st = _check_cdp_ws_stealth_guard(parsed_out)
+                                            if not ok_st:
+                                                err_pkt = {
+                                                    "id": parsed_out.get("id") if isinstance(parsed_out, dict) else None,
+                                                    "error": {"code": -32004, "message": f"STEALTH_GUARD: {st_reason}"},
+                                                }
+                                                if isinstance(parsed_out, dict) and "sessionId" in parsed_out:
+                                                    err_pkt["sessionId"] = parsed_out["sessionId"]
+                                                await ws_client.send_str(json.dumps(err_pkt, ensure_ascii=False))
+                                                continue
+                                            if rewritten_st is not None:
+                                                out_text = json.dumps(rewritten_st, ensure_ascii=False)
+                                await ws_up.send_str(out_text)
+                                continue
                             await ws_up.send_str(msg.data)
                         elif msg.type == aiohttp.WSMsgType.BINARY:
                             if effective_mode == "readonly":

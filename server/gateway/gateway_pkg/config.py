@@ -19,6 +19,7 @@ PORT: int
 CDP_TOKEN: str
 INTERNAL_TOKEN_FILE: Path
 PUBLIC_WS_BASE: str
+STEALTH_GUARD: bool
 
 ENV_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,31}\Z")
 
@@ -43,6 +44,11 @@ _READONLY_FAST_SID_RE = re.compile(r'"sessionId"\s*:\s*"((?:[^"\\]|\\.)*)"')
 _WS_NAV_FAST_MARKERS = (
     "Page.navigate",
     "Target.createTarget",
+    "Target.sendMessageToTarget",
+    "\\u",
+)
+_WS_STEALTH_FAST_MARKERS = (
+    "hermes-dialog-bridge",
     "Target.sendMessageToTarget",
     "\\u",
 )
@@ -302,9 +308,30 @@ def resolve_cdp_upstream_host(app: web.Application | None = None) -> str:
     return cfg_host or "127.0.0.1"
 
 
+def _parse_bool_env(raw: str | None, *, default: bool = True) -> bool:
+    if raw is None:
+        return default
+    val = raw.strip().lower()
+    if not val:
+        return default
+    if val in ("0", "false", "no", "off"):
+        return False
+    if val in ("1", "true", "yes", "on"):
+        return True
+    return default
+
+
+def is_stealth_guard_enabled(app: web.Application | None = None) -> bool:
+    if app is not None and app.get("stealth_guard") is not None:
+        return bool(app["stealth_guard"])
+    if "FP_STEALTH_GUARD" in os.environ:
+        return _parse_bool_env(os.environ.get("FP_STEALTH_GUARD"), default=True)
+    return bool(STEALTH_GUARD)
+
+
 def reload_from_env() -> None:
     """Refresh environment-backed configuration globals."""
-    global MANAGER_BASE, CDP_UPSTREAM, CDP_UPSTREAM_HOST, PORT, CDP_TOKEN, INTERNAL_TOKEN_FILE, PUBLIC_WS_BASE
+    global MANAGER_BASE, CDP_UPSTREAM, CDP_UPSTREAM_HOST, PORT, CDP_TOKEN, INTERNAL_TOKEN_FILE, PUBLIC_WS_BASE, STEALTH_GUARD
     MANAGER_BASE = os.environ.get("MANAGER_BASE", "http://127.0.0.1:9300").rstrip("/")
     CDP_UPSTREAM = os.environ.get("CDP_UPSTREAM", "http://127.0.0.1:19201").rstrip("/")
     env_cdp_host = _normalize_upstream_host(os.environ.get("CDP_UPSTREAM_HOST", ""))
@@ -315,6 +342,7 @@ def reload_from_env() -> None:
     CDP_TOKEN = os.environ.get("CDP_TOKEN", "").strip()
     INTERNAL_TOKEN_FILE = Path(os.environ.get("FP_INTERNAL_TOKEN_FILE", "/run/fp-internal.token"))
     PUBLIC_WS_BASE = _resolve_public_ws_base()
+    STEALTH_GUARD = _parse_bool_env(os.environ.get("FP_STEALTH_GUARD"), default=True)
 
 
 reload_from_env()

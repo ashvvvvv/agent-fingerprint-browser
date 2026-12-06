@@ -305,6 +305,7 @@ def create_app(
     internal_token: str | None = None,
     cdp_token: str | None = None,
     cdp_upstream_host: str | None = None,
+    stealth_guard: bool | None = None,
 ) -> web.Application:
     tok = cfg.resolve_internal_token(internal_token)
     cdp_tok = cfg.resolve_cdp_token(cdp_token)
@@ -312,6 +313,8 @@ def create_app(
     app["internal_token"] = tok
     app["cdp_token"] = cdp_tok
     app["explicit_cdp_token"] = cdp_tok if cdp_token is not None else None
+    if stealth_guard is not None:
+        app["stealth_guard"] = bool(stealth_guard)
     app["gateway_boot_id"] = secrets.token_hex(8)
     app["ws_sync_lock"] = asyncio.Lock()
     app["ws_sync_seq"] = 0

@@ -1,0 +1,7 @@
+name: fp-browser
+version: 1.0.0
+description: "Self-hosted multi-environment Apostate fingerprint browser provider for Hermes Agent: per-workspace sing-box/Xray proxy isolation, sliding exclusive leases, tag/account pinning, and live noVNC/RDP human handoff."
+author: agent-fingerprint-browser
+kind: backend
+provides_browser_providers:
+  - fp-browser
