@@ -444,7 +444,24 @@ async def test_live_hermes_provider_dual_ws_stealth_handoff_and_mcp_coexistence(
             assert await asyncio.to_thread(provider.close_session, sid1) is True
             assert await asyncio.to_thread(provider.close_session, sid2) is True
 
-            # 6) Verify existing MCP BrowserHarnessCore still works 100% unchanged on the same gateway!
+            # 6) Server-side pool_eligible=False on env-01 automatically steers unpinned Hermes tasks onto shop2_id!
+            await env.mgr.update_profile("env-01", {"pool_eligible": False})
+            sess_auto = await asyncio.to_thread(provider.create_session, "hermes-unpinned-scrape")
+            assert str(sess_auto["bb_session_id"]).startswith(f"{shop2_id}:ls_")
+            assert await asyncio.to_thread(provider.close_session, str(sess_auto["bb_session_id"])) is True
+
+            # Explicit pin to env-01 still lets Hermes operate the protected VIP workspace on demand
+            await asyncio.to_thread(
+                plugin.handle_fp_workspaces,
+                provider,
+                {"action": "pin", "env_id": "env-01"},
+                task_id="hermes-explicit-vip",
+            )
+            sess_vip = await asyncio.to_thread(provider.create_session, "hermes-explicit-vip")
+            assert str(sess_vip["bb_session_id"]).startswith("env-01:ls_")
+            assert await asyncio.to_thread(provider.close_session, str(sess_vip["bb_session_id"])) is True
+
+            # 7) Verify existing MCP BrowserHarnessCore still works 100% unchanged on the same gateway!
             mcp_harness = env.new_harness(owner="mcp-compat-worker")
             try:
                 claimed_mcp = await mcp_harness.claim_env("env-01", owner="mcp-compat-worker", purpose="compat check")
