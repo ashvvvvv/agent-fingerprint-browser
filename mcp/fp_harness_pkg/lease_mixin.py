@@ -217,6 +217,12 @@ class HarnessLeaseMixin:
     ) -> dict[str, Any]:
         gw = self._get_gw()
         clean_eid = cfg._validate_env_id(env_id, allow_auto=True)
+        eff_tags = tags
+        if not clean_eid and not cfg.normalize_tags(tags):
+            if gw.default_env_id:
+                clean_eid = gw.default_env_id
+            elif gw.default_tags:
+                eff_tags = list(gw.default_tags)
         if clean_eid:
             async with self._op_lock_for(clean_eid):
                 _, raw_data = await self._claim_lease_record(
@@ -227,7 +233,7 @@ class HarnessLeaseMixin:
                     mode=mode,
                     ephemeral=ephemeral,
                     request_id=request_id,
-                    tags=tags,
+                    tags=eff_tags,
                 )
         else:
             _, raw_data = await self._claim_lease_record(
@@ -238,7 +244,7 @@ class HarnessLeaseMixin:
                 mode=mode,
                 ephemeral=ephemeral,
                 request_id=request_id,
-                tags=tags,
+                tags=eff_tags,
             )
         return cfg.sanitize_public_dict(raw_data, gw)
 

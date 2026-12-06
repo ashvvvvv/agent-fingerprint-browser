@@ -556,14 +556,22 @@ function render() {
       proxyHtml = '<div class="cell-primary mono" title="' + esc(p.proxy_masked) + '">' + esc(p.proxy_masked) + '</div><div class="cell-secondary">已配置 · 启动后生效</div>';
     }
 
-    const isDef = p.agent_enabled && (p.id === state.agent_active_id);
+    const poolOk = p.pool_eligible !== false;
+    const isDef = p.agent_enabled && poolOk && (p.id === state.agent_active_id);
+    const modeBadge = p.agent_enabled
+      ? '<button type="button" class="pool-pill' + (poolOk ? '' : ' explicit-only') + '" ' +
+        'title="' + (poolOk ? '当前允许自动派号；点击切换为“仅点名使用”以保护重要大号' : '当前已保护（仅点名使用，自动派号会跳过）；点击恢复加入自动池') + '" ' +
+        'onclick="togglePoolMode(\'' + esc(p.id) + '\', ' + (poolOk ? 'false' : 'true') + ')">' +
+        (poolOk ? (isDef ? '自动池·默认' : '自动池') : '仅点名') +
+        '</button>'
+      : '';
     const permHtml =
       '<div class="perm-wrap">' +
         '<label class="switch" title="切换 Agent 控制权限">' +
           '<input type="checkbox" ' + (p.agent_enabled ? 'checked' : '') + ' onchange="togglePerm(\'' + esc(p.id) + '\', this.checked)">' +
           '<span class="switch-track"></span>' +
         '</label>' +
-        (isDef ? '<span class="tag-plain">默认</span>' : '') +
+        modeBadge +
       '</div>';
 
     const resumeBtn = (p.handoff && p.handoff.state === 'pending')
@@ -628,19 +636,20 @@ function renderApiView(authList) {
   const sel = document.getElementById('defRouteSelect');
   const btn = document.getElementById('defRouteBtn');
   const lbl = document.getElementById('defRouteLabel');
-  if (!authList.length) {
+  const poolAuthList = authList.filter(p => p.pool_eligible !== false);
+  if (!poolAuthList.length) {
     routeOptions = [];
     sel.value = '';
     btn.disabled = true;
-    lbl.textContent = '当前无已授权环境';
+    lbl.textContent = authList.length ? '当前无自动池环境（均为仅点名）' : '当前无已授权环境';
   } else {
-    routeOptions = authList.map(p => ({
+    routeOptions = poolAuthList.map(p => ({
       value: p.id,
       label: p.name + ' (' + p.id + ')',
       sub: p.running ? '运行中' : '已停止'
     }));
     btn.disabled = false;
-    const picked = authList.find(p => p.id === state.agent_active_id) || authList[0];
+    const picked = poolAuthList.find(p => p.id === state.agent_active_id) || poolAuthList[0];
     setDefRouteValue(picked.id);
   }
 
@@ -680,6 +689,29 @@ async function togglePerm(id, enabled) {
   } catch (e) {
     toast(e.message);
     await loadProfiles();
+  }
+}
+
+async function togglePoolMode(id, poolEligible) {
+  closeRowMenu();
+  try {
+    await api('api/profiles/' + encodeURIComponent(id), {
+      method: 'PATCH',
+      body: JSON.stringify({ pool_eligible: Boolean(poolEligible) })
+    });
+    toast(poolEligible ? ('已允许 ' + id + ' 加入自动派号池') : ('已将 ' + id + ' 设为“仅点名使用”（自动派号将跳过）'));
+    await loadProfiles();
+  } catch (e) {
+    toast(e.message);
+    await loadProfiles();
+  }
+}
+
+function syncPoolRowState() {
+  const agEl = document.getElementById('fAgent');
+  const rowEl = document.getElementById('poolToggleRow');
+  if (rowEl && agEl) {
+    rowEl.style.opacity = agEl.checked ? '1' : '0.5';
   }
 }
 
@@ -738,8 +770,15 @@ function openRowMenu(ev, id) {
   if (p.running) {
     items.push('<button class="ctx-item" onclick="doAct(\'' + esc(id) + '\', \'restart\')"><span>重启浏览器进程</span></button>');
   }
-  if (p.agent_enabled && p.id !== state.agent_active_id) {
-    items.push('<button class="ctx-item" onclick="doAct(\'' + esc(id) + '\', \'activate\')"><span>设为默认网关路由</span></button>');
+  if (p.agent_enabled) {
+    const curPool = p.pool_eligible !== false;
+    items.push(
+      '<button class="ctx-item" onclick="togglePoolMode(\'' + esc(id) + '\', ' + (curPool ? 'false' : 'true') + ')">' +
+      '<span>' + (curPool ? '设为仅点名使用' : '恢复加入自动派号池') + '</span></button>'
+    );
+    if (curPool && p.id !== state.agent_active_id) {
+      items.push('<button class="ctx-item" onclick="doAct(\'' + esc(id) + '\', \'activate\')"><span>设为默认网关路由</span></button>');
+    }
   }
   if (!p.protected) {
     items.push('<div class="ctx-sep"></div>');
@@ -1169,6 +1208,8 @@ function openEditor(id) {
     if (cnElNew) cnElNew.checked = Boolean(state.default_canvas_noise);
     document.getElementById('fProxy').value = '';
     document.getElementById('fAgent').checked = false;
+    const peNew = document.getElementById('fPoolEligible');
+    if (peNew) peNew.checked = true;
     document.getElementById('fAutoStart').checked = false;
   } else {
     const p = state.profiles.find(x => x.id === id);
@@ -1190,8 +1231,11 @@ function openEditor(id) {
     if (cnElEdit) cnElEdit.checked = Boolean(p.canvas_noise);
     document.getElementById('fProxy').value = p.proxy_masked || '';
     document.getElementById('fAgent').checked = !!p.agent_enabled;
+    const peEdit = document.getElementById('fPoolEligible');
+    if (peEdit) peEdit.checked = p.pool_eligible !== false;
     document.getElementById('fAutoStart').checked = !!p.auto_start;
   }
+  syncPoolRowState();
   renderSwatches();
   renderEditorTags();
   document.getElementById('drawerBackdrop').classList.add('open');
@@ -1254,6 +1298,7 @@ async function submitEditor(ev) {
     canvas_noise: Boolean(document.getElementById('fCanvasNoise') && document.getElementById('fCanvasNoise').checked),
     tags: editingTags.slice(),
     agent_enabled: document.getElementById('fAgent').checked,
+    pool_eligible: document.getElementById('fPoolEligible') ? document.getElementById('fPoolEligible').checked : true,
     auto_start: document.getElementById('fAutoStart').checked
   };
   if (!editingId || proxyDirty) {

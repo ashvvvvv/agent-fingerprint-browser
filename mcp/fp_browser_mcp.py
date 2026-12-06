@@ -78,6 +78,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "description": (
             "List authorized remote browser workspaces, including workspace ID, display name, "
             "tags (user-defined labels for identifying workspace purpose or account group), "
+            "pool_eligible (true = in auto-allocation pool; false = explicit-only account protected from random pool claims), "
             "window border color, running status, availability (free, leased, verifying, "
             "busy_implicit, handoff_pending), active tab summary, viewport dimensions, and "
             "human handoff state. Optionally filter by tag."
@@ -97,9 +98,9 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "name": "fp_claim_env",
         "description": (
             "Claim an exclusive operational lease on a specific authorized browser workspace "
-            "(or omit env_id to claim any free authorized workspace from the pool, optionally "
-            "filtered by tags). Automatically starts the browser process in the background if "
-            "stopped without stealing desktop window focus."
+            "(or omit env_id to claim any free pool_eligible workspace from the auto-allocation pool, "
+            "optionally filtered by tags; workspaces marked pool_eligible=false require an explicit env_id). "
+            "Automatically starts the browser process in the background if stopped without stealing desktop window focus."
         ),
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
         "inputSchema": {

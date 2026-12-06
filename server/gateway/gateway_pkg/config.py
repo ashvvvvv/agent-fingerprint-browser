@@ -492,6 +492,7 @@ def sanitize_profile_for_agent(
         "tabs_count": int(prof.get("tabs_count", 0)),
         "active_tab": prof.get("active_tab"),
         "agent_enabled": bool(prof.get("agent_enabled", True)),
+        "pool_eligible": bool(prof.get("pool_eligible", True)),
         "is_agent_active": bool(prof.get("is_agent_active")),
         "is_default_target": bool(prof.get("is_agent_active")),
         "availability": prof.get("availability", "free"),

@@ -911,7 +911,9 @@ def test_scheme_a_compose_bridge_and_cdp_bind_addr_invariants() -> None:
         assert "--remote-debugging-address=127.0.0.1" in args_default
         assert "--remote-allow-origins=*" not in args_default
 
-        # FP_CDP_BIND_ADDR=0.0.0.0 -> honored via reload_from_env() and synced on fp_manager facade
+        # FP_CDP_BIND_ADDR=0.0.0.0 -> honored via reload_from_env() and synced on fp_manager facade,
+        # while Chromium ALWAYS stays on --remote-debugging-address=127.0.0.1 (Apostate 155 ignores it
+        # and keeping older Chromium on 127.0.0.1 avoids EADDRINUSE with CdpBridgeForwarder & 127.0.0.2 exposure)
         with mock.patch.dict(os.environ, {"FP_CDP_BIND_ADDR": "0.0.0.0"}, clear=False):
             fp_manager.reload_from_env()
             assert pkg_cfg.FP_CDP_BIND_ADDR == "0.0.0.0"
@@ -923,10 +925,30 @@ def test_scheme_a_compose_bridge_and_cdp_bind_addr_invariants() -> None:
                 disp_geom=sample_geom,
                 relay_port=None,
             )
-            assert "--remote-debugging-address=0.0.0.0" in args_all
+            assert "--remote-debugging-address=127.0.0.1" in args_all
+            assert "--remote-debugging-address=0.0.0.0" not in args_all
             assert "--remote-allow-origins=*" not in args_all
 
-        # Facade mock.patch.object propagation for FP_CDP_BIND_ADDR & gateway CDP_UPSTREAM_HOST
+        # Explicit bridge IP also keeps Chromium on 127.0.0.1 and drives CdpBridgeForwarder
+        with mock.patch.dict(os.environ, {"FP_CDP_BIND_ADDR": "172.19.0.2"}, clear=False):
+            fp_manager.reload_from_env()
+            assert pkg_cfg.FP_CDP_BIND_ADDR == "172.19.0.2"
+            assert fp_manager.FP_CDP_BIND_ADDR == "172.19.0.2"
+            args_ip = engine.build_common_chromium_args(
+                sample_prof,
+                eff_dpr=1.0,
+                eff_media_mode="fake",
+                disp_geom=sample_geom,
+                relay_port=None,
+            )
+            assert "--remote-debugging-address=127.0.0.1" in args_ip
+            assert "--remote-debugging-address=172.19.0.2" not in args_ip
+            assert fp_manager.discover_bridge_bind_ips() == ["172.19.0.2"]
+
+        # Facade exports & mock.patch.object propagation for FP_CDP_BIND_ADDR & gateway CDP_UPSTREAM_HOST
+        assert fp_manager.CdpBridgeForwarder is pkg_engine.CdpBridgeForwarder
+        assert fp_manager.discover_bridge_bind_ips is pkg_engine.discover_bridge_bind_ips
+
         fp_manager.reload_from_env()
         with mock.patch.object(fp_manager, "FP_CDP_BIND_ADDR", "0.0.0.0"):
             assert pkg_cfg.FP_CDP_BIND_ADDR == "0.0.0.0"
@@ -937,6 +959,45 @@ def test_scheme_a_compose_bridge_and_cdp_bind_addr_invariants() -> None:
 
         with mock.patch.object(gw_app, "CDP_UPSTREAM_HOST", "fp-browser"):
             assert gw_cfg.CDP_UPSTREAM_HOST == "fp-browser"
+
+        # 2b) discover_bridge_bind_ips unit invariants (loopback no-op, explicit IP, 0.0.0.0 / :: filtering & fallback)
+        import socket as _sock
+
+        for loopback_val in ("127.0.0.1", "127.0.0.2", "::1", "[::1]", "::ffff:127.0.0.1"):
+            assert pkg_engine.discover_bridge_bind_ips(loopback_val) == [], f"Loopback {loopback_val} must yield []"
+
+        assert pkg_engine.discover_bridge_bind_ips("172.19.0.2") == ["172.19.0.2"]
+        assert pkg_engine.discover_bridge_bind_ips("::ffff:172.19.0.2") == ["172.19.0.2"]
+        assert pkg_engine.discover_bridge_bind_ips("[fd00::0002]") == ["fd00::2"]
+
+        mixed_gai = [
+            (_sock.AF_INET, _sock.SOCK_STREAM, 6, "", ("127.0.0.1", 0)),
+            (_sock.AF_INET, _sock.SOCK_STREAM, 6, "", ("0.0.0.0", 0)),
+            (_sock.AF_INET, _sock.SOCK_STREAM, 6, "", ("169.254.1.2", 0)),
+            (_sock.AF_INET, _sock.SOCK_STREAM, 6, "", ("224.0.0.1", 0)),
+            (_sock.AF_INET, _sock.SOCK_STREAM, 6, "", ("240.0.0.1", 0)),
+            (_sock.AF_INET, _sock.SOCK_STREAM, 6, "", ("172.19.0.2", 0)),
+            (_sock.AF_INET, _sock.SOCK_STREAM, 6, "", ("172.19.0.2", 0)),
+            (_sock.AF_INET6, _sock.SOCK_STREAM, 6, "", ("::1", 0, 0, 0)),
+            (_sock.AF_INET6, _sock.SOCK_STREAM, 6, "", ("fe80::1%eth0", 0, 0, 0)),
+            (_sock.AF_INET6, _sock.SOCK_STREAM, 6, "", ("ff02::1", 0, 0, 0)),
+            (_sock.AF_INET6, _sock.SOCK_STREAM, 6, "", ("::ffff:172.19.0.9", 0, 0, 0)),
+            (_sock.AF_INET6, _sock.SOCK_STREAM, 6, "", ("fd00::2", 0, 0, 0)),
+        ]
+        fake_hostname_empty = mock.MagicMock(returncode=0, stdout="")
+        with mock.patch("socket.getaddrinfo", return_value=mixed_gai), mock.patch(
+            "subprocess.run", return_value=fake_hostname_empty
+        ):
+            assert pkg_engine.discover_bridge_bind_ips("0.0.0.0") == ["172.19.0.2", "172.19.0.9"]
+            assert pkg_engine.discover_bridge_bind_ips("::") == ["172.19.0.2", "172.19.0.9", "fd00::2"]
+
+        # hostname -I fallback when getaddrinfo fails (e.g. missing container /etc/hosts entry)
+        fake_hostname_i = mock.MagicMock(returncode=0, stdout="127.0.0.1 172.19.0.5 fe80::1 fd00::5 172.19.0.5\n")
+        with mock.patch("socket.getaddrinfo", side_effect=OSError("no gai")), mock.patch(
+            "subprocess.run", return_value=fake_hostname_i
+        ):
+            assert pkg_engine.discover_bridge_bind_ips("0.0.0.0") == ["172.19.0.5"]
+            assert pkg_engine.discover_bridge_bind_ips("::") == ["172.19.0.5", "fd00::5"]
     finally:
         if saved_env is None:
             os.environ.pop("FP_CDP_BIND_ADDR", None)
@@ -944,7 +1005,9 @@ def test_scheme_a_compose_bridge_and_cdp_bind_addr_invariants() -> None:
             os.environ["FP_CDP_BIND_ADDR"] = saved_env
         fp_manager.reload_from_env()
 
-    # 3) File-size guardrails still respected after Scheme A changes
+    # 3) File-size guardrails still respected after Scheme A + CdpBridgeForwarder changes
     assert len((SERVER_DIR / "fp_manager.py").read_text(encoding="utf-8").splitlines()) <= 230
     assert len((GATEWAY_DIR / "app.py").read_text(encoding="utf-8").splitlines()) <= 180
     assert len((SERVER_DIR / "entrypoint.sh").read_text(encoding="utf-8").splitlines()) <= 350
+    assert len((SERVER_DIR / "fp_manager_pkg" / "browser_engine.py").read_text(encoding="utf-8").splitlines()) <= 1400
+    assert len((SERVER_DIR / "fp_manager_pkg" / "manager.py").read_text(encoding="utf-8").splitlines()) <= 1400

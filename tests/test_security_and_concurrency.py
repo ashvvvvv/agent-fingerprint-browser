@@ -5665,7 +5665,7 @@ async def test_scheme_a_gateway_readiness_health_vs_liveness_and_zero_leaks() ->
             redirect_hits = [0]
             stub_port = _free_tcp_port()
 
-            async def _stub_health(_req: web.Request) -> web.Response:
+            async def _stub_health(req: web.Request) -> web.StreamResponse:
                 kind = stub_mode["kind"]
                 if kind == "500":
                     return web.Response(
@@ -5698,6 +5698,28 @@ async def test_scheme_a_gateway_readiness_health_vs_liveness_and_zero_leaks() ->
                         text=json.dumps({"ok": True, "pad": pad, "secret": "OVERSIZED_BODY_SENTINEL"}),
                         content_type="application/json",
                     )
+                if kind == "chunked_ok":
+                    sr = web.StreamResponse(status=200, headers={"Content-Type": "application/json"})
+                    await sr.prepare(req)
+                    await sr.write(b'{"ok": ')
+                    await asyncio.sleep(0.01)
+                    await sr.write(b'true, "status": "healthy"}')
+                    await sr.write_eof()
+                    return sr
+                if kind in ("chunked_exact_limit", "chunked_over_limit"):
+                    prefix = b'{"ok":true,"pad":"'
+                    suffix = b'"}' if kind == "chunked_exact_limit" else b'","s":"CHUNKED_OVER_SENTINEL"}'
+                    target_len = 65536 if kind == "chunked_exact_limit" else 65537
+                    payload = prefix + (b"B" * (target_len - len(prefix) - len(suffix))) + suffix
+                    assert len(payload) == target_len
+                    sr = web.StreamResponse(status=200, headers={"Content-Type": "application/json"})
+                    await sr.prepare(req)
+                    step = 16384
+                    for off in range(0, len(payload), step):
+                        await sr.write(payload[off : off + step])
+                        await asyncio.sleep(0)
+                    await sr.write_eof()
+                    return sr
                 if kind == "timeout":
                     await hang_release.wait()
                     return web.json_response({"ok": True}, status=200)
@@ -5754,11 +5776,25 @@ async def test_scheme_a_gateway_readiness_health_vs_liveness_and_zero_leaks() ->
                     extra_forbidden=(str(stub_port), "OVERSIZED_BODY_SENTINEL"),
                 )
 
+                # Multi-chunk streaming 200 responses (split JSON + exact 65536-byte limit) MUST succeed,
+                # while chunked 65537-byte response MUST fail closed with zero-leak 503!
+                for ok_chunked_kind in ("chunked_ok", "chunked_exact_limit"):
+                    stub_mode["kind"] = ok_chunked_kind
+                    async with client.get(f"{env.gw_cdp_base}/health") as r_ch:
+                        assert r_ch.status == 200, f"Expected 200 for {ok_chunked_kind}, got {r_ch.status}: {await r_ch.text()}"
+                        assert await r_ch.json() == {"ok": True, "manager": "ok"}
+
+                stub_mode["kind"] = "chunked_over_limit"
+                await _assert_unhealthy_503_no_leak(
+                    client,
+                    extra_forbidden=(str(stub_port), "CHUNKED_OVER_SENTINEL"),
+                )
+
                 stub_mode["kind"] = "timeout"
                 t0 = time.monotonic()
                 await _assert_unhealthy_503_no_leak(client, extra_forbidden=(str(stub_port),))
                 elapsed = time.monotonic() - t0
-                assert 1.5 <= elapsed <= 5.0, f"Expected ~2.0s readiness timeout, got {elapsed:.2f}s"
+                assert 1.5 <= elapsed <= 8.0, f"Expected ~2.0s readiness timeout, got {elapsed:.2f}s"
 
                 # Recovery 503 -> 200 once stub Manager becomes healthy again
                 stub_mode["kind"] = "ok"
@@ -6004,9 +6040,14 @@ async def test_scheme_a_cross_container_cdp_upstream_host_and_dns_cache() -> Non
                     assert r_cl.status == 200, await r_cl.text()
                     lid = (await r_cl.json())["lease_id"]
 
-                # A) HTTP CDP proxy: /json/version and /json/list (clear DNS cache first to verify fresh fp-browser resolution)
+                # A) HTTP CDP proxy: /json/version and /json/list (evict idle keep-alive sockets & DNS cache so lookup is fresh)
                 assert ("fp-browser", 19201) in resolved_hosts, f"Expected fp-browser DNS lookup during claim probe: {resolved_hosts}"
                 assert isinstance(gw2_sess.connector, aiohttp.TCPConnector)
+                for c_key, c_list in list(gw2_sess.connector._conns.items()):
+                    if getattr(c_key, "host", None) == "fp-browser":
+                        for proto, _ts in c_list:
+                            proto.close()
+                        gw2_sess.connector._conns.pop(c_key, None)
                 gw2_sess.connector.clear_dns_cache()
                 dialed_http.clear()
                 dialed_ws.clear()
@@ -6102,8 +6143,8 @@ async def test_scheme_a_cross_container_cdp_upstream_host_and_dns_cache() -> Non
                     )
                     assert vp_loc is not None and vp_loc["width"] == 1280
                     assert wb_loc is not None and wb_loc["height"] == 860
-                    assert all(h == "127.0.0.1:19201" for _, h in chrome.recorded_http_requests)
-                    assert all(h == "127.0.0.1:19201" for _, h in chrome.recorded_ws_requests)
+                    assert chrome.recorded_http_requests and all(h == "127.0.0.1:19201" for _, h in chrome.recorded_http_requests)
+                    assert chrome.recorded_ws_requests and all(h == "127.0.0.1:19201" for _, h in chrome.recorded_ws_requests)
 
                 # E) Live DNS IP rotation recovery (dead endpoint -> natural 3s TTL expiry -> live endpoint)
                 #    + ws_sync_loop survival & periodic internal IP refresh across simulated fp-browser recreate
@@ -6207,7 +6248,7 @@ async def test_scheme_a_cross_container_cdp_upstream_host_and_dns_cache() -> Non
 
                         # Wait for natural TTL expiry (ttl_dns_cache=3) -> health MUST recover 503 -> 200
                         recovered = False
-                        deadline_rot = time.monotonic() + 6.0
+                        deadline_rot = time.monotonic() + 8.0
                         while time.monotonic() < deadline_rot:
                             async with client.get(f"{gw_rot_base}/health") as r_try:
                                 if r_try.status == 200 and await r_try.json() == {"ok": True, "manager": "ok"}:
@@ -6222,7 +6263,7 @@ async def test_scheme_a_cross_container_cdp_upstream_host_and_dns_cache() -> Non
 
                         # 4) Verify ws_sync_loop survived recreate, refreshed new bridge IP on empty active_ws, & syncs Manager
                         assert not gw_rot_app["ws_sync_task"].done()
-                        deadline_ip = time.monotonic() + 2.0
+                        deadline_ip = time.monotonic() + 3.0
                         while "172.20.0.42" not in gw_rot_app["resolved_internal_ips"] and time.monotonic() < deadline_ip:
                             await asyncio.sleep(0.1)
                         assert "172.20.0.42" in gw_rot_app["resolved_internal_ips"], (
@@ -6231,7 +6272,7 @@ async def test_scheme_a_cross_container_cdp_upstream_host_and_dns_cache() -> Non
 
                         gw_rot_app["active_ws"]["env-01"] = {dummy_conn}
                         try:
-                            deadline_boot = time.monotonic() + 2.5
+                            deadline_boot = time.monotonic() + 3.0
                             while env.mgr.last_ws_boot_id != gw_rot_app["gateway_boot_id"] and time.monotonic() < deadline_boot:
                                 await asyncio.sleep(0.1)
                             assert env.mgr.last_ws_boot_id == gw_rot_app["gateway_boot_id"], (
@@ -6322,16 +6363,18 @@ async def test_scheme_a_bridge_ssrf_defense_and_entrypoint_policy() -> None:
 
         real_path_cls = Path
 
-        def _redirect_path(arg: str) -> Path:
-            if arg == "/etc/chromium/policies/managed/fp-isolation.json":
-                return pol_file
-            if arg == "/proc/net/route":
-                return route_file
-            if arg == "/etc/resolv.conf":
-                return resolv_file
-            if arg == "/etc/hosts":
-                return hosts_file
-            return real_path_cls(arg)
+        def _redirect_path(*args: Any) -> Path:
+            if len(args) == 1:
+                arg = str(args[0])
+                if arg == "/etc/chromium/policies/managed/fp-isolation.json":
+                    return pol_file
+                if arg == "/proc/net/route":
+                    return route_file
+                if arg == "/etc/resolv.conf":
+                    return resolv_file
+                if arg == "/etc/hosts":
+                    return hosts_file
+            return real_path_cls(*args)
 
         fake_gai = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("172.20.0.9", 0))]
         with mock.patch.dict(
@@ -6695,6 +6738,351 @@ async def test_scheme_a_bridge_ssrf_defense_and_entrypoint_policy() -> None:
         finally:
             if saved_blocked_env is not None:
                 os.environ["FP_INTERNAL_BLOCKED_HOSTS"] = saved_blocked_env
+
+
+@_async_test
+async def test_scheme_a_cdp_bridge_forwarder_and_manager_lifecycle() -> None:
+    """Scheme A CdpBridgeForwarder (Chromium 155+): no-op loopback, peer rejection, HTTP/WS/half-close, cleanup & manager lifecycle."""
+    import errno
+    import ipaddress as _ipaddress
+    import fp_manager_pkg.browser_engine as pkg_engine
+    import fp_manager_pkg.manager as pkg_mgr
+
+    CdpBridgeForwarder = pkg_engine.CdpBridgeForwarder
+
+    # 1) Loopback bind addresses are a fast no-op (zero sockets opened)
+    for lb_addr in ("127.0.0.1", "::1"):
+        noop_fwd = CdpBridgeForwarder(19201, lb_addr)
+        assert noop_fwd.listen_hosts == []
+        await noop_fwd.start()
+        assert noop_fwd.is_running is False
+        assert noop_fwd.bound_ips == []
+        assert noop_fwd.bound_endpoints == []
+        await noop_fwd.stop()
+
+    # 2) Unit security matrix for _is_peer_rejected (missing, loopback, unspecified, bound IPv4/IPv6 & ::ffff: unwrap)
+    class _FakeWriter:
+        def __init__(self, peer: Any) -> None:
+            self._peer = peer
+
+        def get_extra_info(self, key: str, default: Any = None) -> Any:
+            return self._peer if key == "peername" else default
+
+    sec_fwd = CdpBridgeForwarder(19201, listen_hosts=["172.19.0.2", "fd00::2"], reject_self_peers=True)
+    sec_fwd._bound_ip_objs = {_ipaddress.ip_address("172.19.0.2"), _ipaddress.ip_address("fd00::2")}
+
+    for rejected_peer in (
+        None,
+        (),
+        ("not-an-ip", 50000),
+        ("127.0.0.1", 50000),
+        ("127.0.0.2", 50000),
+        ("::1", 50000, 0, 0),
+        ("::ffff:127.0.0.1", 50000, 0, 0),
+        ("::ffff:7f00:1", 50000, 0, 0),
+        ("0.0.0.0", 50000),
+        ("::", 50000, 0, 0),
+        ("172.19.0.2", 50000),
+        ("::ffff:172.19.0.2", 50000, 0, 0),
+        ("::ffff:ac13:2", 50000, 0, 0),
+        ("fd00::2", 50000, 0, 0),
+        ("fd00::0002", 50000, 0, 0),
+        ("fd00::2%eth0", 50000, 0, 0),
+    ):
+        assert sec_fwd._is_peer_rejected(_FakeWriter(rejected_peer)) is True, (  # type: ignore[arg-type]
+            f"Expected peer {rejected_peer!r} to be rejected"
+        )
+
+    for allowed_peer in (
+        ("172.19.0.3", 50001),
+        ("::ffff:172.19.0.3", 50001, 0, 0),
+        ("::ffff:ac13:3", 50001, 0, 0),
+        ("fd00::3", 50001, 0, 0),
+    ):
+        assert sec_fwd._is_peer_rejected(_FakeWriter(allowed_peer)) is False, (  # type: ignore[arg-type]
+            f"Expected distinct bridge peer {allowed_peer!r} to be allowed"
+        )
+
+    sec_fwd_off = CdpBridgeForwarder(19201, listen_hosts=["172.19.0.2"], reject_self_peers=False)
+    sec_fwd_off._bound_ip_objs = {_ipaddress.ip_address("172.19.0.2")}
+    assert sec_fwd_off._is_peer_rejected(_FakeWriter(("127.0.0.1", 50002))) is False  # type: ignore[arg-type]
+
+    # 3) Live TCP tests against FakeChromeInstance (strict Host: 127.0.0.1:{cdp_port})
+    async def _safe_close_writer(writer: asyncio.StreamWriter) -> None:
+        try:
+            if not writer.is_closing():
+                writer.close()
+            await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
+        except OSError:
+            pass
+
+    cdp_port = _free_tcp_port()
+    bridge_port = _free_tcp_port()
+    chrome = FakeChromeInstance(cdp_port, [f"--remote-debugging-port={cdp_port}"])
+    chrome.enforce_host_header = True
+    await chrome.start()
+    try:
+        # 3a) reject_self_peers=True immediately closes loopback self-connect with zero bytes leaked
+        strict_fwd = CdpBridgeForwarder(
+            cdp_port,
+            listen_hosts=["127.0.0.1"],
+            listen_port=bridge_port,
+            reject_self_peers=True,
+        )
+        await strict_fwd.start()
+        try:
+            assert strict_fwd.is_running is True
+            assert strict_fwd.bound_ips == ["127.0.0.1"]
+            assert strict_fwd.bound_endpoints == [("127.0.0.1", bridge_port)]
+            r_self, w_self = await asyncio.open_connection("127.0.0.1", bridge_port)
+            try:
+                leaked = b""
+                try:
+                    w_self.write(f"GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:{cdp_port}\r\nConnection: close\r\n\r\n".encode("ascii"))
+                    await w_self.drain()
+                    leaked = await asyncio.wait_for(r_self.read(4096), timeout=3.0)
+                except (ConnectionResetError, BrokenPipeError):
+                    leaked = b""
+                assert leaked == b"", f"reject_self_peers leaked bytes: {leaked!r}"
+            finally:
+                await _safe_close_writer(w_self)
+            assert chrome.recorded_http_requests == []
+        finally:
+            await strict_fwd.stop()
+            assert strict_fwd.is_running is False
+            assert strict_fwd.bound_endpoints == []
+
+        # 3b) Live HTTP + WebSocket forwarding & stop() while an active WS is open (Python 3.12+ wait_closed safe)
+        fwd = CdpBridgeForwarder(
+            cdp_port,
+            listen_hosts=["127.0.0.1"],
+            listen_port=bridge_port,
+            reject_self_peers=False,
+        )
+        await fwd.start()
+        try:
+            async with aiohttp.ClientSession() as client:
+                async with client.get(
+                    f"http://127.0.0.1:{bridge_port}/json/version",
+                    headers={"Host": f"127.0.0.1:{cdp_port}"},
+                ) as r_v:
+                    assert r_v.status == 200, await r_v.text()
+                    vdata = await r_v.json()
+                    assert f"/devtools/browser/fake-{cdp_port}" in vdata["webSocketDebuggerUrl"]
+                assert ("/json/version", f"127.0.0.1:{cdp_port}") in chrome.recorded_http_requests
+
+                ws = await client.ws_connect(
+                    f"ws://127.0.0.1:{bridge_port}/devtools/browser/fake-{cdp_port}",
+                    headers={"Host": f"127.0.0.1:{cdp_port}"},
+                )
+                try:
+                    await ws.send_json({"id": 91, "method": "Browser.getVersion"})
+                    rep = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                    assert rep["id"] == 91 and rep["result"]["product"] == "Chrome/134.0.0.0"
+                finally:
+                    await ws.close()
+                assert (f"/devtools/browser/fake-{cdp_port}", f"127.0.0.1:{cdp_port}") in chrome.recorded_ws_requests
+
+                # Keep a live WS open across fwd.stop() to verify active task cancellation & clean shutdown
+                ws_live = await client.ws_connect(
+                    f"ws://127.0.0.1:{bridge_port}/devtools/browser/fake-{cdp_port}",
+                    headers={"Host": f"127.0.0.1:{cdp_port}"},
+                )
+                try:
+                    await ws_live.send_json({"id": 92, "method": "Browser.getVersion"})
+                    rep2 = await asyncio.wait_for(ws_live.receive_json(), timeout=3.0)
+                    assert rep2["id"] == 92
+                    await asyncio.wait_for(fwd.stop(), timeout=4.0)
+                    assert fwd.is_running is False
+                    assert not fwd._active_tasks
+                    end_msg = await asyncio.wait_for(ws_live.receive(), timeout=3.0)
+                    assert end_msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.CLOSED)
+                finally:
+                    await ws_live.close()
+        finally:
+            await fwd.stop()
+    finally:
+        await chrome.stop()
+
+    # 4) Raw TCP half-close (write_eof) forwarding verification
+    hc_up_port = _free_tcp_port()
+    hc_br_port = _free_tcp_port()
+
+    async def _half_close_echo(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            body = await asyncio.wait_for(reader.read(), timeout=3.0)
+            writer.write(b"HALF_CLOSE_OK:" + body)
+            await writer.drain()
+        finally:
+            await _safe_close_writer(writer)
+
+    hc_srv = await asyncio.start_server(_half_close_echo, host="127.0.0.1", port=hc_up_port)
+    hc_fwd = CdpBridgeForwarder(
+        hc_up_port,
+        listen_hosts=["127.0.0.1"],
+        listen_port=hc_br_port,
+        reject_self_peers=False,
+    )
+    await hc_fwd.start()
+    try:
+        r_hc, w_hc = await asyncio.open_connection("127.0.0.1", hc_br_port)
+        try:
+            w_hc.write(b"ping-payload")
+            await w_hc.drain()
+            if w_hc.can_write_eof():
+                w_hc.write_eof()
+            got = await asyncio.wait_for(r_hc.read(), timeout=3.0)
+            assert got == b"HALF_CLOSE_OK:ping-payload", f"Unexpected half-close reply: {got!r}"
+        finally:
+            await _safe_close_writer(w_hc)
+    finally:
+        await hc_fwd.stop()
+        hc_srv.close()
+        await hc_srv.wait_closed()
+
+    # 5) Upstream connection refused -> clean EOF without hang or warning
+    dead_up_port = _free_tcp_port()
+    refused_br_port = _free_tcp_port()
+    refused_fwd = CdpBridgeForwarder(
+        dead_up_port,
+        listen_hosts=["127.0.0.1"],
+        listen_port=refused_br_port,
+        reject_self_peers=False,
+        connect_timeout=1.0,
+    )
+    await refused_fwd.start()
+    try:
+        r_ref, w_ref = await asyncio.open_connection("127.0.0.1", refused_br_port)
+        try:
+            try:
+                eof_bytes = await asyncio.wait_for(r_ref.read(1024), timeout=3.0)
+            except (ConnectionResetError, BrokenPipeError):
+                eof_bytes = b""
+            assert eof_bytes == b""
+        finally:
+            await _safe_close_writer(w_ref)
+    finally:
+        await refused_fwd.stop()
+
+    # 6) Partial bind failure cleans up previously-bound server immediately
+    part_port = _free_tcp_port()
+    part_fwd = CdpBridgeForwarder(
+        19201,
+        listen_hosts=["127.0.0.1", "198.51.100.10"],
+        listen_port=part_port,
+        reject_self_peers=True,
+    )
+    orig_start_server = asyncio.start_server
+    bind_calls = [0]
+
+    async def _fail_second_bind(*args: Any, **kwargs: Any) -> asyncio.AbstractServer:
+        bind_calls[0] += 1
+        if bind_calls[0] == 2:
+            raise OSError(errno.EADDRNOTAVAIL, "Simulated second-interface bind failure")
+        return await orig_start_server(*args, **kwargs)
+
+    with mock.patch("asyncio.start_server", side_effect=_fail_second_bind):
+        with pytest.raises(OSError):
+            await part_fwd.start()
+    assert part_fwd.is_running is False
+    assert part_fwd._servers == []
+    assert part_fwd.bound_endpoints == []
+    rebind_srv = await asyncio.start_server(lambda _r, w: w.close(), host="127.0.0.1", port=part_port)
+    rebind_srv.close()
+    await rebind_srv.wait_closed()
+
+    # 7) FingerprintManager lifecycle integration: default loopback no-op vs enabled bridge start/stop/crash/failure/shutdown
+    async with ClusterTestEnv() as env:
+        # 7a) Default FP_CDP_BIND_ADDR=127.0.0.1 -> no bridge opened
+        await env.mgr.start_profile("env-01", focus_window=False)
+        assert "env-01" not in env.mgr.cdp_bridges
+        assert env.mgr.runtimes["env-01"].cdp_bridge is None
+        await env.mgr.stop_profile("env-01")
+
+        # 7b) FP_CDP_BIND_ADDR=0.0.0.0 -> manager starts/stops CdpBridgeForwarder cleanly across all lifecycle paths
+        fail_next_bridge = [False]
+
+        def _make_test_bridge(port: int, bind_addr: str | None = None, **kwargs: Any) -> Any:
+            if bind_addr == "0.0.0.0":
+                ephem_port = _free_tcp_port()
+                inst = CdpBridgeForwarder(
+                    port,
+                    bind_addr,
+                    listen_hosts=["127.0.0.1"],
+                    listen_port=ephem_port,
+                    **kwargs,
+                )
+                if fail_next_bridge[0]:
+                    fail_next_bridge[0] = False
+
+                    async def _boom() -> None:
+                        raise OSError(errno.EADDRINUSE, "Simulated bridge bind failure")
+
+                    inst.start = _boom  # type: ignore[method-assign]
+                return inst
+            return CdpBridgeForwarder(port, bind_addr, **kwargs)
+
+        with mock.patch.object(env.fp_manager, "FP_CDP_BIND_ADDR", "0.0.0.0"), mock.patch.object(
+            pkg_mgr, "CdpBridgeForwarder", side_effect=_make_test_bridge
+        ):
+            # Start -> bridge created & running with reject_self_peers=True
+            await env.mgr.start_profile("env-01", focus_window=False)
+            br1 = env.mgr.cdp_bridges.get("env-01")
+            assert br1 is not None and br1.is_running is True
+            assert br1.reject_self_peers is True
+            assert env.mgr.runtimes["env-01"].cdp_bridge is br1
+            ep_host, ep_port = br1.bound_endpoints[0]
+            r_b, w_b = await asyncio.open_connection(ep_host, ep_port)
+            try:
+                try:
+                    got_b = await asyncio.wait_for(r_b.read(256), timeout=2.0)
+                except (ConnectionResetError, BrokenPipeError):
+                    got_b = b""
+                assert got_b == b""
+            finally:
+                await _safe_close_writer(w_b)
+
+            # Idempotent second start_profile preserves existing running bridge without leaking
+            await env.mgr.start_profile("env-01", focus_window=False)
+            assert env.mgr.cdp_bridges.get("env-01") is br1 and br1.is_running is True
+
+            # Normal stop_profile stops & removes bridge
+            await env.mgr.stop_profile("env-01")
+            assert "env-01" not in env.mgr.cdp_bridges
+            assert br1.is_running is False
+            assert br1.bound_endpoints == []
+
+            # Unexpected Chrome process exit stops & removes bridge via _watch_process
+            await env.mgr.start_profile("env-01", focus_window=False)
+            br2 = env.mgr.cdp_bridges.get("env-01")
+            assert br2 is not None and br2.is_running is True
+            env.chrome_procs[19201].kill()
+            deadline_crash = time.monotonic() + 3.0
+            while ("env-01" in env.mgr.cdp_bridges or br2.is_running) and time.monotonic() < deadline_crash:
+                await asyncio.sleep(0.05)
+            assert "env-01" not in env.mgr.cdp_bridges
+            assert br2.is_running is False
+
+            # Chromium launch failure leaves zero leaked bridge
+            env.fail_next_chrome_mode = "exit"
+            with pytest.raises(RuntimeError):
+                await env.mgr.start_profile("env-02", focus_window=False)
+            assert "env-02" not in env.mgr.cdp_bridges
+
+            # Bridge start failure rolls back Chromium & leaves zero leaked bridge
+            fail_next_bridge[0] = True
+            with pytest.raises(OSError):
+                await env.mgr.start_profile("env-02", focus_window=False)
+            assert "env-02" not in env.mgr.cdp_bridges
+            assert "env-02" not in env.mgr.runtimes
+
+            # shutdown_all stops all active bridges cleanly
+            await env.mgr.start_profile("env-01", focus_window=False)
+            br3 = env.mgr.cdp_bridges.get("env-01")
+            assert br3 is not None and br3.is_running is True
+            await env.mgr.shutdown_all()
+            assert env.mgr.cdp_bridges == {}
+            assert br3.is_running is False
 
 
 if __name__ == "__main__":

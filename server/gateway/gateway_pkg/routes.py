@@ -53,10 +53,15 @@ async def api_health(request: web.Request) -> web.Response:
         ) as resp:
             if resp.status != 200:
                 return web.json_response({"ok": False, "error": "manager_unreachable"}, status=503)
-            raw_bytes = await resp.content.read(_HEALTH_MAX_BODY_BYTES + 1)
-            if len(raw_bytes) > _HEALTH_MAX_BODY_BYTES:
+            raw_chunks = bytearray()
+            while len(raw_chunks) <= _HEALTH_MAX_BODY_BYTES:
+                chunk = await resp.content.read(_HEALTH_MAX_BODY_BYTES + 1 - len(raw_chunks))
+                if not chunk:
+                    break
+                raw_chunks.extend(chunk)
+            if len(raw_chunks) > _HEALTH_MAX_BODY_BYTES:
                 return web.json_response({"ok": False, "error": "manager_unreachable"}, status=503)
-            data = json.loads(raw_bytes.decode("utf-8"))
+            data = json.loads(raw_chunks.decode("utf-8"))
             if not isinstance(data, dict) or data.get("ok") is not True:
                 return web.json_response({"ok": False, "error": "manager_unreachable"}, status=503)
     except Exception:

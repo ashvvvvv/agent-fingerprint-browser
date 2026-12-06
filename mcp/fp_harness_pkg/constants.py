@@ -154,6 +154,8 @@ class GatewayEndpointConfig:
     origin_http: str        # e.g. https://cdp.example.com
     origin_ws: str          # e.g. wss://cdp.example.com
     token: str              # extracted path token (may be empty on local dev)
+    default_env_id: str = ""
+    default_tags: tuple[str, ...] = ()
 
 
 @dataclass

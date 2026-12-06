@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
+import ipaddress
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 from typing import Any
 import urllib.error
@@ -256,7 +259,7 @@ class BrowserEngineAdapter:
             "--disable-backgrounding-occluded-windows",
             "--disable-renderer-backgrounding",
             "--disable-background-timer-throttling",
-            f"--remote-debugging-address={cfg.normalize_cdp_bind_addr(cfg.FP_CDP_BIND_ADDR)}",
+            "--remote-debugging-address=127.0.0.1",
             f"--remote-debugging-port={prof_snap['cdp_port']}",
             f"--user-data-dir={prof_snap['user_data_dir']}",
             "--no-first-run",
@@ -534,3 +537,314 @@ def get_browser_engine(engine_id: str | None = None) -> BrowserEngineAdapter:
 
 def _sanitize_profile_before_launch(user_data_dir: Path, prof: dict | None = None) -> None:
     get_browser_engine().prepare_profile_dir(user_data_dir, prof)
+
+
+def _normalize_peer_ip(
+    raw_host: str | None,
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """Parse a socket peer/interface IP and unwrap IPv4-mapped IPv6 addresses."""
+    if not raw_host:
+        return None
+    try:
+        ip = ipaddress.ip_address(str(raw_host).split("%", 1)[0].strip("[]"))
+    except ValueError:
+        return None
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def discover_bridge_bind_ips(bind_addr: str | None = None) -> list[str]:
+    """Resolve non-loopback container bridge IP(s) to bind for CdpBridgeForwarder.
+
+    - Loopback (`127.0.0.1`, `::1`): returns `[]` (bridge forwarder disabled).
+    - Explicit non-loopback IP (e.g. `172.19.0.2`): returns `[ip.compressed]`.
+    - Unspecified (`0.0.0.0` or `::`): discovers non-loopback, non-link-local,
+      non-multicast, non-reserved container interface IP(s) via `getaddrinfo`
+      and `hostname -I` fallback (IPv4-only for `0.0.0.0`, IPv4+IPv6 for `::`).
+    """
+    norm = cfg.normalize_cdp_bind_addr(cfg.FP_CDP_BIND_ADDR if bind_addr is None else bind_addr)
+    parsed = ipaddress.ip_address(norm)
+    eff = parsed.ipv4_mapped if (parsed.version == 6 and parsed.ipv4_mapped is not None) else parsed
+
+    if eff.is_loopback:
+        return []
+    if not eff.is_unspecified:
+        return [eff.compressed]
+
+    want_versions = (4,) if parsed.version == 4 else (4, 6)
+    raw_tokens: list[str] = []
+    try:
+        for ai in socket.getaddrinfo(socket.gethostname(), None):
+            sockaddr = ai[4]
+            if sockaddr and sockaddr[0]:
+                raw_tokens.append(str(sockaddr[0]))
+    except OSError:
+        pass
+
+    if os.name != "nt" or not raw_tokens:
+        try:
+            res = subprocess.run(
+                ["hostname", "-I"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                env=cfg._scrubbed_child_env(),
+            )
+            if res.returncode == 0 and res.stdout:
+                raw_tokens.extend(res.stdout.split())
+        except Exception:
+            pass
+
+    discovered: list[str] = []
+    seen: set[str] = set()
+    for tok in raw_tokens:
+        cand = _normalize_peer_ip(tok)
+        if cand is None or cand.version not in want_versions:
+            continue
+        if cand.is_loopback or cand.is_unspecified or cand.is_link_local or cand.is_multicast or cand.is_reserved:
+            continue
+        if cand.compressed not in seen:
+            seen.add(cand.compressed)
+            discovered.append(cand.compressed)
+    return discovered
+
+
+async def _close_stream_writer(writer: asyncio.StreamWriter) -> None:
+    try:
+        if not writer.is_closing():
+            writer.close()
+        await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
+    except Exception:
+        pass
+
+
+class CdpBridgeForwarder:
+    """Pure-stdlib raw TCP forwarder exposing Chromium's loopback CDP port on bridge IP(s) only.
+
+    Chromium 136+ / Apostate 155 ignores `--remote-debugging-address` and binds strictly to
+    `127.0.0.1:<cdp_port>`. Binding ONLY the container's non-loopback bridge IP(s) avoids
+    `EADDRINUSE` conflicts with Chromium, leaves `127.0.0.2..254` unbound at kernel level,
+    and optionally rejects self-connections originating from inside the same container.
+    """
+
+    def __init__(
+        self,
+        cdp_port: int,
+        bind_addr: str | None = None,
+        *,
+        reject_self_peers: bool = True,
+        upstream_host: str = "127.0.0.1",
+        upstream_port: int | None = None,
+        listen_hosts: list[str] | None = None,
+        listen_port: int | None = None,
+        connect_timeout: float = 5.0,
+        half_close_timeout: float = 5.0,
+        max_connections: int = 128,
+    ) -> None:
+        self.cdp_port = int(cdp_port)
+        self.bind_addr = cfg.FP_CDP_BIND_ADDR if bind_addr is None else bind_addr
+        self.reject_self_peers = bool(reject_self_peers)
+        self.upstream_host = str(upstream_host)
+        self.upstream_port = self.cdp_port if upstream_port is None else int(upstream_port)
+        self.listen_port = self.cdp_port if listen_port is None else int(listen_port)
+        self.connect_timeout = float(connect_timeout)
+        self.half_close_timeout = float(half_close_timeout)
+        self.max_connections = max(1, int(max_connections))
+
+        if listen_hosts is not None:
+            self._explicit_hosts = True
+            self.listen_hosts = [str(h) for h in listen_hosts if str(h).strip()]
+        else:
+            norm = cfg.normalize_cdp_bind_addr(self.bind_addr)
+            self._explicit_hosts = not ipaddress.ip_address(norm).is_unspecified
+            self.listen_hosts = discover_bridge_bind_ips(norm)
+
+        self._servers: list[asyncio.AbstractServer] = []
+        self._bound_ips: list[str] = []
+        self._bound_ip_objs: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
+        self._active_tasks: set[asyncio.Task[Any]] = set()
+        self._closing = False
+
+    @property
+    def is_running(self) -> bool:
+        return bool(self._servers) and not self._closing
+
+    @property
+    def bound_ips(self) -> list[str]:
+        return list(self._bound_ips)
+
+    @property
+    def bound_endpoints(self) -> list[tuple[str, int]]:
+        endpoints: list[tuple[str, int]] = []
+        for srv in self._servers:
+            for sock in srv.sockets or ():
+                try:
+                    addr = sock.getsockname()
+                    endpoints.append((str(addr[0]), int(addr[1])))
+                except OSError:
+                    pass
+        return endpoints
+
+    async def start(self) -> None:
+        if self._servers:
+            return
+        if not self.listen_hosts:
+            return
+        self._closing = False
+        self._bound_ips.clear()
+        self._bound_ip_objs.clear()
+        last_exc: OSError | None = None
+        try:
+            for host in self.listen_hosts:
+                try:
+                    srv = await asyncio.start_server(
+                        self._handle_client,
+                        host=host,
+                        port=self.listen_port,
+                        reuse_address=True,
+                    )
+                except OSError as exc:
+                    last_exc = exc
+                    if self._explicit_hosts:
+                        raise
+                    cfg.log(f"CDP 桥接转发跳过不可绑定地址 {host}:{self.listen_port}: {exc}")
+                    continue
+                self._servers.append(srv)
+                self._bound_ips.append(host)
+                norm_ip = _normalize_peer_ip(host)
+                if norm_ip is not None:
+                    self._bound_ip_objs.add(norm_ip)
+            if not self._servers and last_exc is not None:
+                raise last_exc
+        except Exception:
+            await self.stop()
+            raise
+
+    async def stop(self) -> None:
+        self._closing = True
+        servers = list(self._servers)
+        self._servers.clear()
+        for srv in servers:
+            try:
+                srv.close()
+            except Exception:
+                pass
+        tasks = [t for t in self._active_tasks if not t.done()]
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._active_tasks.clear()
+        if servers:
+            await asyncio.gather(*(srv.wait_closed() for srv in servers), return_exceptions=True)
+        self._bound_ips.clear()
+        self._bound_ip_objs.clear()
+        self._closing = False
+
+    def _is_peer_rejected(self, client_writer: asyncio.StreamWriter) -> bool:
+        if not self.reject_self_peers:
+            return False
+        peer = client_writer.get_extra_info("peername")
+        peer_host = peer[0] if isinstance(peer, (tuple, list)) and peer else None
+        peer_ip = _normalize_peer_ip(peer_host)
+        if peer_ip is None:
+            return True
+        if peer_ip.is_loopback or peer_ip.is_unspecified:
+            return True
+        return peer_ip in self._bound_ip_objs
+
+    @staticmethod
+    def _set_nodelay(writer: asyncio.StreamWriter) -> None:
+        sock = writer.get_extra_info("socket")
+        if sock is not None:
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+
+    @staticmethod
+    async def _pump(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
+        while True:
+            chunk = await src.read(65536)
+            if not chunk:
+                if dst.can_write_eof():
+                    try:
+                        dst.write_eof()
+                    except (OSError, RuntimeError):
+                        pass
+                return
+            dst.write(chunk)
+            await dst.drain()
+
+    async def _handle_client(
+        self,
+        client_reader: asyncio.StreamReader,
+        client_writer: asyncio.StreamWriter,
+    ) -> None:
+        cur_task = asyncio.current_task()
+        if cur_task is not None:
+            self._active_tasks.add(cur_task)
+        upstream_writer: asyncio.StreamWriter | None = None
+        pump_tasks: list[asyncio.Task[Any]] = []
+        try:
+            if self._closing or len(self._active_tasks) > self.max_connections:
+                return
+            if self._is_peer_rejected(client_writer):
+                return
+            try:
+                upstream_reader, upstream_writer = await asyncio.wait_for(
+                    asyncio.open_connection(self.upstream_host, self.upstream_port),
+                    timeout=self.connect_timeout,
+                )
+            except (OSError, asyncio.TimeoutError):
+                return
+            self._set_nodelay(client_writer)
+            self._set_nodelay(upstream_writer)
+            t_c2u = asyncio.create_task(self._pump(client_reader, upstream_writer))
+            t_u2c = asyncio.create_task(self._pump(upstream_reader, client_writer))
+            pump_tasks = [t_c2u, t_u2c]
+            done, pending = await asyncio.wait(pump_tasks, return_when=asyncio.FIRST_COMPLETED)
+            had_error = False
+            for t in done:
+                if t.cancelled() or t.exception() is not None:
+                    had_error = True
+            if pending:
+                if had_error or self._closing:
+                    for p in pending:
+                        p.cancel()
+                else:
+                    _done2, still_pending = await asyncio.wait(pending, timeout=self.half_close_timeout)
+                    for p in still_pending:
+                        p.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+        except asyncio.CancelledError:
+            for t in pump_tasks:
+                if not t.done():
+                    t.cancel()
+            if pump_tasks:
+                await asyncio.gather(*pump_tasks, return_exceptions=True)
+            raise
+        except Exception:
+            pass
+        finally:
+            try:
+                for t in pump_tasks:
+                    if not t.done():
+                        t.cancel()
+                if pump_tasks:
+                    await asyncio.gather(*pump_tasks, return_exceptions=True)
+            finally:
+                for w in (upstream_writer, client_writer):
+                    if w is not None and not w.is_closing():
+                        try:
+                            w.close()
+                        except Exception:
+                            pass
+                try:
+                    for w in (upstream_writer, client_writer):
+                        if w is not None:
+                            await _close_stream_writer(w)
+                finally:
+                    if cur_task is not None:
+                        self._active_tasks.discard(cur_task)
