@@ -158,7 +158,7 @@ for tok in raw:
     with contextlib.suppress(ValueError):
         if not _skip(ip := ipaddress.ip_address(tok.split("%", 1)[0].strip("[]"))):
             v4 = ip.ipv4_mapped if ip.version == 6 else (ip if ip.version == 4 else None)
-            extra += [v4.compressed, f"[{ipaddress.IPv6Address(int(v4) | 0xFFFF00000000).compressed}]", f"[::ffff:{v4.compressed}]"] if v4 else [f"[{ip.compressed}]"]
+            extra += [v4.compressed, f"[::ffff:{int(v4) >> 16:x}:{int(v4) & 0xFFFF:x}]", f"[::ffff:{v4.compressed}]"] if v4 else [f"[{ip.compressed}]"]
 bl.extend(dict.fromkeys(e for e in extra if e and e not in bl))
 if len(bl) > before:
     t = p.with_suffix(".json.tmp"); t.write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8"); os.replace(t, p)
