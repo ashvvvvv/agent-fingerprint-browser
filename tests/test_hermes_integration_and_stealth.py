@@ -25,6 +25,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 from typing import Any
 from unittest import mock
 
@@ -249,6 +250,37 @@ def test_hermes_plugin_manifest_and_register_contract() -> None:
             scrubbed = plugin.redact_secrets(leaked, cfg)
             assert "SuperSecretToken999" not in scrubbed
             assert "***" in scrubbed
+
+            # Resilient fallback when .env is wiped by an update: config.yaml & plugin-local config.json
+            os.environ.pop("FP_BROWSER_CDP_URL", None)
+            os.environ.pop("FP_BROWSER_TAGS", None)
+            with tempfile.TemporaryDirectory(prefix="hermes_fb_cfg_") as td:
+                td_path = Path(td)
+                fake_home = td_path / "hermes_home"
+                fake_home.mkdir()
+                (fake_home / "config.yaml").write_text(
+                    "plugins:\n"
+                    "  entries:\n"
+                    "    fp-browser:\n"
+                    "      settings:\n"
+                    "        cdp_url: https://yaml-gw.fp-test.local/YamlTok123\n"
+                    "        tags: [from-yaml]\n",
+                    encoding="utf-8",
+                )
+                with mock.patch.dict(os.environ, {"HERMES_HOME": str(fake_home)}, clear=False):
+                    yaml_cfg = plugin.load_gateway_config_or_none(plugin_dir=td_path)
+                    assert yaml_cfg is not None
+                    assert yaml_cfg.http_base == "https://yaml-gw.fp-test.local/YamlTok123"
+                    assert yaml_cfg.default_tags == ("from-yaml",)
+
+                    # Plugin-local config.json takes precedence over config.yaml when .env is absent
+                    (td_path / "config.json").write_text(
+                        json.dumps({"cdp_url": "https://json-gw.fp-test.local/JsonTok456"}),
+                        encoding="utf-8",
+                    )
+                    json_cfg = plugin.load_gateway_config_or_none(plugin_dir=td_path)
+                    assert json_cfg is not None
+                    assert json_cfg.http_base == "https://json-gw.fp-test.local/JsonTok456"
         finally:
             for cb in ctx.unload_callbacks:
                 cb()

@@ -107,6 +107,7 @@ def _summarize_profile(prof: dict[str, Any]) -> dict[str, Any]:
         "id": prof.get("id"),
         "name": prof.get("name"),
         "tags": list(prof.get("tags") or []),
+        "pool_eligible": bool(prof.get("pool_eligible", True)),
         "running": bool(prof.get("running")),
         "availability": prof.get("availability", "free"),
         "proxy_configured": bool(prof.get("proxy_configured")),

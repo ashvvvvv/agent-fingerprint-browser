@@ -16,27 +16,30 @@ mkdir -p ~/.hermes/plugins
 cp -r integrations/hermes-fp-browser ~/.hermes/plugins/fp-browser
 ```
 
-### 2. 配置网关连接地址（`~/.hermes/.env`）
+### 2. 配置网关连接地址（任选一种，防升级覆盖）
 
-> **注意**：请使用 `FP_BROWSER_CDP_URL`（**不要**设置 `BROWSER_CDP_URL`，否则 Hermes 会将其视为静态单连接覆盖，从而跳过多环境租约池与 `localhost` 混合路由）。
+> **注意**：请不要将其配置到 Hermes 的 `BROWSER_CDP_URL`（否则 Hermes 会走单连接静态覆盖，跳过多环境租约池与 `localhost` 混合路由）。重要账号保护建议直接在指纹浏览器 Web 控制台将对应环境切换为 **「仅点名」**，无需在客户端重复写规则。
 
-```env
-FP_BROWSER_CDP_URL=https://cdp.your-domain.com/<YOUR_CDP_TOKEN>
-# 可选：默认按标签筛选工作区（逗号分隔）
-# FP_BROWSER_TAGS=us-shop,tier1
-# 可选：自签名内网 HTTPS 证书可设为 false
-# FP_BROWSER_VERIFY_SSL=true
-```
-
-### 3. 启用插件并切换浏览器后端（`~/.hermes/config.yaml`）
+**方式 A（推荐，不怕 `.env` 升级重置）：直接写在 `~/.hermes/config.yaml` 或插件目录 `~/.hermes/plugins/fp-browser/config.json`**
 
 ```yaml
+# ~/.hermes/config.yaml
 plugins:
   enabled:
     - fp-browser
+  entries:
+    fp-browser:
+      settings:
+        cdp_url: "https://cdp.your-domain.com/<YOUR_CDP_TOKEN>"
 
 browser:
   cloud_provider: fp-browser
+```
+
+**方式 B：写在 `~/.hermes/.env`**
+
+```env
+FP_BROWSER_CDP_URL=https://cdp.your-domain.com/<YOUR_CDP_TOKEN>
 ```
 
 启用后，Hermes 原生 `browser_exec` 与 `browser_vault` 即自动运行在你的指纹浏览器工作区池上；需要固定某个账号环境或人工过盾时，Agent 可直接调用 `fp_workspaces` 与 `fp_handoff`。

@@ -5,12 +5,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import os
+from pathlib import Path
 import re
 import ssl
 from typing import Any, Callable
 import urllib.error
 import urllib.parse
 import urllib.request
+
+try:
+    import yaml as _yaml  # type: ignore[import-not-found]
+except ImportError:
+    _yaml = None
 
 ENV_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,31}\Z")
 HANDOFF_REASONS = frozenset({
@@ -113,13 +119,78 @@ def redact_secrets(text: Any, cfg: GatewayConfig | None = None) -> str:
     return out
 
 
-def load_gateway_config_or_none(env_reader: Callable[[str, str], str] = read_scoped_env) -> GatewayConfig | None:
-    """Parse FP_BROWSER_CDP_URL (or FP_CDP_GATEWAY_URL + optional FP_BROWSER_TOKEN) without network I/O."""
+def _load_fallback_plugin_settings(plugin_dir: Path | None = None) -> dict[str, Any]:
+    """Read resilient local fallback settings from plugin config.json or ~/.hermes/config.yaml."""
+    merged: dict[str, Any] = {}
+
+    # 1) ~/.hermes/config.yaml -> plugins.entries.fp-browser.settings (or .config)
+    if _yaml is not None:
+        candidates: list[Path] = []
+        hermes_home = os.environ.get("HERMES_HOME", "").strip()
+        if hermes_home:
+            candidates.append(Path(hermes_home).expanduser() / "config.yaml")
+        candidates.append(Path.home() / ".hermes" / "config.yaml")
+        for ypath in candidates:
+            try:
+                if ypath.is_file():
+                    doc = _yaml.safe_load(ypath.read_text(encoding="utf-8", errors="replace"))
+                    entries = ((doc or {}).get("plugins") or {}).get("entries") if isinstance(doc, dict) else None
+                    entry = entries.get("fp-browser") if isinstance(entries, dict) else None
+                    if isinstance(entry, dict):
+                        for sec_key in ("config", "settings"):
+                            sub = entry.get(sec_key)
+                            if isinstance(sub, dict):
+                                merged.update(sub)
+                        break
+            except Exception:
+                continue
+
+    # 2) Plugin-local config.json (highest fallback priority when .env is absent/reset)
+    pdir = plugin_dir or Path(__file__).resolve().parent
+    local_json = pdir / "config.json"
+    try:
+        if local_json.is_file():
+            jdoc = json.loads(local_json.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(jdoc, dict):
+                merged.update(jdoc)
+    except Exception:
+        pass
+
+    return merged
+
+
+def load_gateway_config_or_none(
+    env_reader: Callable[[str, str], str] = read_scoped_env,
+    *,
+    plugin_dir: Path | None = None,
+) -> GatewayConfig | None:
+    """Parse FP_BROWSER_CDP_URL from .env, falling back to plugin config.json or ~/.hermes/config.yaml."""
+    fb = _load_fallback_plugin_settings(plugin_dir=plugin_dir)
+
+    def _pick(env_key: str, *fb_keys: str, default: str = "") -> str:
+        val = env_reader(env_key, "").strip()
+        if val:
+            return val
+        for fk in fb_keys:
+            fval = fb.get(fk)
+            if fval is not None:
+                if isinstance(fval, (list, tuple)):
+                    joined = ",".join(str(x).strip() for x in fval if str(x).strip())
+                    if joined:
+                        return joined
+                elif isinstance(fval, bool):
+                    return "true" if fval else "false"
+                else:
+                    sval = str(fval).strip()
+                    if sval:
+                        return sval
+        return default
+
     raw_url = (
-        env_reader("FP_BROWSER_CDP_URL", "")
-        or env_reader("FP_CDP_GATEWAY_URL", "")
+        _pick("FP_BROWSER_CDP_URL", "cdp_url", "gateway_url", "FP_BROWSER_CDP_URL")
+        or _pick("FP_CDP_GATEWAY_URL", "FP_CDP_GATEWAY_URL")
     ).strip().rstrip("/")
-    explicit_tok = env_reader("FP_BROWSER_TOKEN", "").strip()
+    explicit_tok = _pick("FP_BROWSER_TOKEN", "token", "FP_BROWSER_TOKEN").strip()
     if not raw_url:
         return None
 
@@ -164,18 +235,18 @@ def load_gateway_config_or_none(env_reader: Callable[[str, str], str] = read_sco
     http_root = f"{origin_http}{clean_prefix}"
     ws_root = f"{origin_ws}{clean_prefix}"
 
-    verify_raw = env_reader("FP_BROWSER_VERIFY_SSL", "true").lower()
+    verify_raw = _pick("FP_BROWSER_VERIFY_SSL", "verify_ssl", "FP_BROWSER_VERIFY_SSL", default="true").lower()
     verify_ssl = verify_raw not in ("0", "false", "no", "off")
 
-    cfg_env_id = env_reader("FP_BROWSER_ENV_ID", "") or extracted_env
+    cfg_env_id = _pick("FP_BROWSER_ENV_ID", "env_id", "FP_BROWSER_ENV_ID") or extracted_env
     if cfg_env_id:
         try:
             cfg_env_id = validate_env_id(cfg_env_id, allow_empty=True)
         except ValueError:
             cfg_env_id = ""
-    cfg_tags = tuple(normalize_tags(env_reader("FP_BROWSER_TAGS", "")))
+    cfg_tags = tuple(normalize_tags(_pick("FP_BROWSER_TAGS", "tags", "FP_BROWSER_TAGS")))
 
-    raw_ttl = env_reader("FP_BROWSER_LEASE_TTL", "180")
+    raw_ttl = _pick("FP_BROWSER_LEASE_TTL", "lease_ttl_sec", "FP_BROWSER_LEASE_TTL", default="180")
     try:
         ttl_sec = max(30, min(int(raw_ttl), 3600))
     except ValueError:
