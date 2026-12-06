@@ -64,7 +64,7 @@ flowchart LR
     Agent["AI 助手（可选）"] <-->|"MCP stdio"| MCP["fp_browser_mcp.py"]
     MCP <-->|"HTTPS / WSS (Token + Lease)"| GW
 
-    subgraph Container["Docker Compose（共享网络命名空间）"]
+    subgraph Container["Docker Compose（专用桥接网络 fp-net）"]
         MGR["fp_manager.py（环境管理 / 控制台 / 代理调度）"]
         GW["fp-gateway :9224（CDP 鉴权 / 租约锁 / 只读过滤）"]
         X11["Xorg :99 + Openbox + 彩色窗口边框"]
@@ -134,7 +134,7 @@ docker compose up -d --build
 ```
 
 > [!NOTE]
-> `fp-gateway` 复用了 `fp-browser` 的网络命名空间（`network_mode: service:fp-browser`）。以后如果重建 `fp-browser`，请运行 `docker compose up -d --build --force-recreate` 一起重建两个容器。
+> `fp-browser` 与 `fp-gateway` 通过专用 Docker 桥接网络 `fp-net` 通信，拥有各自独立的网络命名空间与健康检查。单独重建 `fp-browser` 或 `fp-gateway` 后，网关会通过短 TTL DNS 自动重新解析并恢复连接，无需强制联动重启两个容器。
 
 ### 4. 端口与反向代理
 

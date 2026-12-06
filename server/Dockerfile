@@ -125,5 +125,5 @@ COPY fp_decor.py /usr/local/bin/fp_decor.py
 COPY novnc_assets /opt/fp-assets/novnc
 COPY desktop_assets /opt/fp-assets/desktop
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/fp_manager.py /usr/local/bin/fp_decor.py /opt/fp-assets/novnc/patch_vnc_html.py
-EXPOSE 3389 6080 9222 9224 9300
+EXPOSE 3389 6080 9222 9300
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

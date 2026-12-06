@@ -76,6 +76,7 @@ CLAIM_IDEMPOTENCY_TTL_SEC = _cfg.CLAIM_IDEMPOTENCY_TTL_SEC
 MAX_READONLY_LEASES_PER_ENV = _cfg.MAX_READONLY_LEASES_PER_ENV
 CDP_PORT_MIN = _cfg.CDP_PORT_MIN
 CDP_PORT_MAX = _cfg.CDP_PORT_MAX
+FP_CDP_BIND_ADDR = _cfg.FP_CDP_BIND_ADDR
 RELAY_PORT_OFFSET = _cfg.RELAY_PORT_OFFSET
 ENV_ID_RE = _cfg.ENV_ID_RE
 ALLOWED_PLATFORMS = _cfg.ALLOWED_PLATFORMS
@@ -102,6 +103,8 @@ HANDOFF_REASON_LABELS = _cfg.HANDOFF_REASON_LABELS
 REASON_KEY_RE = _cfg.REASON_KEY_RE
 
 _scrubbed_child_env = _cfg._scrubbed_child_env
+normalize_cdp_bind_addr = _cfg.normalize_cdp_bind_addr
+reload_from_env = _cfg.reload_from_env
 normalize_tags = _cfg.normalize_tags
 normalize_color = _cfg.normalize_color
 resolve_color_hex = _cfg.resolve_color_hex

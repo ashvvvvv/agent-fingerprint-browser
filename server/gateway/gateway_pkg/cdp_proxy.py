@@ -44,7 +44,7 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
         if qs:
             url_candidates.extend((qs, urllib.parse.unquote(qs)))
         for cand_u in url_candidates:
-            ok_u, reason_u = sec._check_navigation_url(cand_u)
+            ok_u, reason_u = sec._check_navigation_url(cand_u, app=request.app)
             if not ok_u:
                 raise web.HTTPForbidden(
                     text=json.dumps(
@@ -59,7 +59,8 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
         env_id, cdp_port, effective_mode = await mgr_client.ws_acquire_target(
             request.app, pinned_env, req_lease_id, conn_id
         )
-        upstream_ws = f"ws://127.0.0.1:{cdp_port}/{rest}" + (f"?{qs}" if qs else "")
+        cdp_host = cfg.format_url_host(cfg.resolve_cdp_upstream_host(request.app))
+        upstream_ws = f"ws://{cdp_host}:{cdp_port}/{rest}" + (f"?{qs}" if qs else "")
         conn_entry: cfg.ActiveWSConn | None = None
         ws_client = web.WebSocketResponse(max_msg_size=0, heartbeat=30.0)
         try:
@@ -156,7 +157,7 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
                                     except Exception:
                                         parsed_nav = None
                                     if parsed_nav is not None:
-                                        ok_nav, nav_reason = sec._check_cdp_ws_navigation_url(parsed_nav)
+                                        ok_nav, nav_reason = sec._check_cdp_ws_navigation_url(parsed_nav, app=request.app)
                                         if not ok_nav:
                                             err_pkt = {
                                                 "id": parsed_nav.get("id") if isinstance(parsed_nav, dict) else None,
@@ -276,7 +277,8 @@ async def proxy_cdp(request: web.Request) -> web.StreamResponse:
                 kind="http_write",
             )
 
-        upstream_http = f"http://127.0.0.1:{cdp_port}/{rest}" + (f"?{qs}" if qs else "")
+        cdp_host = cfg.format_url_host(cfg.resolve_cdp_upstream_host(request.app))
+        upstream_http = f"http://{cdp_host}:{cdp_port}/{rest}" + (f"?{qs}" if qs else "")
         fwd_headers = {
             k: v for k, v in request.headers.items()
             if k.lower() not in cfg.HOP_BY_HOP and k.lower() not in ("x-lease-id", "x-internal-token", "idempotency-key")

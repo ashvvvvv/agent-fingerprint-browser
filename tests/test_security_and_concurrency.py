@@ -294,10 +294,28 @@ class FakeChromeInstance:
         self.new_tab_count = 0
         self.closed_targets: list[str] = []
         self.activated_targets: list[str] = []
+        self.enforce_host_header = False
+        self.recorded_http_requests: list[tuple[str, str]] = []
+        self.recorded_ws_requests: list[tuple[str, str]] = []
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
         self._ws_seq = 0
         self._open_ws: set[web.WebSocketResponse] = set()
+
+    def _record_and_check_host(self, request: web.Request, *, is_ws: bool = False) -> web.Response | None:
+        host_val = str(request.headers.get("Host") or "")
+        entry = (request.path, host_val)
+        if is_ws:
+            self.recorded_ws_requests.append(entry)
+        else:
+            self.recorded_http_requests.append(entry)
+        if self.enforce_host_header and host_val != f"127.0.0.1:{self.cdp_port}":
+            return web.Response(
+                status=500,
+                text="Host header is specified and is not an IP address or localhost.",
+                content_type="text/plain",
+            )
+        return None
 
     async def start(self) -> None:
         app = web.Application()
@@ -324,14 +342,20 @@ class FakeChromeInstance:
             await self._runner.cleanup()
             self._runner = None
 
-    async def _handle_version(self, _request: web.Request) -> web.Response:
+    async def _handle_version(self, request: web.Request) -> web.Response:
+        err = self._record_and_check_host(request)
+        if err is not None:
+            return err
         return web.json_response({
             "Browser": "Chrome/134.0.0.0",
             "Protocol-Version": "1.3",
             "webSocketDebuggerUrl": f"ws://127.0.0.1:{self.cdp_port}/devtools/browser/fake-{self.cdp_port}",
         })
 
-    async def _handle_list(self, _request: web.Request) -> web.Response:
+    async def _handle_list(self, request: web.Request) -> web.Response:
+        err = self._record_and_check_host(request)
+        if err is not None:
+            return err
         return web.json_response([
             {
                 "id": "page-1",
@@ -343,6 +367,9 @@ class FakeChromeInstance:
         ])
 
     async def _handle_new(self, request: web.Request) -> web.Response:
+        err = self._record_and_check_host(request)
+        if err is not None:
+            return err
         gate = self.http_new_gate
         if gate is not None:
             entered_ev, release_ev = gate
@@ -359,11 +386,17 @@ class FakeChromeInstance:
         })
 
     async def _handle_close(self, request: web.Request) -> web.Response:
+        err = self._record_and_check_host(request)
+        if err is not None:
+            return err
         tid = str(request.match_info.get("target_id") or "")
         self.closed_targets.append(tid)
         return web.Response(status=200, text="Target is closing", content_type="text/plain")
 
     async def _handle_activate(self, request: web.Request) -> web.Response:
+        err = self._record_and_check_host(request)
+        if err is not None:
+            return err
         tid = str(request.match_info.get("target_id") or "")
         self.activated_targets.append(tid)
         return web.Response(status=200, text="Target activated", content_type="text/plain")
@@ -458,7 +491,10 @@ class FakeChromeInstance:
         }
         return {"nodes": ax_nodes}, snap
 
-    async def _handle_ws(self, request: web.Request) -> web.WebSocketResponse:
+    async def _handle_ws(self, request: web.Request) -> web.StreamResponse:
+        err = self._record_and_check_host(request, is_ws=True)
+        if err is not None:
+            return err
         hs_gate = self.ws_handshake_gate
         if hs_gate is not None:
             entered_ev, release_ev = hs_gate
@@ -5563,6 +5599,1102 @@ console.log("FP_SSO_NODE_OK");
                 assert r_ok.status == 200 and (await r_ok.json()).get("ok") is True
             async with client.get(f"{env.gw_origin}/wrong-token/health") as r_bad:
                 assert r_bad.status == 403
+
+
+@_async_test
+async def test_scheme_a_gateway_readiness_health_vs_liveness_and_zero_leaks() -> None:
+    """Scheme A Req 1: /{token}/health probes Manager readiness (200 vs 503 zero-leak) while /healthz stays 200 liveness."""
+    async with ClusterTestEnv() as env:
+        assert env.gw_app is not None
+        orig_mgr_base = env.mgr_base
+
+        async def _assert_unhealthy_503_no_leak(
+            client: aiohttp.ClientSession,
+            *,
+            extra_forbidden: tuple[str, ...] = (),
+        ) -> None:
+            async with client.get(f"{env.gw_cdp_base}/health") as r_h:
+                assert r_h.status == 503, f"Expected 503 when Manager unhealthy, got {r_h.status}"
+                raw_body = await r_h.text()
+                data = json.loads(raw_body)
+                assert data == {"ok": False, "error": "manager_unreachable"}, f"Unexpected 503 payload: {data}"
+                hdr_dump = repr(dict(r_h.headers))
+                for forbidden in (
+                    env.internal_token,
+                    env.cdp_token,
+                    str(env.mgr_port),
+                    "127.0.0.1:",
+                    "http://",
+                    "Traceback",
+                    "ClientConnectorError",
+                    "TimeoutError",
+                    "JSONDecodeError",
+                    "Exception",
+                    *extra_forbidden,
+                ):
+                    assert forbidden not in raw_body, f"Leaked {forbidden!r} in 503 body: {raw_body!r}"
+                    assert forbidden not in hdr_dump, f"Leaked {forbidden!r} in 503 headers: {hdr_dump!r}"
+
+            # /healthz MUST stay 200 pure process liveness even when Manager is unreachable
+            async with client.get(f"{env.gw_origin}/healthz") as r_live:
+                assert r_live.status == 200
+                assert await r_live.json() == {"ok": True}
+
+        async with aiohttp.ClientSession() as client:
+            # 1) Manager healthy -> /{token}/health returns 200 {"ok": True, "manager": "ok"}, /healthz returns 200 {"ok": True}
+            async with client.get(f"{env.gw_cdp_base}/health") as r_ok:
+                assert r_ok.status == 200
+                assert await r_ok.json() == {"ok": True, "manager": "ok"}
+            async with client.get(f"{env.gw_origin}/healthz") as r_live:
+                assert r_live.status == 200
+                assert await r_live.json() == {"ok": True}
+
+            # Invalid token MUST still return 403 regardless of health check
+            async with client.get(f"{env.gw_origin}/invalid-cdp-token/health") as r_403:
+                assert r_403.status == 403
+                assert (await r_403.json()).get("error_code") == "FORBIDDEN"
+
+            # 2) Dead port / connection refused -> 503 zero-leak, /healthz still 200
+            dead_port = _free_tcp_port()
+            env.gw_app._state["manager_base"] = f"http://127.0.0.1:{dead_port}"
+            await _assert_unhealthy_503_no_leak(client, extra_forbidden=(str(dead_port),))
+
+            # 3) Stub Manager failure modes: HTTP 500, 302 redirect, strict ok-bool checks, bad JSON, and real 2s timeout
+            stub_mode = {"kind": "500"}
+            hang_release = asyncio.Event()
+            redirect_hits = [0]
+            stub_port = _free_tcp_port()
+
+            async def _stub_health(_req: web.Request) -> web.Response:
+                kind = stub_mode["kind"]
+                if kind == "500":
+                    return web.Response(
+                        status=500,
+                        text=f"UPSTREAM_500_SECRET_LEAK tok={env.internal_token}",
+                        content_type="text/plain",
+                    )
+                if kind == "302":
+                    return web.Response(
+                        status=302,
+                        headers={"Location": f"http://127.0.0.1:{stub_port}/redirect-target"},
+                        text="REDIRECT_SENTINEL",
+                    )
+                if kind == "ok_false":
+                    return web.json_response({"ok": False, "detail": "DEGRADED_SENTINEL"}, status=200)
+                if kind == "empty_dict":
+                    return web.json_response({}, status=200)
+                if kind == "json_list":
+                    return web.json_response(["ok"], status=200)
+                if kind == "ok_str_false":
+                    return web.json_response({"ok": "false"}, status=200)
+                if kind == "ok_int_one":
+                    return web.json_response({"ok": 1}, status=200)
+                if kind == "bad_json":
+                    return web.Response(status=200, text="<html>BAD_HTML_SENTINEL</html>", content_type="text/html")
+                if kind == "oversized":
+                    pad = "A" * 70000
+                    return web.Response(
+                        status=200,
+                        text=json.dumps({"ok": True, "pad": pad, "secret": "OVERSIZED_BODY_SENTINEL"}),
+                        content_type="application/json",
+                    )
+                if kind == "timeout":
+                    await hang_release.wait()
+                    return web.json_response({"ok": True}, status=200)
+                return web.json_response({"ok": True, "status": "healthy"}, status=200)
+
+            async def _stub_redirect_target(_req: web.Request) -> web.Response:
+                redirect_hits[0] += 1
+                return web.json_response({"ok": True, "status": "healthy"}, status=200)
+
+            stub_app = web.Application()
+            stub_app.router.add_get("/api/health", _stub_health)
+            stub_app.router.add_get("/redirect-target", _stub_redirect_target)
+            stub_runner = web.AppRunner(stub_app)
+            await stub_runner.setup()
+            stub_site = web.TCPSite(stub_runner, "127.0.0.1", stub_port)
+            await stub_site.start()
+            try:
+                env.gw_app._state["manager_base"] = f"http://127.0.0.1:{stub_port}"
+
+                stub_mode["kind"] = "500"
+                await _assert_unhealthy_503_no_leak(
+                    client,
+                    extra_forbidden=(str(stub_port), "UPSTREAM_500_SECRET_LEAK"),
+                )
+
+                # Non-tautological 302 test: /redirect-target returns 200 {"ok": True}, so allow_redirects=False is required!
+                stub_mode["kind"] = "302"
+                await _assert_unhealthy_503_no_leak(
+                    client,
+                    extra_forbidden=(str(stub_port), "REDIRECT_SENTINEL", "redirect-target"),
+                )
+                assert redirect_hits[0] == 0, f"api_health followed 302 redirect ({redirect_hits[0]} hits)!"
+
+                stub_mode["kind"] = "ok_false"
+                await _assert_unhealthy_503_no_leak(
+                    client,
+                    extra_forbidden=(str(stub_port), "DEGRADED_SENTINEL"),
+                )
+
+                for strict_kind in ("empty_dict", "json_list", "ok_str_false", "ok_int_one"):
+                    stub_mode["kind"] = strict_kind
+                    await _assert_unhealthy_503_no_leak(client, extra_forbidden=(str(stub_port),))
+
+                stub_mode["kind"] = "bad_json"
+                await _assert_unhealthy_503_no_leak(
+                    client,
+                    extra_forbidden=(str(stub_port), "BAD_HTML_SENTINEL"),
+                )
+
+                # Oversized (>64 KiB) Manager health response MUST fail closed with 503
+                stub_mode["kind"] = "oversized"
+                await _assert_unhealthy_503_no_leak(
+                    client,
+                    extra_forbidden=(str(stub_port), "OVERSIZED_BODY_SENTINEL"),
+                )
+
+                stub_mode["kind"] = "timeout"
+                t0 = time.monotonic()
+                await _assert_unhealthy_503_no_leak(client, extra_forbidden=(str(stub_port),))
+                elapsed = time.monotonic() - t0
+                assert 1.5 <= elapsed <= 5.0, f"Expected ~2.0s readiness timeout, got {elapsed:.2f}s"
+
+                # Recovery 503 -> 200 once stub Manager becomes healthy again
+                stub_mode["kind"] = "ok"
+                async with client.get(f"{env.gw_cdp_base}/health") as r_rec:
+                    assert r_rec.status == 200, await r_rec.text()
+                    assert await r_rec.json() == {"ok": True, "manager": "ok"}
+            finally:
+                hang_release.set()
+                await stub_runner.cleanup()
+
+            # 4) Real live Manager TCP listener stopped -> /{token}/health 503 + non-health routes retriable JSON 502,
+            #    then restarted -> all routes recover cleanly to 200!
+            env.gw_app._state["manager_base"] = orig_mgr_base
+            assert env.mgr_tcp_server is not None
+            env.mgr_tcp_server.close()
+            await env.mgr_tcp_server.wait_closed()
+            env.mgr_tcp_server = None
+            await _assert_unhealthy_503_no_leak(client)
+
+            for meth, path_tail, payload in (
+                ("GET", "/profiles", None),
+                ("POST", "/profiles/claim", {"owner": "outage-check", "mode": "exclusive"}),
+                ("GET", "/p/env-01/json/version", None),
+            ):
+                async with client.request(meth, f"{env.gw_cdp_base}{path_tail}", json=payload) as r_up:
+                    assert r_up.status == 502, f"Expected 502 for {meth} {path_tail} during Manager outage, got {r_up.status}"
+                    raw_502 = await r_up.text()
+                    data_502 = json.loads(raw_502)
+                    assert data_502 == {
+                        "ok": False,
+                        "error": "upstream_unreachable",
+                        "error_code": "UPSTREAM_UNREACHABLE",
+                    }, f"Unexpected 502 body on {meth} {path_tail}: {data_502}"
+                    hdr_502 = repr(dict(r_up.headers))
+                    for forbidden in (
+                        env.internal_token,
+                        env.cdp_token,
+                        str(env.mgr_port),
+                        "http://",
+                        "Traceback",
+                        "ClientConnectorError",
+                    ):
+                        assert forbidden not in raw_502, f"Leaked {forbidden!r} in 502 body: {raw_502!r}"
+                        assert forbidden not in hdr_502, f"Leaked {forbidden!r} in 502 headers: {hdr_502!r}"
+
+            env.mgr_tcp_server = await asyncio.start_server(
+                env.mgr_http_srv.handle, host="127.0.0.1", port=env.mgr_port
+            )
+            async with client.get(f"{env.gw_cdp_base}/health") as r_mgr_rec:
+                assert r_mgr_rec.status == 200, await r_mgr_rec.text()
+                assert await r_mgr_rec.json() == {"ok": True, "manager": "ok"}
+            async with client.get(f"{env.gw_cdp_base}/profiles") as r_prof_rec:
+                assert r_prof_rec.status == 200, await r_prof_rec.text()
+                assert (await r_prof_rec.json()).get("ok") is True
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/claim",
+                json={"owner": "recover-check", "mode": "exclusive"},
+            ) as r_cl_rec:
+                assert r_cl_rec.status == 200, await r_cl_rec.text()
+                cl_data = await r_cl_rec.json()
+                rec_lid = cl_data["lease_id"]
+                rec_eid = cl_data["env_id"]
+            async with client.get(f"{env.gw_cdp_base}/l/{rec_lid}/p/{rec_eid}/json/version") as r_ver_rec:
+                assert r_ver_rec.status == 200, await r_ver_rec.text()
+            async with client.post(
+                f"{env.gw_cdp_base}/profiles/{rec_eid}/release",
+                json={"lease_id": rec_lid},
+            ) as r_rel_rec:
+                assert r_rel_rec.status == 200, await r_rel_rec.text()
+
+            # 5) Closed gateway upstream session -> 503 {"ok": False, "error": "manager_unreachable"}
+            await env.gw_app["session"].close()
+            await _assert_unhealthy_503_no_leak(client)
+
+            # 6) Immediate startup -> cleanup without yielding closes ClientSession + TCPConnector cleanly (CancelledError-safe)
+            ephemeral_app = env.gateway_app_mod.create_app(
+                manager_base=orig_mgr_base,
+                internal_token=env.internal_token,
+                cdp_token=env.cdp_token,
+            )
+            ephemeral_runner = web.AppRunner(ephemeral_app)
+            await ephemeral_runner.setup()
+            eph_session = ephemeral_app["session"]
+            eph_connector = eph_session.connector
+            await ephemeral_runner.cleanup()
+            assert eph_session.closed is True
+            assert eph_connector is not None and eph_connector.closed is True
+
+
+@_async_test
+async def test_scheme_a_cross_container_cdp_upstream_host_and_dns_cache() -> None:
+    """Scheme A Req 2: CDP_UPSTREAM_HOST cross-container HTTP/WS/probe dialing, Host: 127.0.0.1:{port}, and short DNS TTL."""
+    import gateway_pkg.config as gw_cfg
+
+    # 1) Unit checks for CDP_UPSTREAM_HOST resolution, IPv6 bracketing, reload_from_env fallback, and WS URL rewriting
+    import gateway_pkg.manager_client as gw_mgr_client
+
+    try:
+        with mock.patch.dict(os.environ, {"CDP_UPSTREAM_HOST": "", "CDP_UPSTREAM": ""}, clear=False):
+            gw_cfg.reload_from_env()
+            assert gw_cfg.CDP_UPSTREAM_HOST == "127.0.0.1"
+            assert gw_cfg.resolve_cdp_upstream_host(None) == "127.0.0.1"
+        with mock.patch.dict(os.environ, {"CDP_UPSTREAM_HOST": "", "CDP_UPSTREAM": "http://fp-browser-fallback:19201"}, clear=False):
+            gw_cfg.reload_from_env()
+            assert gw_cfg.CDP_UPSTREAM_HOST == "fp-browser-fallback"
+            assert gw_cfg.resolve_cdp_upstream_host(None) == "fp-browser-fallback"
+        with mock.patch.dict(os.environ, {"CDP_UPSTREAM_HOST": "fp-browser", "CDP_UPSTREAM": "http://ignored:19201"}, clear=False):
+            gw_cfg.reload_from_env()
+            assert gw_cfg.CDP_UPSTREAM_HOST == "fp-browser"
+            assert gw_cfg.resolve_cdp_upstream_host({"cdp_upstream_host": "app-override"}) == "app-override"
+            assert gw_cfg.resolve_cdp_upstream_host({}) == "fp-browser"
+        assert gw_cfg.format_url_host("fp-browser") == "fp-browser"
+        assert gw_cfg.format_url_host("fd00::2") == "[fd00::2]"
+        assert gw_cfg.format_url_host("[fd00::2]") == "[fd00::2]"
+
+        assert (
+            gw_mgr_client._rewrite_cdp_upstream_ws_url("ws://127.0.0.1:19201/devtools/browser/abc?k=1", "fp-browser")
+            == "ws://fp-browser:19201/devtools/browser/abc?k=1"
+        )
+        assert (
+            gw_mgr_client._rewrite_cdp_upstream_ws_url("ws://localhost:19201/devtools/browser/abc", "fd00::2")
+            == "ws://[fd00::2]:19201/devtools/browser/abc"
+        )
+        for expanded_loopback_ws in (
+            "ws://[0:0:0:0:0:0:0:0]:19201/devtools/browser/abc",
+            "ws://[0:0:0:0:0:0:0:1]:19201/devtools/browser/abc",
+            "ws://[::ffff:127.0.0.1]:19201/devtools/browser/abc",
+        ):
+            assert (
+                gw_mgr_client._rewrite_cdp_upstream_ws_url(expanded_loopback_ws, "fp-browser")
+                == "ws://fp-browser:19201/devtools/browser/abc"
+            )
+            assert (
+                gw_mgr_client._rewrite_cdp_upstream_ws_url(expanded_loopback_ws, "fd00::2")
+                == "ws://[fd00::2]:19201/devtools/browser/abc"
+            )
+        assert (
+            gw_mgr_client._rewrite_cdp_upstream_ws_url("ws://other-host.test:19201/devtools/browser/abc", "fp-browser")
+            == "ws://other-host.test:19201/devtools/browser/abc"
+        )
+    finally:
+        gw_cfg.reload_from_env()
+
+    # 2) Live end-to-end gateway + FakeChromeInstance (strict Host header enforcement!)
+    async with ClusterTestEnv() as env:
+        assert env.gw_app is not None
+        # Verify default gateway on_startup connector uses short ttl_dns_cache (<= 5s)
+        default_conn = env.gw_app["session"].connector
+        assert isinstance(default_conn, aiohttp.TCPConnector)
+        assert default_conn.use_dns_cache is True
+        default_ttl = getattr(
+            getattr(default_conn, "_cached_hosts", None),
+            "_ttl",
+            getattr(default_conn, "_ttl_dns_cache", None),
+        )
+        assert isinstance(default_ttl, (int, float)) and 0 < default_ttl <= 5, (
+            f"Expected short TCPConnector ttl_dns_cache (<= 5s), got {default_ttl!r}"
+        )
+
+        # Start env-01 and enforce strict Chromium-like Host: 127.0.0.1:19201 check on FakeChromeInstance
+        await env.mgr.start_profile("env-01", focus_window=False)
+        chrome = env.chromes[19201]
+        chrome.enforce_host_header = True
+
+        # Spin up a real cross-container gateway configured with cdp_upstream_host="fp-browser"
+        # and a custom AbstractResolver mapping "fp-browser" -> 127.0.0.1 while spying on TCPConnector kwargs & dials
+        resolved_hosts: list[tuple[str, int]] = []
+        captured_connector_kwargs: list[dict[str, Any]] = []
+        orig_tcp_connector = aiohttp.TCPConnector
+
+        class _FakeBridgeResolver(aiohttp.abc.AbstractResolver):
+            async def resolve(self, host: str, port: int = 0, family: int = socket.AF_INET) -> list[dict[str, Any]]:
+                resolved_hosts.append((host, int(port)))
+                target_ip = "127.0.0.1" if host in ("fp-browser", "localhost", "127.0.0.1") else host
+                return [{
+                    "hostname": host,
+                    "host": target_ip,
+                    "port": int(port),
+                    "family": socket.AF_INET,
+                    "proto": socket.IPPROTO_TCP,
+                    "flags": socket.AI_NUMERICHOST,
+                }]
+
+            async def close(self) -> None:
+                pass
+
+        def _spy_tcp_connector(*args: Any, **kwargs: Any) -> aiohttp.TCPConnector:
+            captured_connector_kwargs.append(dict(kwargs))
+            kwargs["resolver"] = _FakeBridgeResolver()
+            return orig_tcp_connector(*args, **kwargs)
+
+        gw2_port = _free_tcp_port()
+        gw2_origin = f"http://127.0.0.1:{gw2_port}"
+        gw2_base = f"{gw2_origin}/{env.cdp_token}"
+        gw2_app = env.gateway_app_mod.create_app(
+            manager_base=env.mgr_base,
+            internal_token=env.internal_token,
+            cdp_token=env.cdp_token,
+            cdp_upstream_host="fp-browser",
+        )
+        gw2_runner = web.AppRunner(gw2_app)
+        with mock.patch("aiohttp.TCPConnector", side_effect=_spy_tcp_connector):
+            await gw2_runner.setup()
+        gw2_site = web.TCPSite(gw2_runner, "127.0.0.1", gw2_port)
+        await gw2_site.start()
+
+        try:
+            assert captured_connector_kwargs, "Expected on_startup to instantiate aiohttp.TCPConnector"
+            passed_ttl = captured_connector_kwargs[0].get("ttl_dns_cache")
+            assert isinstance(passed_ttl, (int, float)) and 0 < passed_ttl <= 5, (
+                f"Expected on_startup TCPConnector(ttl_dns_cache<=5), got {captured_connector_kwargs[0]!r}"
+            )
+
+            # Transparently spy on gw2_app["session"] HTTP & WS dials without mocking transport
+            dialed_http: list[tuple[str, str, dict[str, str]]] = []
+            dialed_ws: list[tuple[str, dict[str, str]]] = []
+            gw2_sess = gw2_app["session"]
+            orig_req = gw2_sess.request
+            orig_get = gw2_sess.get
+            orig_ws = gw2_sess.ws_connect
+
+            def _spy_request(method: str, url: str, *args: Any, **kwargs: Any) -> Any:
+                dialed_http.append((method, str(url), dict(kwargs.get("headers") or {})))
+                return orig_req(method, url, *args, **kwargs)
+
+            def _spy_get(url: str, *args: Any, **kwargs: Any) -> Any:
+                dialed_http.append(("GET", str(url), dict(kwargs.get("headers") or {})))
+                return orig_get(url, *args, **kwargs)
+
+            def _spy_ws(url: str, *args: Any, **kwargs: Any) -> Any:
+                dialed_ws.append((str(url), dict(kwargs.get("headers") or {})))
+                return orig_ws(url, *args, **kwargs)
+
+            gw2_sess.request = _spy_request  # type: ignore[method-assign]
+            gw2_sess.get = _spy_get  # type: ignore[method-assign]
+            gw2_sess.ws_connect = _spy_ws  # type: ignore[method-assign]
+
+            async with aiohttp.ClientSession() as client:
+                async with client.post(
+                    f"{gw2_base}/profiles/env-01/claim",
+                    json={"owner": "bridge-tester", "mode": "exclusive"},
+                ) as r_cl:
+                    assert r_cl.status == 200, await r_cl.text()
+                    lid = (await r_cl.json())["lease_id"]
+
+                # A) HTTP CDP proxy: /json/version and /json/list (clear DNS cache first to verify fresh fp-browser resolution)
+                assert ("fp-browser", 19201) in resolved_hosts, f"Expected fp-browser DNS lookup during claim probe: {resolved_hosts}"
+                assert isinstance(gw2_sess.connector, aiohttp.TCPConnector)
+                gw2_sess.connector.clear_dns_cache()
+                dialed_http.clear()
+                dialed_ws.clear()
+                resolved_hosts.clear()
+                chrome.recorded_http_requests.clear()
+                chrome.recorded_ws_requests.clear()
+
+                async with client.get(f"{gw2_base}/l/{lid}/p/env-01/json/version") as r_ver:
+                    assert r_ver.status == 200, await r_ver.text()
+                    vdata = await r_ver.json()
+                    assert "/devtools/browser/fake-19201" in vdata["webSocketDebuggerUrl"]
+                async with client.get(f"{gw2_base}/l/{lid}/p/env-01/json/list") as r_lst:
+                    assert r_lst.status == 200, await r_lst.text()
+                    ldata = await r_lst.json()
+                    assert isinstance(ldata, list) and ldata[0]["id"] == "page-1"
+
+                cdp_http_dials = [(u, h) for (_m, u, h) in dialed_http if ":19201/" in u]
+                assert ("http://fp-browser:19201/json/version", "127.0.0.1:19201") in [
+                    (u, h.get("Host")) for u, h in cdp_http_dials
+                ], f"Missing fp-browser /json/version dial: {cdp_http_dials}"
+                assert ("http://fp-browser:19201/json/list", "127.0.0.1:19201") in [
+                    (u, h.get("Host")) for u, h in cdp_http_dials
+                ], f"Missing fp-browser /json/list dial: {cdp_http_dials}"
+                assert ("fp-browser", 19201) in resolved_hosts
+                assert ("/json/version", "127.0.0.1:19201") in chrome.recorded_http_requests
+                assert ("/json/list", "127.0.0.1:19201") in chrome.recorded_http_requests
+
+                # B) WebSocket CDP proxy
+                dialed_ws.clear()
+                chrome.recorded_ws_requests.clear()
+                ws = await client.ws_connect(
+                    f"ws://127.0.0.1:{gw2_port}/{env.cdp_token}/l/{lid}/p/env-01/devtools/browser/fake-19201"
+                )
+                try:
+                    await ws.send_json({"id": 77, "method": "Browser.getVersion"})
+                    rep = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                    assert rep["id"] == 77 and rep["result"]["product"] == "Chrome/134.0.0.0"
+                finally:
+                    await ws.close()
+
+                assert dialed_ws, "Expected WS upstream dial"
+                ws_url_dialed, ws_hdrs = dialed_ws[-1]
+                assert ws_url_dialed == "ws://fp-browser:19201/devtools/browser/fake-19201"
+                assert ws_hdrs.get("Host") == "127.0.0.1:19201"
+                assert ("/devtools/browser/fake-19201", "127.0.0.1:19201") in chrome.recorded_ws_requests
+
+                # C) probe_viewport_for_profile: dials fp-browser /json/version, /json/list, AND rewritten browser_ws!
+                dialed_http.clear()
+                dialed_ws.clear()
+                chrome.recorded_http_requests.clear()
+                chrome.recorded_ws_requests.clear()
+                gw2_app["viewport_cache"].clear()
+
+                vp, wb = await env.gateway_app_mod.probe_viewport_for_profile(
+                    gw2_app,
+                    {
+                        "id": "env-01",
+                        "pid": 4242,
+                        "cdp_port": 19201,
+                        "running": True,
+                        "cdp_ready": True,
+                    },
+                )
+                assert vp == {"width": 1280, "height": 860, "dpr": 1.0, "source": "cdp_layout_metrics"}
+                assert wb is not None and wb["width"] == 1280 and wb["height"] == 860
+
+                probe_http = [(u, h.get("Host")) for (_m, u, h) in dialed_http]
+                assert ("http://fp-browser:19201/json/version", "127.0.0.1:19201") in probe_http, probe_http
+                assert ("http://fp-browser:19201/json/list", "127.0.0.1:19201") in probe_http, probe_http
+                assert dialed_ws == [
+                    ("ws://fp-browser:19201/devtools/browser/fake-19201", {"Host": "127.0.0.1:19201"})
+                ], f"Expected rewritten browser_ws dial to fp-browser with Host 127.0.0.1:19201, got {dialed_ws}"
+                assert ("/json/version", "127.0.0.1:19201") in chrome.recorded_http_requests
+                assert ("/json/list", "127.0.0.1:19201") in chrome.recorded_http_requests
+                assert ("/devtools/browser/fake-19201", "127.0.0.1:19201") in chrome.recorded_ws_requests
+
+                # D) Real OS-resolved non-127.0.0.1 host ("localhost") via CDP_UPSTREAM_HOST env var on default gateway
+                with mock.patch.dict(os.environ, {"CDP_UPSTREAM_HOST": "localhost"}, clear=False):
+                    chrome.recorded_http_requests.clear()
+                    chrome.recorded_ws_requests.clear()
+                    env.gw_app["viewport_cache"].clear()
+                    async with client.get(f"{env.gw_cdp_base}/l/{lid}/p/env-01/json/version") as r_loc:
+                        assert r_loc.status == 200, await r_loc.text()
+                    vp_loc, wb_loc = await env.gateway_app_mod.probe_viewport_for_profile(
+                        env.gw_app,
+                        {
+                            "id": "env-01",
+                            "pid": 4243,
+                            "cdp_port": 19201,
+                            "running": True,
+                            "cdp_ready": True,
+                        },
+                    )
+                    assert vp_loc is not None and vp_loc["width"] == 1280
+                    assert wb_loc is not None and wb_loc["height"] == 860
+                    assert all(h == "127.0.0.1:19201" for _, h in chrome.recorded_http_requests)
+                    assert all(h == "127.0.0.1:19201" for _, h in chrome.recorded_ws_requests)
+
+                # E) Live DNS IP rotation recovery (dead endpoint -> natural 3s TTL expiry -> live endpoint)
+                #    + ws_sync_loop survival & periodic internal IP refresh across simulated fp-browser recreate
+                dead_rot_port = _free_tcp_port()
+                rot_state: dict[str, Any] = {
+                    "mgr_target_port": dead_rot_port,
+                    "fp_browser_ip": "172.20.0.10",
+                }
+                rot_resolve_calls: list[tuple[str, int]] = []
+
+                class _RotatableBridgeResolver(aiohttp.abc.AbstractResolver):
+                    async def resolve(self, host: str, port: int = 0, family: int = socket.AF_INET) -> list[dict[str, Any]]:
+                        rot_resolve_calls.append((host, int(port)))
+                        if host == "fp-browser":
+                            if int(port) == 0:
+                                return [{
+                                    "hostname": host,
+                                    "host": str(rot_state["fp_browser_ip"]),
+                                    "port": 0,
+                                    "family": socket.AF_INET,
+                                    "proto": socket.IPPROTO_TCP,
+                                    "flags": socket.AI_NUMERICHOST,
+                                }]
+                            return [{
+                                "hostname": host,
+                                "host": "127.0.0.1",
+                                "port": int(rot_state["mgr_target_port"]),
+                                "family": socket.AF_INET,
+                                "proto": socket.IPPROTO_TCP,
+                                "flags": socket.AI_NUMERICHOST,
+                            }]
+                        return [{
+                            "hostname": host,
+                            "host": "127.0.0.1",
+                            "port": int(port),
+                            "family": socket.AF_INET,
+                            "proto": socket.IPPROTO_TCP,
+                            "flags": socket.AI_NUMERICHOST,
+                        }]
+
+                    async def close(self) -> None:
+                        pass
+
+                def _rot_tcp_connector(*args: Any, **kwargs: Any) -> aiohttp.TCPConnector:
+                    kwargs["resolver"] = _RotatableBridgeResolver()
+                    return orig_tcp_connector(*args, **kwargs)
+
+                gw_rot_port = _free_tcp_port()
+                gw_rot_base = f"http://127.0.0.1:{gw_rot_port}/{env.cdp_token}"
+                gw_rot_app = env.gateway_app_mod.create_app(
+                    manager_base=f"http://fp-browser:{env.mgr_port}",
+                    internal_token=env.internal_token,
+                    cdp_token=env.cdp_token,
+                    cdp_upstream_host="fp-browser",
+                )
+                gw_rot_runner = web.AppRunner(gw_rot_app)
+                with mock.patch.object(gw_mgr_client, "_INTERNAL_IP_REFRESH_INTERVAL_SEC", 0.2):
+                    with mock.patch("aiohttp.TCPConnector", side_effect=_rot_tcp_connector):
+                        await gw_rot_runner.setup()
+                    gw_rot_site = web.TCPSite(gw_rot_runner, "127.0.0.1", gw_rot_port)
+                    await gw_rot_site.start()
+                    try:
+                        assert "172.20.0.10" in gw_rot_app["resolved_internal_ips"]
+
+                        # 1) Initial probe hits dead endpoint -> 503 AND populates 3s DNS cache
+                        async with client.get(f"{gw_rot_base}/health") as r_dead:
+                            assert r_dead.status == 503
+                            assert await r_dead.json() == {"ok": False, "error": "manager_unreachable"}
+
+                        # 2) Exercise ws_sync_loop against unreachable Manager: must NOT crash or exit
+                        class _DummyLiveWS:
+                            closed = False
+
+                            async def close(self, **_kw: Any) -> None:
+                                self.closed = True
+
+                        dummy_conn = env.gateway_app_mod.ActiveWSConn(
+                            "env-01",
+                            _DummyLiveWS(),  # type: ignore[arg-type]
+                            "exclusive",
+                            lid,
+                            conn_id="wsc_rot_dummy",
+                        )
+                        gw_rot_app["active_ws"]["env-01"] = {dummy_conn}
+                        try:
+                            seq_before = int(gw_rot_app.get("ws_sync_seq") or 0)
+                            deadline_sync = time.monotonic() + 2.5
+                            while int(gw_rot_app.get("ws_sync_seq") or 0) <= seq_before and time.monotonic() < deadline_sync:
+                                await asyncio.sleep(0.1)
+                            assert int(gw_rot_app.get("ws_sync_seq") or 0) > seq_before, (
+                                "ws_sync_loop did not tick during Manager outage"
+                            )
+                            assert not gw_rot_app["ws_sync_task"].done(), "ws_sync_loop crashed during Manager outage!"
+                        finally:
+                            gw_rot_app["active_ws"].pop("env-01", None)
+
+                        # 3) Rotate fp-browser to live endpoint + new bridge IP WITHOUT calling clear_dns_cache()
+                        mgr_lookups_before = sum(1 for h, p in rot_resolve_calls if h == "fp-browser" and p == env.mgr_port)
+                        rot_state["mgr_target_port"] = env.mgr_port
+                        rot_state["fp_browser_ip"] = "172.20.0.42"
+
+                        # Wait for natural TTL expiry (ttl_dns_cache=3) -> health MUST recover 503 -> 200
+                        recovered = False
+                        deadline_rot = time.monotonic() + 6.0
+                        while time.monotonic() < deadline_rot:
+                            async with client.get(f"{gw_rot_base}/health") as r_try:
+                                if r_try.status == 200 and await r_try.json() == {"ok": True, "manager": "ok"}:
+                                    recovered = True
+                                    break
+                            await asyncio.sleep(0.25)
+                        assert recovered, "Gateway failed to recover after natural DNS TTL expiry (ttl_dns_cache=3)!"
+                        mgr_lookups_after = sum(1 for h, p in rot_resolve_calls if h == "fp-browser" and p == env.mgr_port)
+                        assert mgr_lookups_after > mgr_lookups_before, (
+                            f"Expected fresh DNS resolution after TTL expiry: {rot_resolve_calls}"
+                        )
+
+                        # 4) Verify ws_sync_loop survived recreate, refreshed new bridge IP on empty active_ws, & syncs Manager
+                        assert not gw_rot_app["ws_sync_task"].done()
+                        deadline_ip = time.monotonic() + 2.0
+                        while "172.20.0.42" not in gw_rot_app["resolved_internal_ips"] and time.monotonic() < deadline_ip:
+                            await asyncio.sleep(0.1)
+                        assert "172.20.0.42" in gw_rot_app["resolved_internal_ips"], (
+                            f"ws_sync_loop did not refresh rotated internal IP: {gw_rot_app['resolved_internal_ips']}"
+                        )
+
+                        gw_rot_app["active_ws"]["env-01"] = {dummy_conn}
+                        try:
+                            deadline_boot = time.monotonic() + 2.5
+                            while env.mgr.last_ws_boot_id != gw_rot_app["gateway_boot_id"] and time.monotonic() < deadline_boot:
+                                await asyncio.sleep(0.1)
+                            assert env.mgr.last_ws_boot_id == gw_rot_app["gateway_boot_id"], (
+                                "ws_sync_loop failed to resume syncing with recreated Manager!"
+                            )
+                        finally:
+                            gw_rot_app["active_ws"].pop("env-01", None)
+                    finally:
+                        await gw_rot_runner.cleanup()
+        finally:
+            await gw2_runner.cleanup()
+
+
+@_async_test
+async def test_scheme_a_bridge_ssrf_defense_and_entrypoint_policy() -> None:
+    """Scheme A Req 3: Bridge-network SSRF defense (security.py + live /json/new & WS) and entrypoint.sh policy invariants."""
+    import struct as _struct
+
+    # 1) Verify entrypoint.sh static POLICYEOF + dynamic container/gateway IP appending snippet
+    entry_src = (SERVER_DIR / "entrypoint.sh").read_text(encoding="utf-8")
+    assert "\r" not in entry_src, "server/entrypoint.sh must have pure LF line endings"
+    pol_m = re.search(
+        r"cat << 'POLICYEOF' > /etc/chromium/policies/managed/fp-isolation\.json\n(.*?)\nPOLICYEOF",
+        entry_src,
+        flags=re.S,
+    )
+    assert pol_m is not None, "Static POLICYEOF missing from entrypoint.sh"
+    pol_obj = json.loads(pol_m.group(1))
+    static_bl = set(pol_obj.get("URLBlocklist") or [])
+    static_al = set(pol_obj.get("URLAllowlist") or [])
+    for required_entry in (
+        "file://*",
+        "filesystem://*",
+        "127.0.0.1",
+        "localhost",
+        "[::1]",
+        "0.0.0.0",
+        "[::]",
+        "[::ffff:0:0]",
+        "[::ffff:0.0.0.0]",
+        "[::ffff:7f00:1]",
+        "[::ffff:127.0.0.1]",
+        "fp-browser",
+        "fp-gateway",
+        "fp-net",
+        "*:9224",
+        "*:9300",
+    ):
+        assert required_entry in static_bl, f"Missing {required_entry!r} in static URLBlocklist: {static_bl}"
+    assert static_al == {"http://127.0.0.1:9300"}, f"URLAllowlist must stay strictly 127.0.0.1:9300, got {static_al}"
+
+    # Verify dynamic IP snippet sits between POLICYEOF and chmod 644 and executes cleanly on edge cases
+    py_m = re.search(
+        r"POLICYEOF\n(.*?python3 - << 'PYEOF'.*?\n(.*?)\nPYEOF\n)chmod 644 /etc/chromium/policies/managed/fp-isolation\.json",
+        entry_src,
+        flags=re.S,
+    )
+    assert py_m is not None, "Dynamic container IP append PYEOF snippet missing between POLICYEOF and chmod 644"
+    py_snippet = py_m.group(2)
+
+    with tempfile.TemporaryDirectory(prefix="fp_policy_dyn_") as td:
+        tmp_root = Path(td)
+        pol_file = tmp_root / "fp-isolation.json"
+        route_file = tmp_root / "route"
+        resolv_file = tmp_root / "resolv.conf"
+        hosts_file = tmp_root / "hosts"
+        gw_hex = f"{_struct.unpack('=I', socket.inet_aton('172.20.0.1'))[0]:08X}"
+        route_file.write_text(
+            "Iface\tDestination\tGateway\tFlags\n"
+            f"eth0\t00000000\t{gw_hex}\t0003\n"
+            "eth0\t000014AC\t00000000\t0001\n",
+            encoding="utf-8",
+        )
+        resolv_file.write_text(
+            "# Docker embedded DNS\n"
+            "; semicolon comment ignored.example\n"
+            "nameserver 127.0.0.11\n"
+            "search server_fp-net corp.local ; inline-semi-comment.test\n"
+            "domain alt.internal ; domain-semi-comment.test\n",
+            encoding="utf-8",
+        )
+        hosts_file.write_text(
+            "127.0.0.1 localhost\n"
+            "172.20.0.3 fp-gateway gw-alias\n",
+            encoding="utf-8",
+        )
+        pol_file.write_text(pol_m.group(1) + "\n", encoding="utf-8")
+
+        real_path_cls = Path
+
+        def _redirect_path(arg: str) -> Path:
+            if arg == "/etc/chromium/policies/managed/fp-isolation.json":
+                return pol_file
+            if arg == "/proc/net/route":
+                return route_file
+            if arg == "/etc/resolv.conf":
+                return resolv_file
+            if arg == "/etc/hosts":
+                return hosts_file
+            return real_path_cls(arg)
+
+        fake_gai = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("172.20.0.9", 0))]
+        with mock.patch.dict(
+            os.environ,
+            {"RUNTIME_IPS": "172.20.0.2 127.0.0.1 0.0.0.0 fe80::1%eth0 fd00::2 172.20.0.2"},
+            clear=False,
+        ), mock.patch("pathlib.Path", side_effect=_redirect_path), mock.patch(
+            "socket.getaddrinfo", return_value=fake_gai
+        ):
+            exec(compile(py_snippet, "<entrypoint_pyeof>", "exec"), {})
+
+        dyn_pol = json.loads(pol_file.read_text(encoding="utf-8"))
+        dyn_bl = dyn_pol["URLBlocklist"]
+        assert dyn_pol["URLAllowlist"] == ["http://127.0.0.1:9300"]
+        assert len(dyn_bl) < 1000, f"URLBlocklist exceeds Chromium 1000-entry policy cap: {len(dyn_bl)}"
+        cdp_port_rules = [f"*:{p}" for p in range(19201, 19300)]
+        assert len(cdp_port_rules) == 99
+        for port_rule in cdp_port_rules:
+            assert port_rule in dyn_bl, f"Dynamic policy missing CDP port wildcard {port_rule!r}"
+        for expected_entry in (
+            "172.20.0.2",
+            "[::ffff:ac14:2]",
+            "[::ffff:172.20.0.2]",
+            "172.20.0.9",
+            "[::ffff:ac14:9]",
+            "[::ffff:172.20.0.9]",
+            "172.20.0.1",
+            "[::ffff:ac14:1]",
+            "[::ffff:172.20.0.1]",
+            "172.20.0.3",
+            "[::ffff:ac14:3]",
+            "[::ffff:172.20.0.3]",
+            "[fe80::1]",
+            "[fd00::2]",
+            "fp-browser.server_fp-net",
+            "fp-gateway.server_fp-net",
+            "fp-browser.corp.local",
+            "fp-gateway.corp.local",
+            "fp-browser.alt.internal",
+            "fp-gateway.alt.internal",
+            "gw-alias",
+        ):
+            assert expected_entry in dyn_bl, f"Dynamic policy missing {expected_entry!r}: {dyn_bl}"
+        for semi_junk in (
+            "fp-browser.inline-semi-comment.test",
+            "fp-gateway.inline-semi-comment.test",
+            "fp-browser.domain-semi-comment.test",
+            "fp-browser.ignored.example",
+        ):
+            assert semi_junk not in dyn_bl, f"Semicolon comment leaked into URLBlocklist: {semi_junk!r}"
+        assert len(dyn_bl) == len(set(dyn_bl)), f"Duplicate entries in dynamic URLBlocklist: {dyn_bl}"
+
+        # Offline / unavailable runtime IP, route, resolv.conf & hosts inputs: still appends *:19201..*:19299 cleanly
+        pol_file.write_text(pol_m.group(1) + "\n", encoding="utf-8")
+        route_file.unlink()
+        resolv_file.unlink()
+        hosts_file.unlink()
+        with mock.patch.dict(os.environ, {"RUNTIME_IPS": ""}, clear=False), mock.patch(
+            "pathlib.Path", side_effect=_redirect_path
+        ), mock.patch("socket.getaddrinfo", side_effect=OSError("no dns")):
+            exec(compile(py_snippet, "<entrypoint_pyeof_noop>", "exec"), {})
+        noop_pol = json.loads(pol_file.read_text(encoding="utf-8"))
+        assert noop_pol["URLAllowlist"] == ["http://127.0.0.1:9300"]
+        assert noop_pol["URLBlocklist"] == pol_obj["URLBlocklist"] + cdp_port_rules
+
+    # 2) Unit + live gateway bridge-network SSRF defense checks (WITHOUT setting FP_INTERNAL_BLOCKED_HOSTS!)
+    async with ClusterTestEnv() as env:
+        gw = env.gateway_app_mod
+        saved_blocked_env = os.environ.pop("FP_INTERNAL_BLOCKED_HOSTS", None)
+        try:
+            bridge_blocked_urls = [
+                "http://fp-browser:19201/json/list",
+                "http://fp-browser:9300/api/profiles",
+                "http://fp-browser:9300/fp-check",
+                "http://fp-gateway:9224/tok/health",
+                "fp-browser:19201/json/list",
+                "fp-browser:9300/api/profiles",
+                "fp-gateway:9224/tok/health",
+                "view-source:http://fp-browser:9300/api/health",
+                "blob:http://fp-browser:19201/uuid",
+                "HTTP://FP-BROWSER:19201/json/list",
+                "http://fp-browser.:19201/json/list",
+                "http://user:pass@fp-browser:19201/json/list",
+                "http://user@fp-gateway:9224/healthz",
+                "http:\\\\fp-browser:19201/json/list",
+                "\\\\fp-browser:19201/json/list",
+                "//fp-browser:19201/json/list",
+                "/\\fp-browser:19201/json/list",
+                "\\/fp-browser:19201/json/list",
+                "/\\127.0.0.1:19201/json/list",
+                "\\/127.0.0.1:19201/json/list",
+                "view-source:/\\fp-browser:9300/api/profiles",
+                "http:///fp-browser:19201/json/list",
+                "http://fp-browser.fp-net:19201/json/list",
+                "http://fp-browser.server_fp-net:9300/api/profiles",
+                "http://fp-gateway.server_fp-net:9224/healthz",
+                "http://fp-browser.custom.local:19201/json/list",
+                "http://anything.myproj_fp-net:9300/api/health",
+                "http://sub.fp-gateway:9224/healthz",
+                # WHATWG/Chromium empty-hex IPv4 components (0x / 0X -> 0)
+                "http://127.0x.0x.1:9300/api/profiles",
+                "http://127.0x.2:19202/json/list",
+                "http://127.0X.0X.2:19202/json/list",
+                "http://0x:19201/json/list",
+                # Unicode UTS #46 ignored code points (raw & percent-encoded)
+                "http://fp-\u2061browser:19201/json/list",
+                "http://fp-%e2%81%a1browser:19201/json/list",
+                "http://127\u2061.0.0.1:9300/api/profiles",
+                "http://local\u2061host:19201/json/list",
+                "http://fp-gateway\u2061:9224/healthz",
+            ]
+            for bad_u in bridge_blocked_urls:
+                ok, _reason = gw._check_navigation_url(bad_u)
+                assert ok is False, f"_check_navigation_url MUST block bridge target {bad_u!r}"
+
+            # Non-loopback app["manager_base"] and app["cdp_upstream_host"] in _collect_internal_targets(app)
+            app_scoped = {
+                "manager_base": "http://app-only-mgr:9300",
+                "cdp_upstream_host": "app-only-cdp",
+            }
+            for app_bad in (
+                "http://app-only-mgr:9300/api/profiles",
+                "http://app-only-cdp:19201/json/list",
+                "http://app-only-cdp.proj_net:19201/json/list",
+                "app-only-mgr:9300/api/health",
+            ):
+                assert gw._check_navigation_url(app_bad, app=app_scoped)[0] is False, (
+                    f"Expected app-scoped target {app_bad!r} blocked"
+                )
+            assert gw._check_navigation_url("http://app-only-mgr:9300/api/profiles")[0] is True
+
+            # Non-internal lookalikes, public URLs, and digit-leading percent-encoded IDNs must stay allowed (zero false positives)
+            for ok_u in (
+                "http://127.0.0.1:9300/fp-check",
+                "http://127.0.0.1:9300/fp-check?env=env-01",
+                "https://example.com",
+                "https://example.com/path?q=fp-browser",
+                "https://my-fp-browser.example.com/dashboard",
+                "https://2025%e5%b9%b4.example.com/",
+                "https://360%e5%ae%89%e5%85%a8.com/",
+                "https://163%e9%82%ae%e7%ae%b1.cn/",
+                "about:blank",
+            ):
+                ok, reason = gw._check_navigation_url(ok_u)
+                assert ok is True, f"_check_navigation_url wrongly blocked {ok_u!r}: {reason}"
+
+            # 2b) Automatic runtime IP discovery via refresh_internal_host_ips (NO FP_INTERNAL_BLOCKED_HOSTS!)
+            orig_tcp_connector = aiohttp.TCPConnector
+
+            class _SSRFBridgeResolver(aiohttp.abc.AbstractResolver):
+                async def resolve(self, host: str, port: int = 0, family: int = socket.AF_INET) -> list[dict[str, Any]]:
+                    if host == "fp-browser" and int(port) == 0:
+                        ip_val = "172.20.0.2"
+                    elif host == "fp-gateway" and int(port) == 0:
+                        ip_val = "172.20.0.3"
+                    else:
+                        ip_val = "127.0.0.1"
+                    return [{
+                        "hostname": host,
+                        "host": ip_val,
+                        "port": int(port),
+                        "family": socket.AF_INET,
+                        "proto": socket.IPPROTO_TCP,
+                        "flags": socket.AI_NUMERICHOST,
+                    }]
+
+                async def close(self) -> None:
+                    pass
+
+            def _ssrf_connector(*args: Any, **kwargs: Any) -> aiohttp.TCPConnector:
+                kwargs["resolver"] = _SSRFBridgeResolver()
+                return orig_tcp_connector(*args, **kwargs)
+
+            ssrf_gw_port = _free_tcp_port()
+            ssrf_gw_base = f"http://127.0.0.1:{ssrf_gw_port}/{env.cdp_token}"
+            ssrf_gw_app = gw.create_app(
+                manager_base=env.mgr_base,
+                internal_token=env.internal_token,
+                cdp_token=env.cdp_token,
+                cdp_upstream_host="127.0.0.1",
+            )
+            ssrf_runner = web.AppRunner(ssrf_gw_app)
+            with mock.patch("aiohttp.TCPConnector", side_effect=_ssrf_connector):
+                await ssrf_runner.setup()
+            ssrf_site = web.TCPSite(ssrf_runner, "127.0.0.1", ssrf_gw_port)
+            await ssrf_site.start()
+            try:
+                # on_startup automatically populated resolved_internal_ips from DNS WITHOUT FP_INTERNAL_BLOCKED_HOSTS
+                assert "172.20.0.2" in ssrf_gw_app["resolved_internal_ips"]
+                assert "172.20.0.3" in ssrf_gw_app["resolved_internal_ips"]
+                assert "127.0.0.1" not in ssrf_gw_app["resolved_internal_ips"]
+
+                # Also verify /proc/net/route default gateway ingestion via refresh_internal_host_ips
+                with tempfile.TemporaryDirectory(prefix="fp_gw_route_") as rtd:
+                    gw_route = Path(rtd) / "route"
+                    gw_hex_2 = f"{_struct.unpack('=I', socket.inet_aton('172.20.0.1'))[0]:08X}"
+                    gw_route.write_text(
+                        "Iface\tDestination\tGateway\tFlags\n"
+                        f"eth0\t00000000\t{gw_hex_2}\t0003\n",
+                        encoding="utf-8",
+                    )
+                    await gw.refresh_internal_host_ips(ssrf_gw_app, route_path=str(gw_route))
+                assert {"172.20.0.1", "172.20.0.2", "172.20.0.3"}.issubset(ssrf_gw_app["resolved_internal_ips"])
+
+                resolved_ip_blocked = [
+                    "http://172.20.0.2:19201/json/list",
+                    "http://172.20.0.2:9300/api/profiles",
+                    "http://172.20.0.3:9224/healthz",
+                    "http://172.20.0.1:9224/healthz",
+                    "http://[::ffff:172.20.0.2]:19201/json/list",
+                    "http://[::ffff:ac14:2]:19201/json/list",
+                    "http://2886991874:19201/json/list",   # decimal 172.20.0.2
+                    "http://0xac140002:19201/json/list",   # hex 172.20.0.2
+                    "http://0254.024.0.2:19201/json/list", # octal 172.20.0.2
+                    "http://172.20.0x.2:19201/json/list",  # empty-hex 172.20.0.2
+                    "http://172.20%e2%81%a1.0.2:19201/json/list",  # UTS #46 ignored code point on resolved IP
+                    "http://172.20\u2061.0.2:19201/json/list",
+                    "172.20.0.2:19201/json/list",
+                ]
+                for bad_ip_u in resolved_ip_blocked:
+                    ok, _r = gw._check_navigation_url(bad_ip_u, app=ssrf_gw_app)
+                    assert ok is False, f"Expected resolved bridge IP URL {bad_ip_u!r} blocked without FP_INTERNAL_BLOCKED_HOSTS"
+                assert gw._check_navigation_url("http://127.0.0.1:9300/fp-check", app=ssrf_gw_app)[0] is True
+                assert gw._check_navigation_url("https://example.com", app=ssrf_gw_app)[0] is True
+                assert gw._check_navigation_url("https://2025%e5%b9%b4.example.com/", app=ssrf_gw_app)[0] is True
+
+                # 3) Live gateway /json/new + CDP WS Page.navigate / Target.createTarget / Target.sendMessageToTarget
+                #    running WITHOUT FP_INTERNAL_BLOCKED_HOSTS against ssrf_gw_app (real resolved_internal_ips)!
+                async with aiohttp.ClientSession() as client:
+                    async with client.post(
+                        f"{ssrf_gw_base}/profiles/env-01/claim",
+                        json={"owner": "bridge-ssrf-tester", "mode": "exclusive"},
+                    ) as r_cl:
+                        assert r_cl.status == 200, await r_cl.text()
+                        lid = (await r_cl.json())["lease_id"]
+
+                    chrome = env.chromes[19201]
+                    tabs_before = chrome.new_tab_count
+                    live_blocked = [
+                        "http://fp-browser:19201/json/list",
+                        "http://fp-browser:9300/api/profiles",
+                        "http://fp-browser:9300/fp-check",
+                        "http://fp-gateway:9224/tok/health",
+                        "http://fp-browser.server_fp-net:9300/api/profiles",
+                        "http://fp-gateway.server_fp-net:9224/healthz",
+                        "fp-browser:19201/json/list",
+                        "view-source:http://fp-browser:9300/api/health",
+                        "HTTP://FP-BROWSER:19201/json/list",
+                        "http://fp-browser.:19201/json/list",
+                        "http://user@fp-browser:19201/json/list",
+                        "/\\fp-browser:19201/json/list",
+                        "\\/127.0.0.1:19201/json/list",
+                        "http://172.20.0.2:19201/json/list",
+                        "http://172.20.0.3:9224/healthz",
+                        "http://[::ffff:172.20.0.2]:19201/json/list",
+                        "http://[::ffff:ac14:2]:19201/json/list",
+                        "http://2886991874:19201/json/list",
+                        "http://0xac140002:19201/json/list",
+                        "http://172.20.0x.2:19201/json/list",
+                        "http://127.0x.0x.1:9300/api/profiles",
+                        "http://127.0x.2:19202/json/list",
+                        "http://0x:19201/json/list",
+                        "http://fp-%e2%81%a1browser:19201/json/list",
+                        "http://172.20%e2%81%a1.0.2:19201/json/list",
+                    ]
+                    for bad_u in live_blocked:
+                        for qs_val in (bad_u, urllib.parse.quote(bad_u, safe="")):
+                            async with client.put(f"{ssrf_gw_base}/l/{lid}/p/env-01/json/new?{qs_val}") as r_bad:
+                                assert r_bad.status == 403, f"Expected 403 for /json/new?{qs_val}, got {r_bad.status}"
+                                assert (await r_bad.json()).get("error_code") == "FORBIDDEN_URL"
+                    assert chrome.new_tab_count == tabs_before
+
+                    # Allowed URLs (including digit-leading percent-encoded IDN) succeed on live /json/new
+                    for good_u in (
+                        "http://127.0.0.1:9300/fp-check",
+                        "https://example.com",
+                        "https://2025%e5%b9%b4.example.com/",
+                    ):
+                        async with client.put(f"{ssrf_gw_base}/l/{lid}/p/env-01/json/new?{good_u}") as r_ok:
+                            assert r_ok.status == 200, f"Expected 200 for /json/new?{good_u}, got {r_ok.status}"
+                    assert chrome.new_tab_count == tabs_before + 3
+
+                    # Live CDP WS Page.navigate, Target.createTarget, Target.sendMessageToTarget (NO FP_INTERNAL_BLOCKED_HOSTS)
+                    orig_url = chrome.url
+                    ws = await client.ws_connect(
+                        f"ws://127.0.0.1:{ssrf_gw_port}/{env.cdp_token}/l/{lid}/p/env-01/devtools/browser/fake"
+                    )
+                    try:
+                        ws_frames = [
+                            json.dumps({"id": 101, "method": "Page.navigate", "params": {"url": "http://fp-browser:19201/json/list"}}),
+                            json.dumps({"id": 102, "method": "Page.navigate", "params": {"url": "http://fp-browser:9300/api/profiles"}}),
+                            json.dumps({"id": 103, "method": "Page.navigate", "params": {"url": "http://fp-browser:9300/fp-check"}}),
+                            json.dumps({"id": 104, "method": "Page.navigate", "params": {"url": "http://fp-gateway:9224/tok/health"}}),
+                            json.dumps({"id": 105, "method": "Page.navigate", "params": {"url": "fp-browser:19201/json/list"}}),
+                            json.dumps({"id": 106, "method": "Page.navigate", "params": {"url": "view-source:http://fp-browser:9300/api/health"}}),
+                            json.dumps({"id": 107, "method": "Target.createTarget", "params": {"url": "http://fp-browser.server_fp-net:9300/api/profiles"}}),
+                            json.dumps({"id": 108, "method": "Page.navigate", "params": {"url": "http://172.20.0.2:19201/json/list"}}),
+                            json.dumps({"id": 109, "method": "Page.navigate", "params": {"url": "http://[::ffff:ac14:2]:19201/json/list"}}),
+                            json.dumps({"id": 110, "method": "Page.navigate", "params": {"url": "/\\fp-browser:19201/json/list"}}),
+                            json.dumps({"id": 111, "method": "Page.navigate", "params": {"url": "\\/127.0.0.1:19201/json/list"}}),
+                            json.dumps({"id": 113, "method": "Page.navigate", "params": {"url": "http://172.20.0x.2:19201/json/list"}}),
+                            json.dumps({"id": 114, "method": "Page.navigate", "params": {"url": "http://127.0x.0x.1:9300/api/profiles"}}),
+                            json.dumps({"id": 115, "method": "Page.navigate", "params": {"url": "http://0x:19201/json/list"}}),
+                            json.dumps({"id": 116, "method": "Page.navigate", "params": {"url": "http://fp-\u2061browser:19201/json/list"}}),
+                            json.dumps({"id": 117, "method": "Page.navigate", "params": {"url": "http://127\u2061.0.0.1:9300/api/profiles"}}),
+                            json.dumps({"id": 118, "method": "Page.navigate", "params": {"url": "http://local\u2061host:19201/json/list"}}),
+                            json.dumps({
+                                "id": 112,
+                                "method": "Target.sendMessageToTarget",
+                                "params": {
+                                    "sessionId": "sid-1",
+                                    "message": json.dumps({
+                                        "id": 1120,
+                                        "method": "Page.navigate",
+                                        "params": {"url": "http://172.20.0.3:9224/healthz"},
+                                    }),
+                                },
+                            }),
+                        ]
+                        for frame_s in ws_frames:
+                            await ws.send_str(frame_s)
+                            rep = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                            assert "error" in rep, f"Expected WS FORBIDDEN_URL error for {frame_s}, got {rep}"
+                            assert rep["error"]["code"] == -32003
+                            assert "FORBIDDEN_URL" in rep["error"]["message"]
+                        assert chrome.url == orig_url, "Blocked bridge-network CDP navigation reached upstream Chrome!"
+
+                        # Allowed navigations succeed via CDP WS
+                        for req_id, good_u in (
+                            (120, "http://127.0.0.1:9300/fp-check"),
+                            (121, "https://example.com"),
+                            (122, "https://360%e5%ae%89%e5%85%a8.com/"),
+                        ):
+                            await ws.send_json({"id": req_id, "method": "Page.navigate", "params": {"url": good_u}})
+                            rep_ok = await asyncio.wait_for(ws.receive_json(), timeout=3.0)
+                            assert rep_ok.get("id") == req_id and "result" in rep_ok
+                            assert chrome.url == good_u
+                    finally:
+                        await ws.close()
+            finally:
+                await ssrf_runner.cleanup()
+
+            # 4) Explicit custom MANAGER_BASE / CDP_UPSTREAM_HOST / FP_INTERNAL_BLOCKED_HOSTS (hostnames, IPs, CIDRs)
+            custom_env = {
+                "MANAGER_BASE": "http://custom-mgr-svc:9300",
+                "CDP_UPSTREAM_HOST": "custom-cdp-host",
+                "FP_INTERNAL_BLOCKED_HOSTS": "172.28.0.2, 172.29.0.0/16",
+            }
+            with mock.patch.dict(os.environ, custom_env, clear=False):
+                for bad_u in (
+                    "http://custom-mgr-svc:9300/api/profiles",
+                    "custom-mgr-svc:9300/api/health",
+                    "http://custom-cdp-host:19201/json/version",
+                    "view-source:http://custom-cdp-host:19201/json/list",
+                    "http://172.28.0.2:19201/json/list",
+                    "http://[::ffff:172.28.0.2]:19201/json/list",
+                    "http://2887516162:19201/json/list",
+                    "http://172.29.4.5:9300/api/profiles",
+                ):
+                    assert gw._check_navigation_url(bad_u)[0] is False, f"Must block configured target {bad_u!r}"
+        finally:
+            if saved_blocked_env is not None:
+                os.environ["FP_INTERNAL_BLOCKED_HOSTS"] = saved_blocked_env
 
 
 if __name__ == "__main__":

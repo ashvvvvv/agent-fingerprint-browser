@@ -792,3 +792,159 @@ def test_xray_auto_fallback_for_vless_encryption_and_xhttp() -> None:
                     srv.close()
 
     asyncio.run(_run())
+
+
+def test_scheme_a_compose_bridge_and_cdp_bind_addr_invariants() -> None:
+    """Scheme A Req 4: server/compose.yaml fp-net bridge invariants & FP_CDP_BIND_ADDR default/reload/facade contract."""
+    import re
+    import yaml
+
+    # 1) Strict structural verification of server/compose.yaml
+    compose_path = SERVER_DIR / "compose.yaml"
+    compose_raw = compose_path.read_text(encoding="utf-8")
+    assert "\r" not in compose_raw, "server/compose.yaml must use pure LF line endings"
+    assert "network_mode" not in compose_raw
+    assert "service:fp-browser" not in compose_raw
+
+    compose_doc = yaml.safe_load(compose_raw)
+    assert isinstance(compose_doc, dict)
+
+    networks = compose_doc.get("networks") or {}
+    assert "fp-net" in networks, f"Missing dedicated fp-net network: {networks}"
+    assert networks["fp-net"].get("driver") == "bridge"
+    assert networks["fp-net"].get("name") == "fp-net"
+
+    services = compose_doc.get("services") or {}
+    assert set(services.keys()) == {"fp-browser", "fp-gateway"}
+    browser_svc = services["fp-browser"]
+    gateway_svc = services["fp-gateway"]
+
+    assert "network_mode" not in browser_svc
+    assert "network_mode" not in gateway_svc
+    assert "fp-net" in (browser_svc.get("networks") or [])
+    assert "fp-net" in (gateway_svc.get("networks") or [])
+
+    browser_ports = [str(p) for p in (browser_svc.get("ports") or [])]
+    gateway_ports = [str(p) for p in (gateway_svc.get("ports") or [])]
+    assert not any("9224" in p for p in browser_ports), f"9224 must NOT be mapped on fp-browser: {browser_ports}"
+    assert any(
+        p.startswith("127.0.0.1:") and p.endswith(":9224") for p in gateway_ports
+    ), f"Expected 127.0.0.1:...:9224 mapped on fp-gateway, got {gateway_ports}"
+
+    # Verify ports 19201..19299 are NEVER published or exposed anywhere in compose.yaml
+    port_num_re = re.compile(r"\b(192[0-9]{2})\b")
+    for svc_name, svc_def in services.items():
+        for field in ("ports", "expose"):
+            for entry in (svc_def.get(field) or []):
+                for m in port_num_re.findall(str(entry)):
+                    pnum = int(m)
+                    assert not (19201 <= pnum <= 19299), (
+                        f"CDP port {pnum} must NEVER be published/exposed in {svc_name}.{field}: {entry}"
+                    )
+
+    browser_env = browser_svc.get("environment") or {}
+    gateway_env = gateway_svc.get("environment") or {}
+    assert browser_env.get("FP_CDP_BIND_ADDR") == "${FP_CDP_BIND_ADDR:-0.0.0.0}"
+    assert gateway_env.get("MANAGER_BASE") == "http://fp-browser:9300"
+    assert gateway_env.get("CDP_UPSTREAM_HOST") == "fp-browser"
+    assert gateway_env.get("CDP_UPSTREAM") == "http://fp-browser:19201"
+
+    assert (gateway_svc.get("depends_on") or {}).get("fp-browser", {}).get("condition") == "service_healthy"
+    assert browser_svc.get("init") is True
+    assert browser_svc.get("stop_grace_period") == "25s"
+    assert (browser_svc.get("ulimits") or {}).get("core") == 0
+    assert (gateway_svc.get("ulimits") or {}).get("core") == 0
+    gw_hc_test = " ".join(str(x) for x in ((gateway_svc.get("healthcheck") or {}).get("test") or []))
+    assert "urllib.request.urlopen('http://127.0.0.1:9224/' + os.environ['CDP_TOKEN'] + '/health', timeout=3)" in gw_hc_test
+
+    # 2) FP_CDP_BIND_ADDR normalization, default, reload_from_env(), browser_engine.py, and fp_manager facade sync
+    import fp_manager
+    from fp_manager_pkg import browser_engine as pkg_engine, config as pkg_cfg
+
+    assert pkg_cfg.normalize_cdp_bind_addr(None) == "127.0.0.1"
+    assert pkg_cfg.normalize_cdp_bind_addr("") == "127.0.0.1"
+    assert pkg_cfg.normalize_cdp_bind_addr("   \t ") == "127.0.0.1"
+    assert pkg_cfg.normalize_cdp_bind_addr(" 0.0.0.0 ") == "0.0.0.0"
+    assert pkg_cfg.normalize_cdp_bind_addr("::") == "::"
+    assert pkg_cfg.normalize_cdp_bind_addr("[::]") == "::"
+    assert pkg_cfg.normalize_cdp_bind_addr("[::1]") == "::1"
+    assert pkg_cfg.normalize_cdp_bind_addr("0:0:0:0:0:0:0:1") == "::1"
+    assert pkg_cfg.normalize_cdp_bind_addr("[fd00::0002]") == "fd00::2"
+    for bad_addr in (
+        "0.0.0.0 --no-sandbox",
+        "127.0.0.1\nfoo",
+        "127.0.0.1\r",
+        "-bad-flag",
+        "127.0.0.1\x00",
+        "not-an-ip!!!",
+        "http://0.0.0.0",
+        "999.999.999.999",
+        "[127.0.0.1]",
+        "fe80::1%eth0",
+    ):
+        with pytest.raises(ValueError):
+            pkg_cfg.normalize_cdp_bind_addr(bad_addr)
+
+    # server/Dockerfile EXPOSE must no longer advertise gateway port 9224
+    srv_df = (SERVER_DIR / "Dockerfile").read_text(encoding="utf-8")
+    expose_lines = [ln.strip() for ln in srv_df.splitlines() if ln.strip().upper().startswith("EXPOSE ")]
+    assert expose_lines and all("9224" not in ln for ln in expose_lines), f"Stale 9224 in Dockerfile EXPOSE: {expose_lines}"
+
+    sample_prof = {"cdp_port": 19201, "user_data_dir": "/tmp/fp-test-bind"}
+    sample_geom = {"win_rect": (1280, 800, 0, 0)}
+    engine = pkg_engine.ApostateChromiumEngine()
+
+    saved_env = os.environ.get("FP_CDP_BIND_ADDR")
+    try:
+        # Unset -> defaults strictly to 127.0.0.1 across config, facade, and Chromium launch args
+        os.environ.pop("FP_CDP_BIND_ADDR", None)
+        fp_manager.reload_from_env()
+        assert pkg_cfg.FP_CDP_BIND_ADDR == "127.0.0.1"
+        assert fp_manager.FP_CDP_BIND_ADDR == "127.0.0.1"
+        args_default = engine.build_common_chromium_args(
+            sample_prof,
+            eff_dpr=1.0,
+            eff_media_mode="fake",
+            disp_geom=sample_geom,
+            relay_port=None,
+        )
+        assert "--remote-debugging-address=127.0.0.1" in args_default
+        assert "--remote-allow-origins=*" not in args_default
+
+        # FP_CDP_BIND_ADDR=0.0.0.0 -> honored via reload_from_env() and synced on fp_manager facade
+        with mock.patch.dict(os.environ, {"FP_CDP_BIND_ADDR": "0.0.0.0"}, clear=False):
+            fp_manager.reload_from_env()
+            assert pkg_cfg.FP_CDP_BIND_ADDR == "0.0.0.0"
+            assert fp_manager.FP_CDP_BIND_ADDR == "0.0.0.0"
+            args_all = engine.build_common_chromium_args(
+                sample_prof,
+                eff_dpr=1.0,
+                eff_media_mode="fake",
+                disp_geom=sample_geom,
+                relay_port=None,
+            )
+            assert "--remote-debugging-address=0.0.0.0" in args_all
+            assert "--remote-allow-origins=*" not in args_all
+
+        # Facade mock.patch.object propagation for FP_CDP_BIND_ADDR & gateway CDP_UPSTREAM_HOST
+        fp_manager.reload_from_env()
+        with mock.patch.object(fp_manager, "FP_CDP_BIND_ADDR", "0.0.0.0"):
+            assert pkg_cfg.FP_CDP_BIND_ADDR == "0.0.0.0"
+        assert pkg_cfg.FP_CDP_BIND_ADDR == "127.0.0.1"
+
+        import app as gw_app
+        from gateway_pkg import config as gw_cfg
+
+        with mock.patch.object(gw_app, "CDP_UPSTREAM_HOST", "fp-browser"):
+            assert gw_cfg.CDP_UPSTREAM_HOST == "fp-browser"
+    finally:
+        if saved_env is None:
+            os.environ.pop("FP_CDP_BIND_ADDR", None)
+        else:
+            os.environ["FP_CDP_BIND_ADDR"] = saved_env
+        fp_manager.reload_from_env()
+
+    # 3) File-size guardrails still respected after Scheme A changes
+    assert len((SERVER_DIR / "fp_manager.py").read_text(encoding="utf-8").splitlines()) <= 230
+    assert len((GATEWAY_DIR / "app.py").read_text(encoding="utf-8").splitlines()) <= 180
+    assert len((SERVER_DIR / "entrypoint.sh").read_text(encoding="utf-8").splitlines()) <= 350

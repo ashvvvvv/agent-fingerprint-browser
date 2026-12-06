@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import sys
 import tempfile
 import urllib.parse
 import urllib.request
@@ -50,6 +52,7 @@ MAX_READONLY_LEASES_PER_ENV: int
 
 CDP_PORT_MIN: int
 CDP_PORT_MAX: int
+FP_CDP_BIND_ADDR: str
 RELAY_PORT_OFFSET: int
 ENV_ID_RE: re.Pattern[str]
 ALLOWED_PLATFORMS: set[str]
@@ -70,6 +73,46 @@ WINDOW_SIZE_RE: re.Pattern[str]
 DECOR_BIN: str
 
 
+def normalize_cdp_bind_addr(raw: str | None) -> str:
+    """Validate and normalize Chromium --remote-debugging-address IP literal."""
+    if raw is None:
+        return "127.0.0.1"
+    val = str(raw).strip(" \t")
+    if not val:
+        return "127.0.0.1"
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F or ch.isspace() for ch in val):
+        raise ValueError("FP_CDP_BIND_ADDR must not contain whitespace or control characters")
+    bracketed = val.startswith("[") and val.endswith("]")
+    cand = val[1:-1] if bracketed else val
+    if "%" in cand:
+        raise ValueError("FP_CDP_BIND_ADDR must not include a zone/scope identifier")
+    ip = ipaddress.ip_address(cand)
+    if bracketed and ip.version != 6:
+        raise ValueError("Bracketed FP_CDP_BIND_ADDR is only valid for IPv6 literals")
+    return ip.compressed
+
+
+_RELOADED_CONFIG_KEYS: tuple[str, ...] = (
+    "PROFILE_ROOT", "MANAGER_DIR", "ENVS_DIR", "PROFILES_FILE",
+    "MANAGER_HOST", "MANAGER_PORT", "PUBLIC_GATEWAY_URL",
+    "DEFAULT_SEED", "DEFAULT_PLATFORM", "DEFAULT_LANG", "DEFAULT_TIMEZONE",
+    "GL_BACKEND", "CHROME_BIN", "SINGBOX_BIN", "XRAY_BIN", "SINGBOX_TMP_DIR",
+    "INTERNAL_TOKEN_FILE", "INTERNAL_TOKEN_PATH", "VNC_SECRET_FILE",
+    "ADMIN_SESSION_COOKIE", "ADMIN_SESSION_TTL_SEC", "ADMIN_COOKIE_REFRESH_INTERVAL_SEC",
+    "LOGIN_RL_WINDOW_SEC", "LOGIN_RL_MAX_FAILS", "LOGIN_RL_GLOBAL_MAX_FAILS", "LOGIN_RL_MAX_KEYS",
+    "DESKTOP_TICKET_TTL_SEC",
+    "IMPLICIT_WS_ACQUIRE_TIMEOUT_SEC", "IMPLICIT_WS_HANDSHAKE_TIMEOUT_SEC",
+    "IMPLICIT_WS_HTTP_WRITE_TIMEOUT_SEC", "IMPLICIT_WS_MISSING_GRACE_SEC", "IMPLICIT_WS_TTL_SEC",
+    "CLAIM_IDEMPOTENCY_TTL_SEC", "MAX_READONLY_LEASES_PER_ENV",
+    "CDP_PORT_MIN", "CDP_PORT_MAX", "FP_CDP_BIND_ADDR", "RELAY_PORT_OFFSET", "ENV_ID_RE",
+    "ALLOWED_PLATFORMS", "ALLOWED_DPRS", "DEFAULT_DPR", "DEFAULT_WINDOW_SIZE",
+    "ALLOWED_MEDIA_DEVICE_MODES", "DEFAULT_MEDIA_DEVICE_MODE",
+    "FP_BROWSER_ENGINE", "FP_BROWSER_USER", "FP_USE_SANDBOX", "FP_APOSTATE_NOISE", "FP_APOSTATE_ANCHOR",
+    "FP_DISABLE_SPOOFING", "FP_HARDWARE_CONCURRENCY_CHOICES",
+    "TASKBAR_HEIGHT_PX", "WINDOW_SIZE_RE", "DECOR_BIN",
+)
+
+
 def reload_from_env() -> None:
     """Populate configuration globals from current process environment variables."""
     global PROFILE_ROOT, MANAGER_DIR, ENVS_DIR, PROFILES_FILE
@@ -83,7 +126,7 @@ def reload_from_env() -> None:
     global IMPLICIT_WS_ACQUIRE_TIMEOUT_SEC, IMPLICIT_WS_HANDSHAKE_TIMEOUT_SEC
     global IMPLICIT_WS_HTTP_WRITE_TIMEOUT_SEC, IMPLICIT_WS_MISSING_GRACE_SEC, IMPLICIT_WS_TTL_SEC
     global CLAIM_IDEMPOTENCY_TTL_SEC, MAX_READONLY_LEASES_PER_ENV
-    global CDP_PORT_MIN, CDP_PORT_MAX, RELAY_PORT_OFFSET, ENV_ID_RE
+    global CDP_PORT_MIN, CDP_PORT_MAX, FP_CDP_BIND_ADDR, RELAY_PORT_OFFSET, ENV_ID_RE
     global ALLOWED_PLATFORMS, ALLOWED_DPRS, DEFAULT_DPR, DEFAULT_WINDOW_SIZE
     global ALLOWED_MEDIA_DEVICE_MODES, DEFAULT_MEDIA_DEVICE_MODE
     global FP_BROWSER_ENGINE, FP_BROWSER_USER, FP_USE_SANDBOX, FP_APOSTATE_NOISE, FP_APOSTATE_ANCHOR
@@ -133,6 +176,7 @@ def reload_from_env() -> None:
 
     CDP_PORT_MIN = 19201
     CDP_PORT_MAX = 19299
+    FP_CDP_BIND_ADDR = normalize_cdp_bind_addr(os.environ.get("FP_CDP_BIND_ADDR"))
     RELAY_PORT_OFFSET = int(os.environ.get("FP_RELAY_PORT_OFFSET", "1000"))
     ENV_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,31}\Z")
     ALLOWED_PLATFORMS = {"windows", "macos", "linux"}
@@ -161,6 +205,13 @@ def reload_from_env() -> None:
     TASKBAR_HEIGHT_PX = max(0, int(os.environ.get("FP_TASKBAR_HEIGHT", "40")))
     WINDOW_SIZE_RE = re.compile(r"\A(\d{3,4})\s*[xX,*]\s*(\d{3,4})\Z")
     DECOR_BIN = "/usr/local/bin/fp_decor.py"
+
+    fp_mod = sys.modules.get("fp_manager")
+    if fp_mod is not None and getattr(fp_mod, "_FP_RELOAD_GUARD", False):
+        cfg_globals = globals()
+        for key in _RELOADED_CONFIG_KEYS:
+            if key in fp_mod.__dict__:
+                fp_mod.__dict__[key] = cfg_globals[key]
 
 
 reload_from_env()

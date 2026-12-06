@@ -9,11 +9,14 @@ services:
     init: true
     stop_grace_period: 25s
     shm_size: 1g
+    networks:
+      - fp-net
     environment:
       FP_BROWSER_ENGINE: "${FP_BROWSER_ENGINE:-apostate-chromium}"
       FP_BROWSER_USER: "${FP_BROWSER_USER:-fpbrowser}"
       FP_USE_SANDBOX: "${FP_USE_SANDBOX:-auto}"
       FP_APOSTATE_NOISE: "${FP_APOSTATE_NOISE:-false}"
+      FP_CDP_BIND_ADDR: "${FP_CDP_BIND_ADDR:-0.0.0.0}"
       FP_SEED: "${FP_SEED:-10042001}"
       FP_PLATFORM: "${FP_PLATFORM:-windows}"
       FP_LANG: "${FP_LANG:-en-US}"
@@ -32,7 +35,6 @@ services:
     ports:
       - "0.0.0.0:${RDP_PORT:-53389}:3389"
       - "127.0.0.1:${NOVNC_PORT:-6081}:6080"
-      - "127.0.0.1:${GATEWAY_PORT:-9224}:9224"
       - "127.0.0.1:${PANEL_PORT:-9300}:9300"
     volumes:
       - ./profile:/profile
@@ -59,7 +61,10 @@ services:
     image: fp-gateway:latest
     container_name: fp-gateway
     restart: unless-stopped
-    network_mode: "service:fp-browser"
+    networks:
+      - fp-net
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-9224}:9224"
     depends_on:
       fp-browser:
         condition: service_healthy
@@ -79,10 +84,16 @@ services:
       retries: 3
       start_period: 10s
     environment:
-      MANAGER_BASE: "http://127.0.0.1:9300"
-      CDP_UPSTREAM: "http://127.0.0.1:19201"
+      MANAGER_BASE: "http://fp-browser:9300"
+      CDP_UPSTREAM_HOST: "fp-browser"
+      CDP_UPSTREAM: "http://fp-browser:19201"
       PORT: "9224"
       CDP_TOKEN: "${CDP_TOKEN:?Please set CDP_TOKEN in .env}"
       MANAGER_INTERNAL_TOKEN: "${MANAGER_INTERNAL_TOKEN:?Please set MANAGER_INTERNAL_TOKEN in .env}"
       PUBLIC_GATEWAY_URL: "${PUBLIC_GATEWAY_URL:-https://your-cdp-domain.example.com}"
       PUBLIC_WS_BASE: "${PUBLIC_WS_BASE:-}"
+
+networks:
+  fp-net:
+    name: fp-net
+    driver: bridge

@@ -6,11 +6,16 @@ import asyncio
 import json
 import secrets
 import time
+import urllib.parse
 
 import aiohttp
 from aiohttp import web
 
 from . import config as cfg
+from . import security as sec
+
+_INTERNAL_IP_REFRESH_INTERVAL_SEC = 10.0
+refresh_internal_host_ips = sec.refresh_internal_host_ips
 
 
 def _mgr_base(app: web.Application) -> str:
@@ -195,6 +200,35 @@ def _extract_viewport_dpr(res: dict) -> float:
     return 1.0
 
 
+def _rewrite_cdp_upstream_ws_url(ws_url: str, cdp_host: str) -> str:
+    """Rewrite loopback host in Chromium's webSocketDebuggerUrl to cdp_host while preserving scheme/port/path/query."""
+    raw = str(ws_url or "").strip()
+    if not raw:
+        return raw
+    try:
+        parts = urllib.parse.urlsplit(raw)
+    except ValueError:
+        return raw
+    if (parts.scheme or "").lower() not in ("ws", "wss"):
+        return raw
+    orig_host = (parts.hostname or "").strip().lower().rstrip(".")
+    if not sec._is_loopback_or_unspecified_host(orig_host):
+        return raw
+    target_host = cfg.format_url_host(cdp_host)
+    try:
+        port = parts.port
+    except ValueError:
+        return raw
+    userinfo = ""
+    if parts.username is not None:
+        userinfo = parts.username
+        if parts.password is not None:
+            userinfo += f":{parts.password}"
+        userinfo += "@"
+    netloc = f"{userinfo}{target_host}" + (f":{port}" if port is not None else "")
+    return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
 async def probe_viewport_for_profile(app: web.Application, prof: dict) -> tuple[dict | None, dict | None]:
     eid = prof.get("id")
     pid = prof.get("pid")
@@ -215,42 +249,47 @@ async def probe_viewport_for_profile(app: web.Application, prof: dict) -> tuple[
 
     active_tab = prof.get("active_tab") if isinstance(prof.get("active_tab"), dict) else None
     target_id = (active_tab or {}).get("id") or ""
-    session: aiohttp.ClientSession = app["session"]
+    session: aiohttp.ClientSession | None = app.get("session")
+    if session is None or session.closed:
+        return None, None
+    cdp_host_raw = cfg.resolve_cdp_upstream_host(app)
+    cdp_host = cfg.format_url_host(cdp_host_raw)
     host_hdr = {"Host": f"127.0.0.1:{cdp_port}"}
 
     try:
         async with session.get(
-            f"http://127.0.0.1:{cdp_port}/json/version",
+            f"http://{cdp_host}:{cdp_port}/json/version",
             headers=host_hdr,
             timeout=aiohttp.ClientTimeout(total=1.2),
         ) as vresp:
             if vresp.status != 200:
                 return None, None
             vdata = await vresp.json()
-        browser_ws = vdata.get("webSocketDebuggerUrl")
-        if not browser_ws:
+        browser_ws = vdata.get("webSocketDebuggerUrl") if isinstance(vdata, dict) else None
+        if not isinstance(browser_ws, str) or not browser_ws:
             return None, None
 
         if not target_id:
             async with session.get(
-                f"http://127.0.0.1:{cdp_port}/json/list",
+                f"http://{cdp_host}:{cdp_port}/json/list",
                 headers=host_hdr,
                 timeout=aiohttp.ClientTimeout(total=1.2),
             ) as lresp:
                 if lresp.status == 200:
                     tlist = await lresp.json()
                     for item in (tlist if isinstance(tlist, list) else []):
-                        if item.get("type") == "page":
+                        if isinstance(item, dict) and item.get("type") == "page":
                             target_id = item.get("id") or ""
                             break
         if not target_id:
             return None, None
 
+        rewritten_ws = _rewrite_cdp_upstream_ws_url(browser_ws, cdp_host_raw)
         viewport = None
         window_bounds = None
         ws = await asyncio.wait_for(
             session.ws_connect(
-                browser_ws,
+                rewritten_ws,
                 headers=host_hdr,
                 timeout=aiohttp.ClientWSTimeout(ws_close=2.0),
                 heartbeat=15.0,
@@ -443,9 +482,17 @@ async def sync_ws_presence_once(app: web.Application) -> None:
 
 async def ws_sync_loop(app: web.Application) -> None:
     last_non_empty = False
+    last_ip_refresh = time.monotonic()
     try:
         while True:
             await asyncio.sleep(0.5)
+            now_mono = time.monotonic()
+            if (now_mono - last_ip_refresh) >= _INTERNAL_IP_REFRESH_INTERVAL_SEC:
+                last_ip_refresh = now_mono
+                try:
+                    await sec.refresh_internal_host_ips(app)
+                except Exception:
+                    pass
             has_any = any(bool(s) for s in app["active_ws"].values())
             if has_any or last_non_empty:
                 await sync_ws_presence_once(app)

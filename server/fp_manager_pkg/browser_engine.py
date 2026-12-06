@@ -256,7 +256,7 @@ class BrowserEngineAdapter:
             "--disable-backgrounding-occluded-windows",
             "--disable-renderer-backgrounding",
             "--disable-background-timer-throttling",
-            "--remote-debugging-address=127.0.0.1",
+            f"--remote-debugging-address={cfg.normalize_cdp_bind_addr(cfg.FP_CDP_BIND_ADDR)}",
             f"--remote-debugging-port={prof_snap['cdp_port']}",
             f"--user-data-dir={prof_snap['user_data_dir']}",
             "--no-first-run",

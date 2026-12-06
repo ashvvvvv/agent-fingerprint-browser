@@ -33,6 +33,7 @@ from gateway_pkg import (  # noqa: E402
 # Configuration & shared types
 MANAGER_BASE = _cfg.MANAGER_BASE
 CDP_UPSTREAM = _cfg.CDP_UPSTREAM
+CDP_UPSTREAM_HOST = _cfg.CDP_UPSTREAM_HOST
 PORT = _cfg.PORT
 CDP_TOKEN = _cfg.CDP_TOKEN
 INTERNAL_TOKEN_FILE = _cfg.INTERNAL_TOKEN_FILE
@@ -57,6 +58,8 @@ HTTPLocked = _cfg.HTTPLocked
 ActiveWSConn = _cfg.ActiveWSConn
 resolve_cdp_token = _cfg.resolve_cdp_token
 resolve_internal_token = _cfg.resolve_internal_token
+resolve_cdp_upstream_host = _cfg.resolve_cdp_upstream_host
+format_url_host = _cfg.format_url_host
 _expected_cdp_token_for_request = _cfg._expected_cdp_token_for_request
 _is_valid_configured_public_url = _cfg._is_valid_configured_public_url
 _resolve_public_ws_base = _cfg._resolve_public_ws_base
@@ -70,6 +73,9 @@ sanitize_profile_for_agent = _cfg.sanitize_profile_for_agent
 # Security & URL filtering
 _parse_ipv4_lenient = _sec._parse_ipv4_lenient
 _is_loopback_or_unspecified_host = _sec._is_loopback_or_unspecified_host
+_is_blocked_internal_host = _sec._is_blocked_internal_host
+_read_proc_net_route_gateways = _sec._read_proc_net_route_gateways
+refresh_internal_host_ips = _sec.refresh_internal_host_ips
 _check_navigation_url = _sec._check_navigation_url
 _check_cdp_ws_navigation_url = _sec._check_cdp_ws_navigation_url
 check_token = _sec.check_token
@@ -93,6 +99,7 @@ authorize_cdp_target = _mgr.authorize_cdp_target
 ws_acquire_target = _mgr.ws_acquire_target
 ws_release_target = _mgr.ws_release_target
 _extract_viewport_dpr = _mgr._extract_viewport_dpr
+_rewrite_cdp_upstream_ws_url = _mgr._rewrite_cdp_upstream_ws_url
 probe_viewport_for_profile = _mgr.probe_viewport_for_profile
 close_env_websockets = _mgr.close_env_websockets
 sync_ws_presence_once = _mgr.sync_ws_presence_once
@@ -100,6 +107,7 @@ ws_sync_loop = _mgr.ws_sync_loop
 
 # Proxy & HTTP routes
 proxy_cdp = _proxy.proxy_cdp
+upstream_error_middleware = _routes.upstream_error_middleware
 healthz = _routes.healthz
 api_health = _routes.api_health
 api_profiles = _routes.api_profiles

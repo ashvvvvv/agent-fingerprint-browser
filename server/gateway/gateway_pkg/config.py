@@ -14,6 +14,7 @@ from aiohttp import web
 
 MANAGER_BASE: str
 CDP_UPSTREAM: str
+CDP_UPSTREAM_HOST: str
 PORT: int
 CDP_TOKEN: str
 INTERNAL_TOKEN_FILE: Path
@@ -237,11 +238,79 @@ def _resolve_public_ws_base(request: web.Request | None = None) -> str:
     return ws_base
 
 
+def _extract_host_from_url(raw_url: str) -> str:
+    val = (raw_url or "").strip()
+    if not val:
+        return ""
+    try:
+        parsed = urllib.parse.urlsplit(val if "://" in val else f"http://{val}")
+        return (parsed.hostname or "").strip()
+    except ValueError:
+        return ""
+
+
+def _normalize_upstream_host(raw: object) -> str:
+    if raw is None:
+        return ""
+    val = str(raw).strip()
+    if not val:
+        return ""
+    if "://" in val:
+        val = _extract_host_from_url(val)
+    if val.startswith("["):
+        close_idx = val.find("]")
+        if close_idx > 1:
+            after = val[close_idx + 1 :]
+            if not after or (after.startswith(":") and after[1:].isdigit()):
+                val = val[1:close_idx].strip()
+            else:
+                return ""
+        else:
+            return ""
+    if not val or any(ord(c) < 0x20 or ord(c) == 0x7F or c in " /\\@#?" for c in val):
+        return ""
+    if val.count(":") == 1:
+        host_part, port_part = val.split(":", 1)
+        if port_part.isdigit() and host_part:
+            val = host_part
+        else:
+            return ""
+    return val
+
+
+def format_url_host(host: str) -> str:
+    h = _normalize_upstream_host(host) or "127.0.0.1"
+    if ":" in h and not (h.startswith("[") and h.endswith("]")):
+        return f"[{h}]"
+    return h
+
+
+def resolve_cdp_upstream_host(app: web.Application | None = None) -> str:
+    if app is not None:
+        app_host = _normalize_upstream_host(app.get("cdp_upstream_host"))
+        if app_host:
+            return app_host
+    env_host = _normalize_upstream_host(os.environ.get("CDP_UPSTREAM_HOST", ""))
+    if env_host:
+        return env_host
+    cfg_host = _normalize_upstream_host(CDP_UPSTREAM_HOST)
+    if cfg_host and cfg_host != "127.0.0.1":
+        return cfg_host
+    env_upstream_host = _normalize_upstream_host(_extract_host_from_url(os.environ.get("CDP_UPSTREAM", "")))
+    if env_upstream_host:
+        return env_upstream_host
+    return cfg_host or "127.0.0.1"
+
+
 def reload_from_env() -> None:
     """Refresh environment-backed configuration globals."""
-    global MANAGER_BASE, CDP_UPSTREAM, PORT, CDP_TOKEN, INTERNAL_TOKEN_FILE, PUBLIC_WS_BASE
+    global MANAGER_BASE, CDP_UPSTREAM, CDP_UPSTREAM_HOST, PORT, CDP_TOKEN, INTERNAL_TOKEN_FILE, PUBLIC_WS_BASE
     MANAGER_BASE = os.environ.get("MANAGER_BASE", "http://127.0.0.1:9300").rstrip("/")
     CDP_UPSTREAM = os.environ.get("CDP_UPSTREAM", "http://127.0.0.1:19201").rstrip("/")
+    env_cdp_host = _normalize_upstream_host(os.environ.get("CDP_UPSTREAM_HOST", ""))
+    if not env_cdp_host:
+        env_cdp_host = _normalize_upstream_host(_extract_host_from_url(os.environ.get("CDP_UPSTREAM", "")))
+    CDP_UPSTREAM_HOST = env_cdp_host or "127.0.0.1"
     PORT = int(os.environ.get("PORT", "9224"))
     CDP_TOKEN = os.environ.get("CDP_TOKEN", "").strip()
     INTERNAL_TOKEN_FILE = Path(os.environ.get("FP_INTERNAL_TOKEN_FILE", "/run/fp-internal.token"))

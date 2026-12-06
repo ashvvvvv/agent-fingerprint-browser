@@ -125,23 +125,44 @@ ctl.!default {
 }
 ALSAEOF
 
-# Chromium managed isolation policy: block file:// and loopback ports except built-in console/fp-check (:9300)
+# Chromium managed isolation policy: block file://, loopback, internal services & container/gateway IPs except :9300
 mkdir -p /etc/chromium/policies/managed
 cat << 'POLICYEOF' > /etc/chromium/policies/managed/fp-isolation.json
 {
-  "URLBlocklist": [
-    "file://*",
-    "filesystem://*",
-    "127.0.0.1",
-    "localhost",
-    "[::1]",
-    "0.0.0.0"
-  ],
-  "URLAllowlist": [
-    "http://127.0.0.1:9300"
-  ]
+  "URLBlocklist": ["file://*", "filesystem://*", "127.0.0.1", "localhost", "[::1]", "0.0.0.0", "[::]", "[::ffff:0:0]", "[::ffff:0.0.0.0]", "[::ffff:7f00:1]", "[::ffff:127.0.0.1]", "fp-browser", "fp-gateway", "fp-net", "*:9224", "*:9300"],
+  "URLAllowlist": ["http://127.0.0.1:9300"]
 }
 POLICYEOF
+RUNTIME_IPS="$(hostname -I 2>/dev/null || true)" python3 - << 'PYEOF' 2>/dev/null || true
+import contextlib, ipaddress, json, os, pathlib, socket, struct
+p, raw, extra = pathlib.Path("/etc/chromium/policies/managed/fp-isolation.json"), os.environ.get("RUNTIME_IPS", "").split(), [f"*:{port}" for port in range(19201, 19300)]
+_skip = lambda a: (b := (a.ipv4_mapped if a.version == 6 and a.ipv4_mapped else a)).is_loopback or b.is_unspecified or b.is_multicast or b.is_reserved
+_ok_host = lambda s: bool(s) and all(ch.isalnum() or ch in ".-_" for ch in s)
+for h in (socket.gethostname(), "fp-browser", "fp-gateway"):
+    with contextlib.suppress(Exception): raw += [ai[4][0] for ai in socket.getaddrinfo(h, None)]
+with contextlib.suppress(Exception):
+    for c in (r.split() for r in pathlib.Path("/proc/net/route").read_text("utf-8", "ignore").splitlines()[1:]):
+        if len(c) >= 3 and c[1] == "00000000" and c[2] != "00000000" and len(c[2]) == 8:
+            with contextlib.suppress(ValueError): raw.append(socket.inet_ntoa(struct.pack("=I", int(c[2], 16))))
+with contextlib.suppress(Exception):
+    for c in (r.split("#", 1)[0].split(";", 1)[0].split() for r in pathlib.Path("/etc/resolv.conf").read_text("utf-8", "ignore").splitlines()):
+        if len(c) >= 2 and c[0].lower() in ("search", "domain"):
+            extra += [f"{s}.{d}" for x in c[1:] if _ok_host(d := x.strip(".").lower()) for s in ("fp-browser", "fp-gateway")]
+with contextlib.suppress(Exception):
+    for c in (r.split("#", 1)[0].split() for r in pathlib.Path("/etc/hosts").read_text("utf-8", "ignore").splitlines()):
+        with contextlib.suppress(ValueError):
+            if len(c) >= 2 and not _skip(ipaddress.ip_address(c[0].split("%", 1)[0].strip("[]"))):
+                raw.append(c[0]); extra += [a for x in c[1:] if _ok_host(a := x.strip(".").lower())]
+bl = (d := json.loads(p.read_text("utf-8"))).setdefault("URLBlocklist", []); before = len(bl)
+for tok in raw:
+    with contextlib.suppress(ValueError):
+        if not _skip(ip := ipaddress.ip_address(tok.split("%", 1)[0].strip("[]"))):
+            v4 = ip.ipv4_mapped if ip.version == 6 else (ip if ip.version == 4 else None)
+            extra += [v4.compressed, f"[{ipaddress.IPv6Address(int(v4) | 0xFFFF00000000).compressed}]", f"[::ffff:{v4.compressed}]"] if v4 else [f"[{ip.compressed}]"]
+bl.extend(dict.fromkeys(e for e in extra if e and e not in bl))
+if len(bl) > before:
+    t = p.with_suffix(".json.tmp"); t.write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8"); os.replace(t, p)
+PYEOF
 chmod 644 /etc/chromium/policies/managed/fp-isolation.json
 
 # Ensure system D-Bus config exists so Chromium/GLib never spam /run/dbus/system_bus_socket errors
