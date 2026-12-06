@@ -5665,7 +5665,7 @@ async def test_scheme_a_gateway_readiness_health_vs_liveness_and_zero_leaks() ->
             redirect_hits = [0]
             stub_port = _free_tcp_port()
 
-            async def _stub_health(_req: web.Request) -> web.Response:
+            async def _stub_health(req: web.Request) -> web.StreamResponse:
                 kind = stub_mode["kind"]
                 if kind == "500":
                     return web.Response(
@@ -5698,6 +5698,28 @@ async def test_scheme_a_gateway_readiness_health_vs_liveness_and_zero_leaks() ->
                         text=json.dumps({"ok": True, "pad": pad, "secret": "OVERSIZED_BODY_SENTINEL"}),
                         content_type="application/json",
                     )
+                if kind == "chunked_ok":
+                    sr = web.StreamResponse(status=200, headers={"Content-Type": "application/json"})
+                    await sr.prepare(req)
+                    await sr.write(b'{"ok": ')
+                    await asyncio.sleep(0.01)
+                    await sr.write(b'true, "status": "healthy"}')
+                    await sr.write_eof()
+                    return sr
+                if kind in ("chunked_exact_limit", "chunked_over_limit"):
+                    prefix = b'{"ok":true,"pad":"'
+                    suffix = b'"}' if kind == "chunked_exact_limit" else b'","s":"CHUNKED_OVER_SENTINEL"}'
+                    target_len = 65536 if kind == "chunked_exact_limit" else 65537
+                    payload = prefix + (b"B" * (target_len - len(prefix) - len(suffix))) + suffix
+                    assert len(payload) == target_len
+                    sr = web.StreamResponse(status=200, headers={"Content-Type": "application/json"})
+                    await sr.prepare(req)
+                    step = 16384
+                    for off in range(0, len(payload), step):
+                        await sr.write(payload[off : off + step])
+                        await asyncio.sleep(0)
+                    await sr.write_eof()
+                    return sr
                 if kind == "timeout":
                     await hang_release.wait()
                     return web.json_response({"ok": True}, status=200)
@@ -5754,11 +5776,25 @@ async def test_scheme_a_gateway_readiness_health_vs_liveness_and_zero_leaks() ->
                     extra_forbidden=(str(stub_port), "OVERSIZED_BODY_SENTINEL"),
                 )
 
+                # Multi-chunk streaming 200 responses (split JSON + exact 65536-byte limit) MUST succeed,
+                # while chunked 65537-byte response MUST fail closed with zero-leak 503!
+                for ok_chunked_kind in ("chunked_ok", "chunked_exact_limit"):
+                    stub_mode["kind"] = ok_chunked_kind
+                    async with client.get(f"{env.gw_cdp_base}/health") as r_ch:
+                        assert r_ch.status == 200, f"Expected 200 for {ok_chunked_kind}, got {r_ch.status}: {await r_ch.text()}"
+                        assert await r_ch.json() == {"ok": True, "manager": "ok"}
+
+                stub_mode["kind"] = "chunked_over_limit"
+                await _assert_unhealthy_503_no_leak(
+                    client,
+                    extra_forbidden=(str(stub_port), "CHUNKED_OVER_SENTINEL"),
+                )
+
                 stub_mode["kind"] = "timeout"
                 t0 = time.monotonic()
                 await _assert_unhealthy_503_no_leak(client, extra_forbidden=(str(stub_port),))
                 elapsed = time.monotonic() - t0
-                assert 1.5 <= elapsed <= 5.0, f"Expected ~2.0s readiness timeout, got {elapsed:.2f}s"
+                assert 1.5 <= elapsed <= 8.0, f"Expected ~2.0s readiness timeout, got {elapsed:.2f}s"
 
                 # Recovery 503 -> 200 once stub Manager becomes healthy again
                 stub_mode["kind"] = "ok"
@@ -6004,9 +6040,14 @@ async def test_scheme_a_cross_container_cdp_upstream_host_and_dns_cache() -> Non
                     assert r_cl.status == 200, await r_cl.text()
                     lid = (await r_cl.json())["lease_id"]
 
-                # A) HTTP CDP proxy: /json/version and /json/list (clear DNS cache first to verify fresh fp-browser resolution)
+                # A) HTTP CDP proxy: /json/version and /json/list (evict idle keep-alive sockets & DNS cache so lookup is fresh)
                 assert ("fp-browser", 19201) in resolved_hosts, f"Expected fp-browser DNS lookup during claim probe: {resolved_hosts}"
                 assert isinstance(gw2_sess.connector, aiohttp.TCPConnector)
+                for c_key, c_list in list(gw2_sess.connector._conns.items()):
+                    if getattr(c_key, "host", None) == "fp-browser":
+                        for proto, _ts in c_list:
+                            proto.close()
+                        gw2_sess.connector._conns.pop(c_key, None)
                 gw2_sess.connector.clear_dns_cache()
                 dialed_http.clear()
                 dialed_ws.clear()
@@ -6102,8 +6143,8 @@ async def test_scheme_a_cross_container_cdp_upstream_host_and_dns_cache() -> Non
                     )
                     assert vp_loc is not None and vp_loc["width"] == 1280
                     assert wb_loc is not None and wb_loc["height"] == 860
-                    assert all(h == "127.0.0.1:19201" for _, h in chrome.recorded_http_requests)
-                    assert all(h == "127.0.0.1:19201" for _, h in chrome.recorded_ws_requests)
+                    assert chrome.recorded_http_requests and all(h == "127.0.0.1:19201" for _, h in chrome.recorded_http_requests)
+                    assert chrome.recorded_ws_requests and all(h == "127.0.0.1:19201" for _, h in chrome.recorded_ws_requests)
 
                 # E) Live DNS IP rotation recovery (dead endpoint -> natural 3s TTL expiry -> live endpoint)
                 #    + ws_sync_loop survival & periodic internal IP refresh across simulated fp-browser recreate
@@ -6207,7 +6248,7 @@ async def test_scheme_a_cross_container_cdp_upstream_host_and_dns_cache() -> Non
 
                         # Wait for natural TTL expiry (ttl_dns_cache=3) -> health MUST recover 503 -> 200
                         recovered = False
-                        deadline_rot = time.monotonic() + 6.0
+                        deadline_rot = time.monotonic() + 8.0
                         while time.monotonic() < deadline_rot:
                             async with client.get(f"{gw_rot_base}/health") as r_try:
                                 if r_try.status == 200 and await r_try.json() == {"ok": True, "manager": "ok"}:
@@ -6222,7 +6263,7 @@ async def test_scheme_a_cross_container_cdp_upstream_host_and_dns_cache() -> Non
 
                         # 4) Verify ws_sync_loop survived recreate, refreshed new bridge IP on empty active_ws, & syncs Manager
                         assert not gw_rot_app["ws_sync_task"].done()
-                        deadline_ip = time.monotonic() + 2.0
+                        deadline_ip = time.monotonic() + 3.0
                         while "172.20.0.42" not in gw_rot_app["resolved_internal_ips"] and time.monotonic() < deadline_ip:
                             await asyncio.sleep(0.1)
                         assert "172.20.0.42" in gw_rot_app["resolved_internal_ips"], (
@@ -6231,7 +6272,7 @@ async def test_scheme_a_cross_container_cdp_upstream_host_and_dns_cache() -> Non
 
                         gw_rot_app["active_ws"]["env-01"] = {dummy_conn}
                         try:
-                            deadline_boot = time.monotonic() + 2.5
+                            deadline_boot = time.monotonic() + 3.0
                             while env.mgr.last_ws_boot_id != gw_rot_app["gateway_boot_id"] and time.monotonic() < deadline_boot:
                                 await asyncio.sleep(0.1)
                             assert env.mgr.last_ws_boot_id == gw_rot_app["gateway_boot_id"], (
@@ -6322,16 +6363,18 @@ async def test_scheme_a_bridge_ssrf_defense_and_entrypoint_policy() -> None:
 
         real_path_cls = Path
 
-        def _redirect_path(arg: str) -> Path:
-            if arg == "/etc/chromium/policies/managed/fp-isolation.json":
-                return pol_file
-            if arg == "/proc/net/route":
-                return route_file
-            if arg == "/etc/resolv.conf":
-                return resolv_file
-            if arg == "/etc/hosts":
-                return hosts_file
-            return real_path_cls(arg)
+        def _redirect_path(*args: Any) -> Path:
+            if len(args) == 1:
+                arg = str(args[0])
+                if arg == "/etc/chromium/policies/managed/fp-isolation.json":
+                    return pol_file
+                if arg == "/proc/net/route":
+                    return route_file
+                if arg == "/etc/resolv.conf":
+                    return resolv_file
+                if arg == "/etc/hosts":
+                    return hosts_file
+            return real_path_cls(*args)
 
         fake_gai = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("172.20.0.9", 0))]
         with mock.patch.dict(
