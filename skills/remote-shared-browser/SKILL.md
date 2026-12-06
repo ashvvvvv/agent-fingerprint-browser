@@ -19,8 +19,8 @@ Always prefer the **`fp_browser` MCP tools** (registered in Hermes as `mcp__fp_b
 
 | MCP Tool Name | Hermes Tool Name | Purpose |
 | :--- | :--- | :--- |
-| `fp_list_envs` | `mcp__fp_browser__fp_list_envs` | List authorized workspaces, `tags`, border colors, running state, `availability`, active tab summary, lease status, and handoff state. Accepts optional `tag` filter (comma-separated for multi-tag AND matching). |
-| `fp_claim_env` | `mcp__fp_browser__fp_claim_env` | Claim an exclusive workspace lease (`env_id` or `"auto"`, optionally filtered by `tags: [...]` when claiming from the pool) and start the workspace in the background without stealing desktop focus. |
+| `fp_list_envs` | `mcp__fp_browser__fp_list_envs` | List authorized workspaces, `tags`, `pool_eligible` (`true` = in auto-allocation pool; `false` = protected explicit-only account), border colors, running state, `availability`, active tab summary, lease status, and handoff state. Accepts optional `tag` filter (comma-separated for multi-tag AND matching). |
+| `fp_claim_env` | `mcp__fp_browser__fp_claim_env` | Claim an exclusive workspace lease (`env_id` or `"auto"`, optionally filtered by `tags: [...]` when claiming from the auto-allocation pool; workspaces with `pool_eligible=false` are skipped by `"auto"` and require an explicit `env_id`) and start the workspace in the background without stealing desktop focus. |
 | `fp_observe` | `mcp__fp_browser__fp_observe` | Read-only workspace snapshot returning a 5-line HUD header, `@eN` interactive refs, and optional out-of-band `[N]` visual marks (`mode="som"`). |
 | `fp_act` | `mcp__fp_browser__fp_act` | Execute single or batched native actions (`click`, `type`, `fill`, `press`, `scroll`, `navigate`, `switch_tab`, `back_or_close_popup`) with automatic micro-settle and popup tab following. |
 | `fp_verify_readonly` | `mcp__fp_browser__fp_verify_readonly` | Independent hardware-enforced read-only inspection (`mode="som"`), automatically acquiring and releasing a short-lived `readonly` lease. |
