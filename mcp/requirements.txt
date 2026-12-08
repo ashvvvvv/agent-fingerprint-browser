@@ -1,4 +1,6 @@
 aiohttp>=3.10
 websockets>=14.0
 Pillow>=10.0
+numpy>=1.26
+opencv-python-headless>=4.10
 PyYAML>=6.0

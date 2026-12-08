@@ -1,0 +1,45 @@
+# 浏览器动态图像合成
+
+`fp_frames` 的默认处理来自本地归档“动态图像合成方案-2026-12-08”，方法名为 `registered_sensitive_outline`。生产实现位于 `mcp/fp_harness_pkg/motion.py`，通过 `vision.py`、`vision_mixin.py` 和 MCP 工具调用。归档中的研究源码保留在 `tools/interaction-sandbox/`。
+
+## 默认输出
+
+一次采集默认 16 帧，输出两张相同尺寸的图：
+
+1. `reference`：一张未改色的原始参考帧，用于识别外观。省略 `reference_index` 时按归档种子 20261207 确定性选择；也可指定从 0 开始的索引。
+2. `registered_sensitive_outline`：相邻帧特征跟踪和一致性检查估计镜头平移，对齐到参考帧，再生成低对比度敏感的原色轮廓。被移动露出的边缘用参考像素补齐。
+
+背景从时间中位数附近的一次真实观测像素选择；轮廓等权，重叠时选择对背景对比度较强的原色。合成不调用模型、不识别物体，也不编码方向、时间先后或出现次数。多个轮廓可能来自同一物体。需要方向或频次时应追加采样，不能凭合成图推断。
+
+## 调用与参数
+
+```json
+{
+  "env_id": "env-01",
+  "selector": "#animation",
+  "count": 16,
+  "interval_ms": 90,
+  "reference_index": 7
+}
+```
+
+`region` 使用整帧 `image_px` 的 x/y/w/h；也可用 `selector` 或 `iframe_contains` 定位区域。`count` 限定 2–40，`interval_ms` 限定 20–500；截图耗时和网络延迟会增加真实间隔，应读取 `timestamps` 与 `span_ms`，不能当作固定帧率。
+
+输入不再限定 800×400。截图按第一帧尺寸统一 DPR/缩放；输出受 `max_dim` 限制，传 0 可保留尺寸。可选 `grid={"rows":3,"cols":3}` 会在图上加标记，并返回按原始帧差统计的格子能量；镜头移动和天气等背景动画也会影响这些数值。旧 `motion`、`trail`、`energy`、`max`、`min`、`mean`、`first`、`last` 仍可通过 `composites` 显式选择。
+
+## 坐标与限制
+
+两张默认图都使用参考帧的镜头位置；`region_px`、`region_css` 记录区域映射，`output_size` 记录最终图像尺寸。输出图中的局部像素需按输出缩放比例还原到区域，再加区域偏移。图像采集期间内容可能继续移动，执行操作前应重新用 `fp_vision` 确认当前坐标。
+
+稳像仅处理可信的平移；缩放、旋转、运动背景、遮挡和长期覆盖的背景仍可能造成残影。低特征或过小画面可能跳过稳像；每帧是否采纳稳像见 `stats.composition.registration`。
+
+## 验证与复现
+
+`tests/test_registered_motion.py` 用两组自建动画验证与归档输出逐像素一致，并覆盖不同尺寸、低对比度、参考索引、DPR 和区域映射。`tests/fixtures/motion-compression/` 只包含这两组自建测试帧及预期输出，未包含采集的第三方图片素材。
+
+```bash
+python -m pytest tests/ -q
+python tools/interaction-sandbox/verify_browser_frames.py
+```
+
+第二条需额外安装 Playwright 及其 Chromium，在本地自建页面上验证真实 CDP 截图、拖拽和默认双图输出。研究目录中的历史实验描述其当时方法和结果，不代表生产默认值，也不代表外部服务通过率。大批原始截图、外部素材、压缩包和运行缓存不纳入提交。

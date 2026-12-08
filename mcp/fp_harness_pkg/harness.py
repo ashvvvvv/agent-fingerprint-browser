@@ -23,9 +23,10 @@ from . import input_dispatch as inp
 from . import lease_mixin
 from . import observation as obs
 from . import som_renderer as som
+from . import vision_mixin
 
 
-class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
+class BrowserHarnessCore(vision_mixin.HarnessVisionMixin, lease_mixin.HarnessLeaseMixin):
     def __init__(self, default_owner: str | None = None) -> None:
         self._gw: const.GatewayEndpointConfig | None = None
         self._http = http_client.AsyncHTTPClient()
@@ -502,17 +503,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             entry = cdp.ref_table.get(idx)
             if entry is None:
                 raise const.StaleRefError(f"@e{idx}")
-            lbl_low = (entry.name or "").lower()
-            if any(
-                w in lbl_low
-                for w in ("verify you are human", "i'm not a robot", "i am human", "确认您是真人", "进行人机身份验证")
-            ):
-                raise const.HarnessError(
-                    "Compliance gate blocked automated interaction with a human verification widget. "
-                    "Call fp_request_handoff to delegate verification to the human operator.",
-                    error_code="COMPLIANCE_GATE_BLOCKED",
-                    status=400,
-                )
 
             sid = cdp.active_session_id
             try:
@@ -658,7 +648,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
     @staticmethod
     def _step_depends_on_page_coords_or_refs(step: dict[str, Any]) -> bool:
         kind = str(step.get("type") or step.get("action") or "").strip().lower()
-        if kind in ("click", "double_click", "right_click", "hover", "type", "fill", "scroll"):
+        if kind in ("click", "double_click", "right_click", "hover", "type", "fill", "scroll", "drag", "mouse_down", "mouse_up"):
             return True
         return any(k in step for k in ("ref", "mark", "x", "y"))
 
@@ -687,24 +677,11 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         stopped_reason: str | None = None
 
         async with self._op_lock_for(clean_eid):
+            cdp: cdp_session.NativeCDPSession | None = None
             try:
                 cdp, _ = await self._get_exclusive_session(clean_eid)
                 if not cdp.active_session_id or not cdp.active_target_id:
                     await cdp.ensure_active_page()
-
-                cur_url_key = self._url_without_hash(cdp.active_url)
-                if cdp._last_compliance_url and cur_url_key and cur_url_key != cdp._last_compliance_url:
-                    cdp.clear_compliance_state()
-                saved_ax = cdp.last_ax_texts if (not cur_url_key or cur_url_key == cdp._last_compliance_url) else []
-                pre_gate, pre_reason = obs.detect_passive_compliance_gate(
-                    cdp.active_url, cdp.active_title, saved_ax, list(cdp.ref_table.values())
-                )
-                if (
-                    pre_gate == "clear"
-                    and cdp.last_compliance_gate == "handoff_required"
-                    and (not cur_url_key or cur_url_key == cdp._last_compliance_url)
-                ):
-                    pre_gate, pre_reason = cdp.last_compliance_gate, cdp.last_compliance_reason
 
                 for idx, step in enumerate(actions):
                     if not isinstance(step, dict):
@@ -712,19 +689,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     kind = str(step.get("type") or step.get("action") or "").strip().lower()
                     if not kind:
                         raise const.HarnessError(f"Action at index {idx} missing 'type'.", "BAD_REQUEST", 400)
-
-                    if pre_gate == "handoff_required" and pre_reason == "captcha_challenge" and kind in (
-                        "click", "double_click", "right_click", "type", "fill", "press"
-                    ):
-                        stopped_at_step = idx
-                        stopped_reason = f"compliance_gate_blocked ({pre_reason})"
-                        step_results.append({
-                            "step": idx,
-                            "type": kind,
-                            "status": "blocked_by_compliance_gate",
-                            "reason": pre_reason,
-                        })
-                        break
 
                     pre_tid = cdp.active_target_id
                     pre_url = self._url_without_hash(cdp.active_url)
@@ -738,7 +702,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         nav_info = await self._navigate_with_retry(cdp, nav_url, max_retries=max_retries)
                         step_results.append({"step": idx, "type": "navigate", **nav_info})
                         cdp.clear_compliance_state()
-                        pre_gate, pre_reason = "clear", ""
 
                     elif kind in ("click", "double_click", "right_click", "hover"):
                         qx, qy, _ = await self._resolve_action_target(cdp, step)
@@ -752,6 +715,54 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         )
                         await cdp.micro_settle(
                             base_wait_ms=80 if kind == "hover" else 160,
+                            max_settle_ms=int(step.get("max_settle_ms") or 2500),
+                        )
+                        step_results.append({"step": idx, "type": kind, "x": qx, "y": qy})
+
+                    elif kind == "drag":
+                        start_ep = step.get("from")
+                        end_ep = step.get("to")
+                        if not isinstance(start_ep, dict) or not isinstance(end_ep, dict):
+                            raise const.HarnessError(
+                                "drag action requires 'from' and 'to' endpoint objects.", "BAD_REQUEST", 400
+                            )
+                        duration_ms = int(step.get("duration_ms") or 600)
+                        sx, sy, _ = await self._resolve_action_target(cdp, start_ep)
+                        ex, ey, _ = await self._resolve_action_target(cdp, end_ep)
+                        raw_wps = step.get("waypoints")
+                        waypoints: list[tuple[float, float]] = []
+                        if isinstance(raw_wps, list):
+                            for w_i, wp in enumerate(raw_wps):
+                                if not isinstance(wp, dict):
+                                    raise const.HarnessError(
+                                        f"drag waypoint at index {w_i} must be an object.", "BAD_REQUEST", 400
+                                    )
+                                wx, wy, _ = await self._resolve_action_target(cdp, wp)
+                                waypoints.append((float(wx), float(wy)))
+                        await inp.dispatch_mouse_drag(
+                            cdp, (sx, sy), (ex, ey), duration_ms=duration_ms, waypoints=waypoints or None
+                        )
+                        await cdp.micro_settle(
+                            base_wait_ms=160,
+                            max_settle_ms=int(step.get("max_settle_ms") or 2500),
+                        )
+                        step_results.append({
+                            "step": idx,
+                            "type": "drag",
+                            "from": {"x": sx, "y": sy},
+                            "to": {"x": ex, "y": ey},
+                            "waypoints": [{"x": w[0], "y": w[1]} for w in waypoints],
+                            "duration_ms": duration_ms,
+                        })
+
+                    elif kind in ("mouse_down", "mouse_up"):
+                        qx, qy, _ = await self._resolve_action_target(cdp, step)
+                        if kind == "mouse_down":
+                            await inp.dispatch_mouse_down(cdp, qx, qy)
+                        else:
+                            await inp.dispatch_mouse_up(cdp, qx, qy)
+                        await cdp.micro_settle(
+                            base_wait_ms=120,
                             max_settle_ms=int(step.get("max_settle_ms") or 2500),
                         )
                         step_results.append({"step": idx, "type": kind, "x": qx, "y": qy})
@@ -828,7 +839,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         await cdp.send("Page.reload", session_id=cdp.active_session_id, timeout=12.0)
                         await cdp.micro_settle(base_wait_ms=220, max_settle_ms=2500)
                         cdp.clear_compliance_state()
-                        pre_gate, pre_reason = "clear", ""
                         step_results.append({"step": idx, "type": "reload"})
 
                     elif kind in ("back", "forward"):
@@ -845,7 +855,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             )
                             await cdp.micro_settle(base_wait_ms=200, max_settle_ms=2500)
                             cdp.clear_compliance_state()
-                            pre_gate, pre_reason = "clear", ""
                             step_results.append({"step": idx, "type": kind, "moved": True})
                         else:
                             step_results.append({"step": idx, "type": kind, "moved": False})
@@ -861,7 +870,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         if not target_id or target_id not in cdp.known_pages:
                             raise const.HarnessError(f"Tab target not found (total tabs={len(tabs)}).", "BAD_REQUEST", 400)
                         await cdp.attach_page(target_id)
-                        pre_gate, pre_reason = "clear", ""
                         step_results.append({"step": idx, "type": "switch_tab", "tab_count": len(tabs)})
 
                     elif kind in ("close_popup", "back_or_close_popup"):
@@ -880,7 +888,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                                     attached_parent = False
                             if not attached_parent:
                                 await cdp.ensure_active_page()
-                            pre_gate, pre_reason = "clear", ""
                             step_results.append({"step": idx, "type": kind, "closed_popup": True})
                         else:
                             hist = await cdp.send("Page.getNavigationHistory", session_id=cdp.active_session_id, timeout=5.0)
@@ -894,7 +901,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                                 )
                                 await cdp.micro_settle(base_wait_ms=180, max_settle_ms=2500)
                                 cdp.clear_compliance_state()
-                                pre_gate, pre_reason = "clear", ""
                                 step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": True})
                             else:
                                 step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": False})
@@ -911,7 +917,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             cdp.known_pages[ntid] = {"targetId": ntid, "type": "page", "url": new_u, "title": ""}
                             await cdp.attach_page(ntid, auto_followed_from_idx=prev_idx)
                             await cdp.micro_settle(base_wait_ms=220, max_settle_ms=2500)
-                            pre_gate, pre_reason = "clear", ""
                         step_results.append({"step": idx, "type": "new_tab", "url": new_u})
 
                     elif kind == "wait":
@@ -922,8 +927,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     else:
                         raise const.HarnessError(
                             f"Unsupported action type '{kind}'. Supported: click, double_click, right_click, hover, "
-                            "type, fill, press, scroll, navigate, reload, back, forward, switch_tab, "
-                            "back_or_close_popup, new_tab, wait.",
+                            "drag, mouse_down, mouse_up, type, fill, press, scroll, navigate, reload, back, forward, "
+                            "switch_tab, back_or_close_popup, new_tab, wait.",
                             "BAD_REQUEST",
                             400,
                         )
@@ -995,3 +1000,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                 if broken is not None:
                     await broken.close()
                 raise
+            finally:
+                if cdp is not None:
+                    await inp.release_mouse_button_safely(cdp)

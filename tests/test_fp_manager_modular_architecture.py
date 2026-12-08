@@ -147,7 +147,7 @@ def test_modular_submodules_standalone_import_and_acyclic_dag() -> None:
         "fp_harness_pkg",
         "fp_harness_core",
         min_modules=9,
-        allowed_external_imports={"PIL", "aiohttp", "websockets", "yaml"},
+        allowed_external_imports={"PIL", "aiohttp", "websockets", "yaml", "numpy", "cv2"},
     )
 
 

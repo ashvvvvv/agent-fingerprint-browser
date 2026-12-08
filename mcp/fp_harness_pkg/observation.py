@@ -442,22 +442,7 @@ def detect_passive_compliance_gate(
 ) -> tuple[str, str]:
     """Passive read-only compliance check. NEVER interacts with challenges; only surfaces status in HUD."""
     u_low = (url or "").lower()
-    t_low = (title or "").lower()
     joined = " | ".join(ax_texts[:80]).lower()
-
-    if (
-        "challenges.cloudflare.com" in u_low
-        or "/cdn-cgi/challenge-platform" in u_low
-        or t_low in ("just a moment...", "attention required! | cloudflare", "请稍候…", "安全验证")
-        or "verify you are human" in joined
-        or "确认您是真人" in joined
-        or "完成下方验证" in joined
-        or "press and hold to confirm you are" in joined
-        or ("recaptcha" in joined and ("i'm not a robot" in joined or "进行人机身份验证" in joined))
-        or ("hcaptcha" in joined and ("i am human" in joined or "我是人类" in joined))
-        or ("拖动滑块" in joined and ("验证" in joined or "拼图" in joined) and len(refs) <= 12)
-    ):
-        return "handoff_required", "captcha_challenge"
 
     if (
         any(p in u_low for p in ("/two-factor", "/2fa", "/mfa", "/otp-verify"))

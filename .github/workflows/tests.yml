@@ -27,7 +27,7 @@ jobs:
       - name: Install Python test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest aiohttp websockets Pillow PyYAML
+          python -m pip install pytest -r mcp/requirements.txt
 
       - name: Syntax check all Python files and shell entrypoint
         run: |

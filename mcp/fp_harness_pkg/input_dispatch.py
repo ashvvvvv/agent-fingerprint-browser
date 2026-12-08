@@ -457,3 +457,257 @@ async def dispatch_text_input(
             await asyncio.sleep(random.uniform(0.018, 0.045))
     else:
         await cdp.send("Input.insertText", {"text": text}, session_id=sid)
+
+
+async def dispatch_mouse_drag(
+    cdp: cdp_session.NativeCDPSession,
+    start: tuple[int | float, int | float],
+    end: tuple[int | float, int | float],
+    *,
+    duration_ms: int = 700,
+    jitter_px: float = 0.9,
+    overshoot_px: float = 3.0,
+    humanize: bool = True,
+    waypoints: list[tuple[int | float, int | float]] | None = None,
+) -> None:
+    """Dispatch a native left-button drag with a human-like trajectory.
+
+    Optional `waypoints` are visited in order between `start` and `end`; the
+    trajectory becomes a polyline traversed at a uniform arc-length rate.
+    """
+    sid = cdp.active_session_id
+    sx, sy = start
+    ex, ey = end
+    anchors: list[tuple[float, float]] = [(float(sx), float(sy))]
+    for wp in waypoints or []:
+        anchors.append((float(wp[0]), float(wp[1])))
+    anchors.append((float(ex), float(ey)))
+    seg_lens = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(anchors, anchors[1:])]
+    path_len = sum(seg_lens) or 1.0
+    total_ms = max(120, int(duration_ms))
+    last_x: int | float = sx
+    last_y: int | float = sy
+
+    def point_at(progress: float) -> tuple[float, float]:
+        target = max(0.0, min(1.0, progress)) * path_len
+        acc = 0.0
+        for (a, b), seg in zip(zip(anchors, anchors[1:]), seg_lens):
+            if seg <= 0.0:
+                continue
+            if target <= acc + seg:
+                t = max(0.0, min(1.0, (target - acc) / seg))
+                return a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+            acc += seg
+        return anchors[-1]
+
+    async def move(x: float, y: float, buttons: int) -> None:
+        nonlocal last_x, last_y
+        qx = quantize_coord(x, cdp.css_w, cdp.dpr)
+        qy = quantize_coord(y, cdp.css_h, cdp.dpr)
+        await cdp.send(
+            "Input.dispatchMouseEvent",
+            {
+                "type": "mouseMoved",
+                "x": qx,
+                "y": qy,
+                "button": "left" if buttons else "none",
+                "buttons": buttons,
+                "pointerType": "mouse",
+            },
+            session_id=sid,
+        )
+        last_x, last_y = qx, qy
+        cdp.last_mouse_xy = (qx, qy)
+
+    try:
+        if humanize:
+            await move(sx - random.uniform(4.0, 10.0), sy + random.uniform(-3.0, 3.0), 0)
+            await asyncio.sleep(random.uniform(0.05, 0.09))
+        await move(sx, sy, 0)
+        await asyncio.sleep(random.uniform(0.04, 0.08) if humanize else 0)
+        await cdp.send(
+            "Input.dispatchMouseEvent",
+            {
+                "type": "mousePressed",
+                "x": sx,
+                "y": sy,
+                "button": "left",
+                "buttons": 1,
+                "clickCount": 1,
+                "pointerType": "mouse",
+            },
+            session_id=sid,
+        )
+        cdp.mouse_button_down = True
+        if humanize:
+            await asyncio.sleep(random.uniform(0.08, 0.15))
+
+        if humanize:
+            total_ms = int(total_ms * random.uniform(0.85, 1.2))
+            steps = max(16, min(80, int(total_ms / 18.0)))
+            weights = [random.uniform(0.8, 1.2) for _ in range(steps)]
+            scale = (total_ms * 0.80 / 1000.0) / sum(weights)
+            profile = random.choice(("ease_in_out", "ease_out", "ease_in", "smoothstep"))
+            power = random.uniform(1.6, 2.6)
+            pause_idx = random.randint(max(4, steps // 5), max(5, steps - 5))
+            pause_sec = random.uniform(0.03, 0.12)
+        else:
+            steps = max(2, min(60, int(math.ceil(total_ms / 30.0))))
+            weights = [1.0] * steps
+            scale = (total_ms / 1000.0) / steps
+
+        prev_progress = 0.0
+        for index in range(1, steps + 1):
+            fraction = index / float(steps)
+            if humanize:
+                if profile == "ease_in_out":
+                    base = 0.5 - 0.5 * math.cos(math.pi * fraction)
+                elif profile == "ease_out":
+                    base = 1.0 - (1.0 - fraction) ** power
+                elif profile == "ease_in":
+                    base = fraction ** power
+                else:
+                    base = fraction * fraction * (3.0 - 2.0 * fraction)
+                progress = max(prev_progress, min(1.0, base + random.uniform(-0.006, 0.006)))
+                prev_progress = progress
+            else:
+                progress = fraction
+            x, y = point_at(progress)
+            if humanize and jitter_px:
+                y += math.sin(math.pi * progress) * random.uniform(-jitter_px, jitter_px)
+            if index == steps:
+                x, y = float(ex), float(ey)
+            await move(x, y, 1)
+            await asyncio.sleep(max(0.001, weights[index - 1] * scale))
+            if humanize and index == pause_idx:
+                await asyncio.sleep(pause_sec)
+
+        if humanize and overshoot_px > 0 and random.random() < 0.8:
+            overshoot_x = float(ex) + random.uniform(1.0, max(1.0, overshoot_px))
+            over_steps = random.randint(2, 3)
+            for step in range(1, over_steps + 1):
+                await move(float(ex) + (overshoot_x - float(ex)) * step / over_steps, float(ey), 1)
+                await asyncio.sleep(random.uniform(0.012, 0.025))
+            await asyncio.sleep(random.uniform(0.05, 0.10))
+            back_steps = random.randint(3, 5)
+            for step in range(1, back_steps + 1):
+                await move(overshoot_x + (float(ex) - overshoot_x) * step / back_steps, float(ey), 1)
+                await asyncio.sleep(random.uniform(0.015, 0.030))
+            await asyncio.sleep(random.uniform(0.02, 0.05))
+
+        if last_x != quantize_coord(float(ex), cdp.css_w, cdp.dpr) or last_y != quantize_coord(float(ey), cdp.css_h, cdp.dpr):
+            await move(float(ex), float(ey), 1)
+    finally:
+        try:
+            await asyncio.shield(
+                cdp.send(
+                    "Input.dispatchMouseEvent",
+                    {
+                        "type": "mouseReleased",
+                        "x": last_x,
+                        "y": last_y,
+                        "button": "left",
+                        "buttons": 0,
+                        "clickCount": 1,
+                        "pointerType": "mouse",
+                    },
+                    session_id=sid,
+                )
+            )
+        except Exception:
+            pass
+        cdp.mouse_button_down = False
+
+
+async def dispatch_mouse_down(
+    cdp: cdp_session.NativeCDPSession,
+    x: int | float,
+    y: int | float,
+    *,
+    humanize: bool = True,
+) -> None:
+    """Press and hold the left mouse button at (x, y) without releasing it."""
+    sid = cdp.active_session_id
+    qx = quantize_coord(x, cdp.css_w, cdp.dpr)
+    qy = quantize_coord(y, cdp.css_h, cdp.dpr)
+    if humanize:
+        await cdp.send(
+            "Input.dispatchMouseEvent",
+            {
+                "type": "mouseMoved",
+                "x": qx,
+                "y": qy,
+                "button": "none",
+                "buttons": 0,
+                "pointerType": "mouse",
+            },
+            session_id=sid,
+        )
+        await asyncio.sleep(random.uniform(0.04, 0.09))
+    await cdp.send(
+        "Input.dispatchMouseEvent",
+        {
+            "type": "mousePressed",
+            "x": qx,
+            "y": qy,
+            "button": "left",
+            "buttons": 1,
+            "clickCount": 1,
+            "pointerType": "mouse",
+        },
+        session_id=sid,
+    )
+    cdp.last_mouse_xy = (qx, qy)
+    cdp.mouse_button_down = True
+
+
+async def dispatch_mouse_up(
+    cdp: cdp_session.NativeCDPSession,
+    x: int | float,
+    y: int | float,
+) -> None:
+    """Release the left mouse button at (x, y)."""
+    sid = cdp.active_session_id
+    qx = quantize_coord(x, cdp.css_w, cdp.dpr)
+    qy = quantize_coord(y, cdp.css_h, cdp.dpr)
+    await cdp.send(
+        "Input.dispatchMouseEvent",
+        {
+            "type": "mouseReleased",
+            "x": qx,
+            "y": qy,
+            "button": "left",
+            "buttons": 0,
+            "clickCount": 1,
+            "pointerType": "mouse",
+        },
+        session_id=sid,
+    )
+    cdp.last_mouse_xy = (qx, qy)
+    cdp.mouse_button_down = False
+
+
+async def release_mouse_button_safely(cdp: cdp_session.NativeCDPSession) -> None:
+    """Best-effort release of a left button left pressed by an aborted action batch."""
+    if not getattr(cdp, "mouse_button_down", False):
+        return
+    try:
+        x, y = cdp.last_mouse_xy
+        await asyncio.shield(
+            cdp.send(
+                "Input.dispatchMouseEvent",
+                {
+                    "type": "mouseReleased",
+                    "x": x,
+                    "y": y,
+                    "button": "left",
+                    "buttons": 0,
+                    "clickCount": 1,
+                    "pointerType": "mouse",
+                },
+                session_id=cdp.active_session_id,
+            )
+        )
+    except Exception:
+        pass
+    cdp.mouse_button_down = False

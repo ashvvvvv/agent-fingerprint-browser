@@ -49,7 +49,7 @@
 AI 接口是可选功能，用来在维护账号时减少重复操作（比如定时查看页面状态、填表、点按钮、批量核对信息等）：
 - **按环境单独授权**：每个环境都有独立的 `agent_enabled` 开关。不勾选的重要账号对 AI 完全不可见，即使拿到网关地址也无法访问。
 - **不往网页里注入脚本**：`mcp/fp_browser_mcp.py` 直接走原生 CDP，不依赖 Playwright/Puppeteer，也不向网页注入 JS 标注层；需要视觉定位时在客户端本地用 Pillow 给截图画 `[N]` 编号框，页面 DOM 保持干净。
-- **不抢人类焦点，遇验证码自动交回人工**：后台让 AI 操作其他环境时，不会抢走你当前正在输入的窗口焦点。遇到登录过期、二次验证（2FA）或人机验证时，AI 会暂停该环境的自动化操作，把对应窗口切换为红框置顶提醒你处理，并在你输入密码/验证码期间临时屏蔽该环境的自动化读写和截屏；你在管理台点“完成接管”后即可恢复。
+- **不抢人类焦点，遇 2FA / 登录过期可交回人工**：后台让 AI 操作其他环境时，不会抢走你当前正在输入的窗口焦点。遇到登录过期或二次验证（2FA）时，AI 会暂停该环境的自动化操作，把对应窗口切换为红框置顶提醒你处理，并在你输入密码/动态口令期间临时屏蔽该环境的自动化读写和截屏；你在管理台点“完成接管”后即可恢复。人机验证（CAPTCHA / 滑块等）不再强制交回人工，AI 可直接尝试完成验证。
 - **防并发撞车**：如果你同时跑多个 Agent 任务，网关层带工作区排他租约（默认 120 秒自动续期）和按标签自动领取空闲环境，也提供硬件级拦截写操作的只读检查模式（`readonly`）。
 
 ---
@@ -249,19 +249,24 @@ python -m venv $HOME\.fp-browser-venv
 & "$HOME\.fp-browser-venv\Scripts\pip.exe" install -r mcp\requirements.txt
 ```
 
-提供的 7 个 MCP 工具：
+提供的 10 个 MCP 工具：
 
 | 工具名 | 作用 |
 | :--- | :--- |
 | `fp_list_envs` | 查看已授权的环境列表、标签、空闲状态和当前标签页（支持 `tag` 过滤） |
 | `fp_claim_env` | 锁定指定环境（或按 `tags` 自动挑一个空闲环境），未启动时在后台拉起 |
 | `fp_observe` | 获取当前页面状态头、可交互元素列表（`@eN`）及可选离屏编号截图（`compact` / `som` / `raw`） |
-| `fp_act` | 执行单步或批量操作（点击、输入、按键、滚动、跳转、新开/切换标签页等） |
+| `fp_act` | 执行单步或批量操作（点击、输入、按键、滚动、拖拽、跳转、新开/切换标签页等） |
+| `fp_vision` | 区域裁剪、放大与整帧坐标刻度，辅助精确定位 |
+| `fp_frames` | 默认采集 16 帧，返回原始参考帧和稳像后的低对比度敏感原色轮廓合成图，可附每格运动统计 |
+| `fp_probe` | 只读测量视口、iframe、元素边界和响应字段长度 |
 | `fp_verify_readonly` | 临时以只读租约抓一次页面快照，不改页面也不抢焦点 |
-| `fp_request_handoff` | 遇到登录失效、2FA 或验证码时暂停自动化，红框提醒人工处理 |
+| `fp_request_handoff` | 遇到登录失效或 2FA 时暂停自动化，红框提醒人工处理 |
 | `fp_release_env` | 结束任务并释放环境锁 |
 
 网关地址读取优先级：`FP_BROWSER_CDP_URL` -> `BROWSER_CDP_URL` -> `~/.hermes/config.yaml` 里的 `browser.cdp_url`。配套的助手操作说明在 [`skills/remote-shared-browser/SKILL.md`](skills/remote-shared-browser/SKILL.md)，复制到对应客户端的技能目录即可。
+
+动态图像合成采用 2026-12-08 归档方案，支持不同区域尺寸。参数、坐标和限制见 [动态图像合成说明](docs/motion-compression.md)。
 
 <details>
 <summary>Hermes / Claude Code / Codex / Cursor 挂载配置示例</summary>
@@ -367,8 +372,11 @@ Windows 下将 `command` 替换为 `C:\\Users\\your-user\\.fp-browser-venv\\Scri
 │   ├── fp_harness_core.py               # 原生 CDP 调度薄入口与兼容外观层
 │   ├── fp_harness_pkg/                  # 模块化 CDP 执行核（会话/输入分发/DOM+AX 观测/Pillow SoM/租约）
 │   └── requirements.txt
-├── skills/remote-shared-browser/
-│   └── SKILL.md                         # 配套 AI 助手使用规范
+├── skills/
+│   ├── remote-shared-browser/
+│   │   └── SKILL.md                     # 配套 AI 助手使用规范
+│   └── captcha-solving/
+│       └── SKILL.md                     # 图形人机验证处理手册（滑块/点选/Turnstile/hCaptcha 等）
 ├── tests/
 │   ├── test_security_and_concurrency.py # 鉴权、代理回滚、指纹配置、隔离与并发竞态回归套件
 │   └── test_fp_manager_modular_architecture.py # 模块化 DAG、体量门禁、资产校验与内核适配器测试

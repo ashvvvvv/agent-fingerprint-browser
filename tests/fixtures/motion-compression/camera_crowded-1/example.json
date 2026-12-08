@@ -1,0 +1,11 @@
+{
+  "case": "camera_crowded-1",
+  "method": "registered_sensitive_outline",
+  "reference_index": 14,
+  "frame_count": 16,
+  "dimensions": [
+    800,
+    400
+  ],
+  "source": "local self-created browser animation screenshots"
+}

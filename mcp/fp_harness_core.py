@@ -33,6 +33,7 @@ from fp_harness_pkg import (  # noqa: E402
     input_dispatch as _inp,
     observation as _obs,
     som_renderer as _som,
+    vision as _vision,
     lease_mixin as _lease,
     harness as _harness,
 )
@@ -84,6 +85,10 @@ _SHIFTED_PUNCT = _inp._SHIFTED_PUNCT
 _UNSHIFTED_PUNCT = _inp._UNSHIFTED_PUNCT
 _char_key_spec = _inp._char_key_spec
 dispatch_mouse_click_sequence = _inp.dispatch_mouse_click_sequence
+dispatch_mouse_drag = _inp.dispatch_mouse_drag
+dispatch_mouse_down = _inp.dispatch_mouse_down
+dispatch_mouse_up = _inp.dispatch_mouse_up
+release_mouse_button_safely = _inp.release_mouse_button_safely
 dispatch_key_chord = _inp.dispatch_key_chord
 dispatch_text_input = _inp.dispatch_text_input
 
@@ -97,6 +102,18 @@ detect_passive_compliance_gate = _obs.detect_passive_compliance_gate
 _load_som_font = _som._load_som_font
 _rect_overlap_ratio = _som._rect_overlap_ratio
 render_out_of_band_som_png = _som.render_out_of_band_som_png
+
+# Precision vision helpers (region crop/zoom/grid, frame composites, cell motion stats)
+DEFAULT_COMPOSITES = _vision.DEFAULT_COMPOSITES
+COMPOSITE_STYLES = _vision.COMPOSITE_STYLES
+STYLE_DESCRIPTIONS = _vision.STYLE_DESCRIPTIONS
+decode_png = _vision.decode_png
+encode_png = _vision.encode_png
+render_region = _vision.render_region
+render_composites = _vision.render_composites
+cell_motion_stats = _vision.cell_motion_stats
+draw_coordinate_grid = _vision.draw_coordinate_grid
+draw_cell_grid = _vision.draw_cell_grid
 
 # Main orchestrator
 HarnessLeaseMixin = _lease.HarnessLeaseMixin

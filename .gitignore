@@ -25,3 +25,23 @@ venv/
 *.log
 .DS_Store
 Thumbs.db
+
+# Local challenge captures, answers, leases and mixed-task source media
+/tools/captcha-driver/scratch/
+/tools/captcha-driver/shots/
+/tools/captcha-driver/samples/
+/captcha-library/
+/captcha-data-sources/
+*.zip
+
+# Regenerable research images and browser outputs (synthetic golden tests stay tracked)
+/tools/interaction-sandbox/results/**/*.png
+/tools/interaction-sandbox/results/**/*.jpg
+/tools/interaction-sandbox/results/**/*.jpeg
+/tools/interaction-sandbox/results/**/*.webp
+/tools/interaction-sandbox/results/**/*.gif
+/tools/interaction-sandbox/results/**/*contact*.html
+/tools/interaction-sandbox/results/browser-integration/
+/tools/vision-eval/out/
+/tools/interaction-sandbox/results/landings-preflight-geometry/
+/tests/fixtures/motion-compression/**/animation.gif

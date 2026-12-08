@@ -1,0 +1,11 @@
+{
+  "case": "low_contrast-1",
+  "method": "registered_sensitive_outline",
+  "reference_index": 3,
+  "frame_count": 16,
+  "dimensions": [
+    800,
+    400
+  ],
+  "source": "local self-created browser animation screenshots"
+}

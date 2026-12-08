@@ -174,8 +174,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "Execute one or a batch of sequential workspace actions on env_id with automatic "
             "micro-settle waiting, popup tab session following, and navigation circuit breaking. "
             "Target elements via Tier 1 ref='@eN', Tier 2 mark=N, or Tier 3 explicit (x, y) with "
-            "required coord_space ('norm_1000' | 'image_px' | 'viewport_css'). Never use this tool "
-            "to interact with human verification challenges; call fp_request_handoff instead."
+            "required coord_space ('norm_1000' | 'image_px' | 'viewport_css')."
         ),
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
         "inputSchema": {
@@ -198,6 +197,9 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                     "double_click",
                                     "right_click",
                                     "hover",
+                                    "drag",
+                                    "mouse_down",
+                                    "mouse_up",
                                     "type",
                                     "fill",
                                     "press",
@@ -233,6 +235,46 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                 "type": "string",
                                 "enum": ["norm_1000", "image_px", "viewport_css"],
                                 "description": "Required coordinate space whenever x and y are used ('norm_1000' for 0..1000 normalized, 'image_px' for screenshot pixels, 'viewport_css' for CSS viewport pixels).",
+                            },
+                            "from": {
+                                "type": "object",
+                                "description": "Drag source endpoint: ref/mark, or x and y with coord_space.",
+                                "properties": {
+                                    "ref": {"type": "string"},
+                                    "mark": {"type": "integer"},
+                                    "x": {"type": "number"},
+                                    "y": {"type": "number"},
+                                    "coord_space": {"type": "string", "enum": ["norm_1000", "image_px", "viewport_css"]},
+                                },
+                            },
+                            "to": {
+                                "type": "object",
+                                "description": "Drag destination endpoint, same format as 'from'.",
+                                "properties": {
+                                    "ref": {"type": "string"},
+                                    "mark": {"type": "integer"},
+                                    "x": {"type": "number"},
+                                    "y": {"type": "number"},
+                                    "coord_space": {"type": "string", "enum": ["norm_1000", "image_px", "viewport_css"]},
+                                },
+                            },
+                            "duration_ms": {
+                                "type": "integer",
+                                "description": "Drag duration in milliseconds (default 600).",
+                            },
+                            "waypoints": {
+                                "type": "array",
+                                "description": "Optional intermediate points for 'drag', visited in order between 'from' and 'to'. Same endpoint format as 'from'.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "ref": {"type": "string"},
+                                        "mark": {"type": "integer"},
+                                        "x": {"type": "number"},
+                                        "y": {"type": "number"},
+                                        "coord_space": {"type": "string", "enum": ["norm_1000", "image_px", "viewport_css"]},
+                                    },
+                                },
                             },
                             "text": {
                                 "type": "string",
@@ -286,6 +328,116 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "fp_vision",
+        "description": (
+            "Precision screenshot for accurate coordinate read-off. Crops an optional region, "
+            "upscales it, and overlays a labelled coordinate grid whose labels are absolute "
+            "image_px coordinates of the full frame (pass them to fp_act with "
+            "coord_space='image_px'). Also returns the CSS viewport, DPR and the "
+            "image_px->viewport_css scale so no coordinate guessing is needed. Use this "
+            "whenever exact pixel targets matter (puzzle pieces, handles, grid cells, small text)."
+        ),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "env_id": {"type": "string", "description": "Target workspace ID (e.g. 'env-01')."},
+                "region": {
+                    "type": "object",
+                    "description": "Region in image_px of the full frame. Omit to use selector / iframe_contains / full frame.",
+                    "properties": {
+                        "x": {"type": "number"},
+                        "y": {"type": "number"},
+                        "w": {"type": "number"},
+                        "h": {"type": "number"},
+                    },
+                },
+                "selector": {"type": "string", "description": "CSS selector (main document) whose box becomes the region."},
+                "iframe_contains": {"type": "string", "description": "Substring matched against iframe src/title; that iframe's box becomes the region."},
+                "zoom": {"type": "number", "default": 1.0, "description": "Upscale factor for the cropped region (1.0..4.0)."},
+                "grid_step": {"type": "integer", "default": 0, "description": "Grid spacing in image_px; 0 = auto."},
+                "max_dim": {"type": "integer", "default": 1600, "description": "Cap for the longest side of the returned image."},
+            },
+            "required": ["env_id"],
+        },
+    },
+    {
+        "name": "fp_frames",
+        "description": (
+            "Burst-capture a region over time and return time-compressed composite images for "
+            "animated or flashing content. Default: an original reference plus camera-aligned "
+            "sensitive contours, without direction, time order or frequency encoding. Processing "
+            "uses no model calls; the returned images are model inputs. Optional grid returns "
+            "raw-frame change energy, which can include camera and background motion. Read the "
+            "actual capture span and refresh coordinates before acting."
+        ),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "env_id": {"type": "string", "description": "Target workspace ID (e.g. 'env-01')."},
+                "composites": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["reference", "registered_sensitive_outline", "motion", "trail", "energy", "max", "min", "mean", "first", "last"]},
+                    "default": ["reference", "registered_sensitive_outline"],
+                    "description": "Default: an untouched reference frame plus camera-aligned, low-contrast-sensitive motion contours. Contours preserve original colors but do not encode direction, order or frequency. Explicit legacy styles remain available.",
+                },
+                "region": {
+                    "type": "object",
+                    "description": "Region in image_px of the full frame. Omit to use selector / iframe_contains / full frame.",
+                    "properties": {
+                        "x": {"type": "number"},
+                        "y": {"type": "number"},
+                        "w": {"type": "number"},
+                        "h": {"type": "number"},
+                    },
+                },
+                "selector": {"type": "string", "description": "CSS selector (main document) whose box becomes the region."},
+                "iframe_contains": {"type": "string", "description": "Substring matched against iframe src/title; that iframe's box becomes the region."},
+                "reference_index": {"type": "integer", "minimum": 0, "description": "Optional zero-based reference frame. Omit for a seeded random choice."},
+                "count": {"type": "integer", "default": 16, "description": "Number of frames to capture (2..40)."},
+                "interval_ms": {"type": "integer", "default": 90, "description": "Delay between frames in milliseconds (20..500)."},
+                "grid": {
+                    "type": "object",
+                    "description": "Optional evenly divided cell grid; enables per-cell motion statistics and cell centre coordinates.",
+                    "properties": {
+                        "rows": {"type": "integer"},
+                        "cols": {"type": "integer"},
+                    },
+                },
+                "max_dim": {"type": "integer", "default": 1600, "description": "Cap for the longest side of each returned image."},
+            },
+            "required": ["env_id"],
+        },
+    },
+    {
+        "name": "fp_probe",
+        "description": (
+            "Read-only measurement of a workspace: URL/title, CSS viewport, DPR, page scroll, "
+            "the image_px->viewport_css scale, every iframe with its box, optional CSS selector "
+            "boxes, and the current length of known verification response fields. Uses only "
+            "read-only DOM domains; no script evaluation."
+        ),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "env_id": {"type": "string", "description": "Target workspace ID (e.g. 'env-01')."},
+                "selectors": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional CSS selectors (main document) to measure.",
+                },
+                "token_fields": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional field names whose current value length should be reported.",
+                },
+            },
+            "required": ["env_id"],
+        },
+    },
+    {
         "name": "fp_verify_readonly",
         "description": (
             "Perform an independent hardware-enforced read-only verification snapshot of env_id. "
@@ -320,8 +472,8 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "name": "fp_request_handoff",
         "description": (
             "Pause automated operations on env_id and request human assistance on the shared remote "
-            "desktop (e.g. for login expiration, 2FA/OTP entry, human verification challenges, or "
-            "high-impact confirmation). Highlights the workspace window border in red, displays a "
+            "desktop (e.g. for login expiration, 2FA/OTP entry, or high-impact confirmation). "
+            "Highlights the workspace window border in red, displays a "
             "status badge, and optionally waits for the operator to click '完成接管'."
         ),
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
@@ -417,6 +569,21 @@ class DualFramingStdioServer:
             })
         return blocks
 
+    @staticmethod
+    def _build_multi_content_blocks(parts: list[tuple[str, bytes | None]]) -> list[dict[str, Any]]:
+        """Interleave text captions and images, preserving order."""
+        blocks: list[dict[str, Any]] = []
+        for text, img_bytes in parts:
+            if text:
+                blocks.append({"type": "text", "text": text})
+            if img_bytes:
+                blocks.append({
+                    "type": "image",
+                    "data": base64.b64encode(img_bytes).decode("ascii"),
+                    "mimeType": "image/png",
+                })
+        return blocks
+
     async def _dispatch_tool_call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         try:
             if name == "fp_list_envs":
@@ -473,6 +640,59 @@ class DualFramingStdioServer:
                 )
                 return {
                     "content": self._build_content_blocks(text, img),
+                    "isError": False,
+                }
+
+            if name == "fp_vision":
+                env_id = _validate_mcp_env_id(args.get("env_id"), allow_auto=False)
+                text, img, _ = await self.core.vision(
+                    env_id,
+                    region=args.get("region") if isinstance(args.get("region"), dict) else None,
+                    selector=str(args.get("selector")) if args.get("selector") else None,
+                    iframe_contains=str(args.get("iframe_contains")) if args.get("iframe_contains") else None,
+                    zoom=float(args.get("zoom") or 1.0),
+                    grid_step=int(args.get("grid_step") or 0),
+                    max_dim=int(args.get("max_dim") or 1600),
+                )
+                return {
+                    "content": self._build_content_blocks(text, img),
+                    "isError": False,
+                }
+
+            if name == "fp_frames":
+                env_id = _validate_mcp_env_id(args.get("env_id"), allow_auto=False)
+                composites = args.get("composites")
+                if composites is not None and not isinstance(composites, list):
+                    raise HarnessError("Parameter 'composites' must be a list.", "BAD_REQUEST", 400)
+                text, images, _ = await self.core.frames(
+                    env_id,
+                    composites=[str(s) for s in composites] if composites else None,
+                    region=args.get("region") if isinstance(args.get("region"), dict) else None,
+                    selector=str(args.get("selector")) if args.get("selector") else None,
+                    iframe_contains=str(args.get("iframe_contains")) if args.get("iframe_contains") else None,
+                    count=int(args.get("count") or 16),
+                    reference_index=args.get("reference_index"),
+                    interval_ms=int(args.get("interval_ms") or 90),
+                    grid=args.get("grid") if isinstance(args.get("grid"), dict) else None,
+                    max_dim=int(args.get("max_dim") or 1600),
+                )
+                parts: list[tuple[str, bytes | None]] = [(text, None)]
+                for caption, png in images:
+                    parts.append((caption, png))
+                return {
+                    "content": self._build_multi_content_blocks(parts),
+                    "isError": False,
+                }
+
+            if name == "fp_probe":
+                env_id = _validate_mcp_env_id(args.get("env_id"), allow_auto=False)
+                text, _, _ = await self.core.probe(
+                    env_id,
+                    selectors=args.get("selectors") if isinstance(args.get("selectors"), list) else None,
+                    token_fields=args.get("token_fields") if isinstance(args.get("token_fields"), list) else None,
+                )
+                return {
+                    "content": self._build_content_blocks(text),
                     "isError": False,
                 }
 

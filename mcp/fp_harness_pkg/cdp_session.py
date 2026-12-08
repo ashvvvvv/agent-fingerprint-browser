@@ -77,6 +77,7 @@ class NativeCDPSession:
         self.sent_img_w: int = 1280
         self.sent_img_h: int = 860
         self.last_mouse_xy: tuple[int | float, int | float] = (640, 430)
+        self.mouse_button_down: bool = False
         self.ref_table: dict[int, const.InteractiveRef] = {}
         self._prev_url_for_delta: str = ""
         self._prev_signatures: set[tuple[str, str, str]] = set()
