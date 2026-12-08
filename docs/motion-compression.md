@@ -35,7 +35,7 @@
 
 ## 验证与复现
 
-`tests/test_registered_motion.py` 用两组自建动画验证与归档输出逐像素一致，并覆盖不同尺寸、低对比度、参考索引、DPR 和区域映射。`tests/fixtures/motion-compression/` 只包含这两组自建测试帧及预期输出，未包含采集的第三方图片素材。
+`tests/test_registered_motion.py` 用两组自建动画验证生产实现与同一运行环境下的归档算法逐像素一致，并覆盖不同尺寸、低对比度、参考索引、DPR 和区域映射。固定参考帧和低对比度样例要求完全一致；镜头平移样例允许不同 OpenCV 构建带来的少量插值差异（变化像素不超过 0.5%，全图通道平均绝对差不超过 0.05）。`tests/fixtures/motion-compression/` 只包含这两组自建测试帧及预期输出，未包含采集的第三方图片素材。
 
 ```bash
 python -m pytest tests/ -q

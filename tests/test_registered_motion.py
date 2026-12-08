@@ -1,6 +1,7 @@
 """Golden archive equivalence and browser frame integration regressions."""
 from __future__ import annotations
 import asyncio
+import ast
 import base64
 import json
 from pathlib import Path
@@ -15,13 +16,38 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp"))
 from fp_harness_pkg import vision
 from fp_harness_pkg.harness import BrowserHarnessCore
 from fp_harness_pkg.motion import registered_sensitive_outline
-from fp_browser_mcp import TOOLS_SPEC
+from fp_browser_mcp import TOOLS_SPEC, DualFramingStdioServer
 
 FIXTURES = Path(__file__).parent / "fixtures" / "motion-compression"
+RESEARCH = Path(__file__).resolve().parents[1] / "tools" / "interaction-sandbox"
+
+
+def archive_pipeline(frames, reference_index):
+    """Run the archived functions without importing browser-generation dependencies."""
+    import cv2
+    namespace = {"np": np, "cv2": cv2}
+    for filename, wanted in [
+        ("benchmark.py", {"select_indices"}),
+        ("motion_registration.py", {"_direct_registration", "math_hypot", "_warp", "register_translation"}),
+        ("robust_benchmark.py", {"adaptive_preparation"}),
+        ("motion_compression.py", {"_prepare_inputs", "_strongest_observation", "compress"}),
+        ("stress_landings.py", {"stress_compress"}),
+        ("hybrid_motion_study.py", {"hybrid_compress"}),
+    ]:
+        path = RESEARCH / filename
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
+        assert {node.name for node in functions} == wanted
+        exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), "exec"), namespace)
+    namespace.update(
+        _SHAPE=(400, 800, 3), _CONTOUR_KERNEL=np.ones((5, 5), dtype=np.uint8),
+        EXTRA_DESCRIPTIONS={"uniform_outline": "archived original-color contours"},
+    )
+    return namespace["hybrid_compress"]([np.asarray(frame) for frame in frames], reference_index)
 
 
 @pytest.mark.parametrize("case", ["camera_crowded-1", "low_contrast-1"])
-def test_archived_examples_are_pixel_identical(case):
+def test_archive_pipeline_is_pixel_identical_and_frozen_examples_stay_close(case):
     folder = FIXTURES / case
     config = json.loads((folder / "example.json").read_text(encoding="utf-8"))
     frames = [vision.decode_png(path.read_bytes()) for path in sorted((folder / "frames").glob("*.png"))]
@@ -29,10 +55,19 @@ def test_archived_examples_are_pixel_identical(case):
     built, stats = vision.render_composites(
         frames, list(vision.DEFAULT_COMPOSITES), reference_index=config["reference_index"], max_dim=0,
     )
+    archived = archive_pipeline(frames, config["reference_index"])
+    assert np.array_equal(np.asarray(built[1][1]), archived), "Production must exactly match the archived algorithm on the same runtime"
     for (style, image), expected_name in zip(built, ["reference.png", "composite.png"]):
         expected = vision.decode_png((folder / "expected" / expected_name).read_bytes())
         assert image.size == expected.size
-        assert image.tobytes() == expected.tobytes(), style
+        if style == "reference" or case == "low_contrast-1":
+            assert image.tobytes() == expected.tobytes(), style
+        else:
+            # Optical-flow/interpolation kernels vary across OpenCV builds. The
+            # independent archive pipeline above remains an exact equality check.
+            delta = np.abs(np.asarray(image).astype(np.int16) - np.asarray(expected).astype(np.int16))
+            changed = float(np.mean(np.any(delta != 0, axis=2)))
+            assert changed <= .005 and float(delta.mean()) <= .05, (changed, float(delta.mean()))
     assert [frame.tobytes() for frame in frames] == before
     assert stats["composition"]["reference_index"] == config["reference_index"]
     assert stats["composition"]["time_order_encoded"] is False
@@ -120,4 +155,23 @@ def test_frames_normalizes_dpr_and_clamps_region():
         assert metadata["output_size"] == [40, 24]
         assert all(vision.decode_png(png).size == (40, 24) for _, png in images)
         assert "do not encode time order" in text
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("tool", ["fp_vision", "fp_frames"])
+def test_mcp_preserves_explicit_zero_output_limit(tool):
+    async def run():
+        seen = {}
+        async def capture(env_id, **kwargs):
+            seen.update(kwargs)
+            return "local image", ([] if tool == "fp_frames" else None), {}
+        server = object.__new__(DualFramingStdioServer)
+        server.core = SimpleNamespace(vision=capture, frames=capture)
+        result = await server._dispatch_tool_call(tool, {
+            "env_id": "env-01", "max_dim": 0, "reference_index": 0,
+        })
+        assert not result["isError"]
+        assert seen["max_dim"] == 0
+        if tool == "fp_frames":
+            assert seen["reference_index"] == 0
     asyncio.run(run())

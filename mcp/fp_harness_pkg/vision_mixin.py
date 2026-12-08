@@ -360,6 +360,7 @@ class HarnessVisionMixin:
             sid = cdp.active_session_id
 
             sent_png, sent_w, sent_h, metrics = await self._capture_full_frame(cdp)
+            captured_at = time.time()
             reg, res_info = await self._resolve_region(
                 cdp,
                 region=region,
@@ -379,7 +380,6 @@ class HarnessVisionMixin:
             first_frame, region_info = vision_lib.render_region(full_frame, region=reg, max_dim=0)
             if reg is not None:
                 reg = tuple(region_info["region_px"])
-            captured_at = time.time()
             clip: dict[str, Any] | None = None
             region_css: list[float] | None = None
             if reg is not None:
@@ -431,7 +431,9 @@ class HarnessVisionMixin:
                 f"VERDICT: {stats['verdict']}]",
                 f"[COMPOSITES: {', '.join(styles)}]",
                 "[MOTION_METHOD: " + json.dumps(stats["composition"], ensure_ascii=False) + "]",
-                "[COORDINATES: both images share the reference camera pose; contours do not encode time order or direction.]",
+                ("[COORDINATES: default images share the reference camera pose; contours do not encode time order or direction.]"
+                 if stats["composition"] else
+                 "[COORDINATES: legacy styles use the captured camera positions; interpret each style separately.]"),
             ]
 
             cell_stats: dict[str, Any] | None = None

@@ -652,7 +652,7 @@ class DualFramingStdioServer:
                     iframe_contains=str(args.get("iframe_contains")) if args.get("iframe_contains") else None,
                     zoom=float(args.get("zoom") or 1.0),
                     grid_step=int(args.get("grid_step") or 0),
-                    max_dim=int(args.get("max_dim") or 1600),
+                    max_dim=int(args["max_dim"]) if args.get("max_dim") is not None else 1600,
                 )
                 return {
                     "content": self._build_content_blocks(text, img),
@@ -674,7 +674,7 @@ class DualFramingStdioServer:
                     reference_index=args.get("reference_index"),
                     interval_ms=int(args.get("interval_ms") or 90),
                     grid=args.get("grid") if isinstance(args.get("grid"), dict) else None,
-                    max_dim=int(args.get("max_dim") or 1600),
+                    max_dim=int(args["max_dim"]) if args.get("max_dim") is not None else 1600,
                 )
                 parts: list[tuple[str, bytes | None]] = [(text, None)]
                 for caption, png in images:
