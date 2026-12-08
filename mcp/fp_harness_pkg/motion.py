@@ -134,11 +134,12 @@ def registered_sensitive_outline(
     nearest = np.abs(stack - median).sum(axis=3).argmin(axis=0)
     background = np.take_along_axis(stack, nearest[None, ..., None], axis=0)[0]
     base = aligned[reference_index].copy()
-    original_moving = stack.var(axis=0).mean(axis=2) > 4
+    variance = stack.var(axis=0)
+    original_moving = variance.mean(axis=2) > 4
     base[original_moving] = background[original_moving].astype(np.uint8)
-    noise = float(np.quantile(stack.std(axis=0).mean(axis=2), .40))
+    noise = float(np.quantile(np.sqrt(variance).mean(axis=2), .40))
     threshold = max(8., noise * 4)
-    moving = stack.var(axis=0).mean(axis=2) > max(1., noise * noise * 3)
+    moving = variance.mean(axis=2) > max(1., noise * noise * 3)
     masks = [moving & (np.max(np.abs(frame.astype(np.float32) - background), axis=2) > threshold)
              for frame in aligned]
     base[moving] = background[moving].astype(np.uint8)

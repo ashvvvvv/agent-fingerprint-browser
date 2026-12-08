@@ -111,11 +111,19 @@ async def _run_capture(request, env_id, lease_id, target_id, options):
     class CaptureSession(session_mod.NativeCDPSession):
         # DOM queries are needed for selector/iframe crops. This is only used
         # behind an exclusive lease; public readonly gateway rules stay intact.
-        _READONLY_ALLOWED_METHODS = const.READONLY_WS_ALLOWED_METHODS | {"DOM.querySelectorAll"}
+        _READONLY_ALLOWED_METHODS = const.READONLY_WS_ALLOWED_METHODS | {
+            "DOM.querySelectorAll", "Page.startScreencast", "Page.stopScreencast", "Page.screencastFrameAck",
+        }
+
+        async def ensure_active_page(self):
+            if self.active_target_id != target_id or not self.active_session_id:
+                raise const.HarnessError("Requested page detached during capture.", "TARGET_CLOSED", 409)
 
     cdp = CaptureSession(env_id, ws, "readonly", endpoint)
 
     class Worker(vision_mod.HarnessVisionMixin):
+        _prefer_frame_stream = True
+
         def _op_lock_for(self, _):
             return asyncio.Lock()
 

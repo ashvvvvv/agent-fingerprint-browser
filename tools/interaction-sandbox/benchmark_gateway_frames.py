@@ -30,6 +30,7 @@ animation:move .8s linear infinite alternate}
 async def run(env_id, output, *, backends=("server",)):
     core = BrowserHarnessCore(default_owner="owned-frame-benchmark")
     target_id = None
+    old_target = None
     report = {"scene": "self-authored CSS animation", "env_id": env_id, "cases": []}
     try:
         await core.claim_env(env_id, purpose="temporary owned animation benchmark", ttl_sec=300)
@@ -47,7 +48,7 @@ async def run(env_id, output, *, backends=("server",)):
                 case = {"backend": backend, "count": count, "target_fps": fps,
                         "wall_ms": round((time.monotonic() - started) * 1000)}
                 case.update({key: meta[key] for key in ("actual_fps", "span_ms", "max_gap_ms", "capture_ms",
-                             "processing_ms", "output_size", "region_css", "backend")})
+                             "processing_ms", "output_size", "region_css", "backend", "capture_method")})
                 case["motion_pixels"] = meta["stats"]["composition"]["motion_pixels"]
                 assert len(images) == 2 and meta["captured"] == count
                 # Regions are rounded in downscaled image_px before conversion
@@ -73,6 +74,8 @@ async def run(env_id, output, *, backends=("server",)):
     finally:
         if target_id:
             try:
+                if old_target:
+                    await core._sessions[env_id].attach_page(old_target)
                 await core._sessions[env_id].send("Target.closeTarget", {"targetId": target_id})
             except Exception:
                 pass

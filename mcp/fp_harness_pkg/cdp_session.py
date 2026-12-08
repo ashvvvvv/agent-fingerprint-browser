@@ -45,6 +45,7 @@ class NativeCDPSession:
         self._reader_task: asyncio.Task | None = None
         self._next_id: int = 1
         self._pending: dict[int, asyncio.Future] = {}
+        self._event_queues: dict[tuple[str, str], asyncio.Queue] = {}
         self._closed_code: int | None = None
         self._closed_reason: str = ""
 
@@ -269,6 +270,17 @@ class NativeCDPSession:
                 if not fut.done():
                     fut.set_exception(err)
             self._pending.clear()
+            for queue in self._event_queues.values():
+                if not queue.full():
+                    queue.put_nowait(err)
+
+    def subscribe_events(self, method: str, session_id: str) -> asyncio.Queue:
+        queue = asyncio.Queue(maxsize=8)
+        self._event_queues[(method, session_id)] = queue
+        return queue
+
+    def unsubscribe_events(self, method: str, session_id: str) -> None:
+        self._event_queues.pop((method, session_id), None)
 
     def _build_disconnect_error(self) -> Exception:
         if self._closed_code == 4423 or "HANDOFF" in self._closed_reason.upper():
@@ -296,6 +308,9 @@ class NativeCDPSession:
         params = pkt.get("params") if isinstance(pkt.get("params"), dict) else {}
         sid = str(pkt.get("sessionId") or "")
         now = time.monotonic()
+        queue = getattr(self, "_event_queues", {}).get((method, sid))
+        if queue is not None and not queue.full():
+            queue.put_nowait((now, time.time(), params))
 
         if method in ("Target.targetCreated", "Target.targetInfoChanged"):
             tinfo = params.get("targetInfo")

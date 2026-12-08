@@ -18,6 +18,7 @@ from . import input_dispatch as inp
 from . import observation as obs
 from . import som_renderer as som
 from . import vision as vision_lib
+from . import frame_stream
 
 
 class HarnessVisionMixin:
@@ -420,23 +421,13 @@ class HarnessVisionMixin:
 
             # The geometry screenshot isn't a sample: selector measurement may
             # take time, so begin the timed burst only after resolving the crop.
-            captured: list[tuple[float, Image.Image]] = []
             params: dict[str, Any] = {"format": "png", "captureBeyondViewport": False, "optimizeForSpeed": True}
             if clip is not None:
                 params["clip"] = clip
-            last_capture = time.monotonic() - gap_ms / 1000.0
-            capture_times = []
-            for _ in range(n_frames):
-                # Start-to-start cadence: screenshot latency is part of the period.
-                await asyncio.sleep(max(0, gap_ms / 1000.0 - (time.monotonic() - last_capture)))
-                last_capture = time.monotonic()
-                shot = await cdp.send("Page.captureScreenshot", params, session_id=sid, timeout=15.0)
-                capture_times.append(time.monotonic())
-                captured_at = time.time()
-                frame = vision_lib.decode_png(base64.b64decode(shot["data"]))
-                if frame.size != first_frame.size:
-                    frame = frame.resize(first_frame.size, Image.Resampling.LANCZOS)
-                captured.append((captured_at, frame))
+            captured, capture_times, capture_method = await frame_stream.capture_burst(
+                cdp, sid, params, n_frames, gap_ms, first_frame.size,
+                (sent_w, sent_h), reg, prefer_stream=getattr(self, "_prefer_frame_stream", False),
+            )
 
             frames_imgs = [im for _, im in captured]
             stamps = [round(t, 6) for t, _ in captured]
@@ -455,7 +446,7 @@ class HarnessVisionMixin:
             lines = [
                 f"[FRAMES: env={clean_eid} | captured={len(frames_imgs)} | interval_ms={gap_ms:.2f} | span_ms={span_ms} | "
                 f"server_time={stamps[-1] if stamps else 0:.3f}]",
-                f"[CAPTURE: backend=client | requested_fps={1000 / gap_ms:.2f} | actual_fps={actual_fps}]",
+                f"[CAPTURE: backend=client | method={capture_method} | requested_fps={1000 / gap_ms:.2f} | actual_fps={actual_fps}]",
                 f"[FULL_FRAME_IMAGE_PX: {sent_w}x{sent_h} | CSS_VIEWPORT: {cdp.css_w}x{cdp.css_h} dpr={cdp.dpr}]",
                 f"[REGION_IMAGE_PX: {list(reg) if reg else 'full_frame'} (source={res_info.get('source')}) | "
                 f"REGION_VIEWPORT_CSS: {region_css if region_css else 'full_frame'}]",
@@ -497,6 +488,7 @@ class HarnessVisionMixin:
                 "output_size": [built[0][1].width, built[0][1].height],
                 "cell_motion": cell_stats,
                 "backend": "client",
+                "capture_method": capture_method,
                 "requested_fps": round(1000 / gap_ms, 2),
                 "actual_fps": actual_fps,
                 "max_gap_ms": round(max(b - a for a, b in zip(capture_times, capture_times[1:])) * 1000, 2),
