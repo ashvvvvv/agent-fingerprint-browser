@@ -50,7 +50,9 @@ async def run(env_id, output, *, backends=("server",)):
                              "processing_ms", "output_size", "region_css", "backend")})
                 case["motion_pixels"] = meta["stats"]["composition"]["motion_pixels"]
                 assert len(images) == 2 and meta["captured"] == count
-                assert meta["region_css"] == [40., 80., 640., 360.], meta["region_css"]
+                # Regions are rounded in downscaled image_px before conversion
+                # back to CSS; allow one CSS pixel at a non-integer image scale.
+                assert all(abs(a - b) <= 1 for a, b in zip(meta["region_css"], [40., 80., 640., 360.])), meta["region_css"]
                 assert case["motion_pixels"] > 0
                 report["cases"].append(case)
                 if output:

@@ -23,6 +23,8 @@ from . import constants as const
 class NativeCDPSession:
     """Persistent lightweight CDP browser+target multiplexed WebSocket client."""
 
+    _READONLY_ALLOWED_METHODS = const.READONLY_WS_ALLOWED_METHODS
+
     _ALLOWED_DOMAINS = frozenset({
         "Browser", "Target", "Page", "DOM", "DOMSnapshot", "Accessibility", "Input", "Network",
     })
@@ -409,7 +411,7 @@ class NativeCDPSession:
             raise const.HarnessError(f"CDP method '{method}' is prohibited by harness integrity policy.", "FORBIDDEN_CDP_METHOD")
 
         if self.mode == "readonly":
-            if method not in const.READONLY_WS_ALLOWED_METHODS:
+            if method not in self._READONLY_ALLOWED_METHODS:
                 raise const.HarnessError(f"CDP method '{method}' is not permitted in readonly mode.", "READONLY_RESTRICTED")
             if method == "Target.setAutoAttach" and (params or {}).get("waitForDebuggerOnStart"):
                 raise const.HarnessError("waitForDebuggerOnStart=True is forbidden.", "READONLY_RESTRICTED")

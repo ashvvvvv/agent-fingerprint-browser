@@ -108,7 +108,12 @@ async def _run_capture(request, env_id, lease_id, target_id, options):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", browser_path):
         raise web.HTTPBadGateway(text='{"ok":false,"error_code":"CDP_NOT_READY"}', content_type="application/json")
     ws = leased.replace("http:", "ws:", 1) + "/devtools/browser/" + browser_path
-    cdp = session_mod.NativeCDPSession(env_id, ws, "readonly", endpoint)
+    class CaptureSession(session_mod.NativeCDPSession):
+        # DOM queries are needed for selector/iframe crops. This is only used
+        # behind an exclusive lease; public readonly gateway rules stay intact.
+        _READONLY_ALLOWED_METHODS = const.READONLY_WS_ALLOWED_METHODS | {"DOM.querySelectorAll"}
+
+    cdp = CaptureSession(env_id, ws, "readonly", endpoint)
 
     class Worker(vision_mod.HarnessVisionMixin):
         def _op_lock_for(self, _):

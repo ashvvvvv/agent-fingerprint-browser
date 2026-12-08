@@ -882,8 +882,36 @@ async def test_server_frames_preserves_lease_mapping_and_rejects_unauthorized_wo
             assert meta["backend"] == "server" and "backend=server" in text
             assert meta["requested_fps"] == 60
             assert meta["actual_fps"] > 0 and meta["roundtrip_ms"] >= meta["span_ms"]
+            # A real per-session selector roundtrip must remain available to the
+            # restricted capture worker without expanding public readonly rules.
+            from PIL import Image
+            from fp_harness_pkg import vision
+            import base64
+            chrome = next(iter(env.chromes.values()))
+            async def selector_responder(ws, packet):
+                method = packet.get("method")
+                payload = {
+                    "DOM.getDocument": {"root": {"nodeId": 1}},
+                    "DOM.querySelectorAll": {"nodeIds": [2]},
+                    "DOM.getBoxModel": {"model": {"border": [40, 80, 680, 80, 680, 440, 40, 440]}},
+                    "DOM.describeNode": {"node": {"nodeName": "DIV", "attributes": ["id", "scene"]}},
+                    "Page.captureScreenshot": {"data": base64.b64encode(vision.encode_png(Image.new("RGB", (640, 480)))).decode()},
+                }.get(method)
+                if payload is None:
+                    return False
+                response = {"id": packet["id"], "result": payload}
+                if packet.get("sessionId"):
+                    response["sessionId"] = packet["sessionId"]
+                await ws.send_json(response)
+                return True
+            chrome.custom_ws_responder = selector_responder
+            try:
+                _, cropped, crop_meta = await harness.frames("env-01", selector="#scene", count=2, backend="server")
+                assert len(cropped) == 2 and crop_meta["region_css"] is not None
+            finally:
+                chrome.custom_ws_responder = None
             session = harness._sessions["env-01"]
-            assert [session.sent_img_w, session.sent_img_h] == meta["full_frame_image_px"]
+            assert [session.sent_img_w, session.sent_img_h] == crop_meta["full_frame_image_px"]
             assert "env-01" in env.mgr.exclusive_leases, "Worker disconnect must not release the client's lease"
             lease = harness._leases[("env-01", "exclusive")]
             url = lease.leased_http_base + "/frames"
