@@ -325,7 +325,11 @@ class HarnessLeaseMixin:
             raise const.HarnessError("Browser /json/version did not return webSocketDebuggerUrl.", "CDP_NOT_READY")
         ws_url = self._normalize_ws_debugger_url(raw_ws, lease)
         cdp = cdp_session.NativeCDPSession(lease.env_id, ws_url, lease.mode, gw)
-        await cdp.connect(timeout=15.0)
+        try:
+            await cdp.connect(timeout=15.0)
+        except BaseException:
+            await cdp.close()
+            raise
         return cdp
 
     async def _get_exclusive_session(self, env_id: str) -> tuple[cdp_session.NativeCDPSession, const.LeaseRecord]:
@@ -385,7 +389,7 @@ class HarnessLeaseMixin:
             sess = self._sessions.pop(clean_eid, None)
             if sess is not None:
                 await sess.close()
-            rec = self._leases.pop((clean_eid, "exclusive"), None)
+            rec = self._leases.get((clean_eid, "exclusive"))
             if rec is None:
                 return {"ok": True, "env_id": clean_eid, "released": False, "note": "No active local lease held."}
             status, data = await self._http.request_json(
@@ -398,6 +402,9 @@ class HarnessLeaseMixin:
             )
             if status >= 400 and status not in (404, 409):
                 self._raise_gateway_http_error(status, data, clean_eid)
+            # Preserve ownership information until release is acknowledged so a
+            # failed request can be retried with the same lease.
+            self._leases.pop((clean_eid, "exclusive"), None)
             return {"ok": True, "env_id": clean_eid, "released": True}
 
     async def request_handoff(
