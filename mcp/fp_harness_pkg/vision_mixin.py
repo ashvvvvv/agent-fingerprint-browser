@@ -40,8 +40,8 @@ class HarnessVisionMixin:
     ) -> tuple[bytes, int, int, dict[str, Any]]:
         """Capture the full viewport and refresh the image_px coordinate space.
 
-        The returned PNG is the same downscale observe() would hand to the model, so
-        `image_px` coordinates read off any derived crop stay valid for fp_act.
+        The returned PNG uses observe()'s full-frame image_px space. Coordinates
+        from a derived crop must restore its offset and scale before fp_act.
         """
         sid = cdp.active_session_id
         metrics, shot = await asyncio.gather(
@@ -65,7 +65,8 @@ class HarnessVisionMixin:
         return sent_png, sent_w, sent_h, metrics
 
     async def _measure_selector_boxes(
-        self, cdp: cdp_session.NativeCDPSession, selectors: list[str]
+        self, cdp: cdp_session.NativeCDPSession, selectors: list[str],
+        *, iframe_contains: str | None = None,
     ) -> list[dict[str, Any]]:
         """Measure main-document elements matching CSS selectors (read-only DOM domain only)."""
         sid = cdp.active_session_id
@@ -115,13 +116,19 @@ class HarnessVisionMixin:
                     attr_map: dict[str, str] = {}
                     for k in range(0, len(attrs) - 1, 2):
                         attr_map[str(attrs[k]).lower()] = str(attrs[k + 1])
+                    # Match complete attributes before truncating display data.
+                    if iframe_contains and iframe_contains.lower() not in (
+                        attr_map.get("src", "") + " " + attr_map.get("title", "")
+                    ).lower():
+                        continue
                     entry["attributes"] = {
                         key: (val[:200] if key in ("src", "href") else val[:120])
                         for key, val in attr_map.items()
                         if key in ("src", "title", "name", "id", "class", "type", "value", "href", "role", "aria-label")
                     }
                 except Exception:
-                    pass
+                    if iframe_contains:
+                        continue
                 out.append(entry)
         return out
 
@@ -203,17 +210,10 @@ class HarnessVisionMixin:
             return (int(round(x)), int(round(y)), int(round(w)), int(round(h))), {"source": "region"}
 
         if selector or iframe_contains:
-            boxes = await self._measure_selector_boxes(cdp, [selector] if selector else ["iframe"])
-            if iframe_contains:
-                needle = iframe_contains.lower()
-                boxes = [
-                    b for b in boxes
-                    if needle in " ".join([
-                        str((b.get("attributes") or {}).get("src", "")),
-                        str((b.get("attributes") or {}).get("title", "")),
-                    ]).lower()
-                ]
-            else:
+            boxes = await self._measure_selector_boxes(
+                cdp, [selector] if selector else ["iframe"], iframe_contains=iframe_contains,
+            )
+            if not iframe_contains:
                 boxes = [b for b in boxes if b.get("rect_css")]
             if not boxes:
                 raise const.HarnessError(
@@ -442,6 +442,11 @@ class HarnessVisionMixin:
                 (f"composite={style} | {vision_lib.STYLE_DESCRIPTIONS.get(style, '')}", vision_lib.encode_png(im))
                 for style, im in built
             ])
+            rx, ry, rw, rh = reg or (0, 0, sent_w, sent_h)
+            output_to_image = {
+                "offset": [rx, ry],
+                "scale": [rw / built[0][1].width, rh / built[0][1].height],
+            }
 
             lines = [
                 f"[FRAMES: env={clean_eid} | captured={len(frames_imgs)} | interval_ms={gap_ms:.2f} | span_ms={span_ms} | "
@@ -453,6 +458,8 @@ class HarnessVisionMixin:
                 f"[CHANGE_RATIO_PER_PAIR: {stats['pair_change_ratio']} | PEAK: {stats['peak_change_ratio']} | "
                 f"VERDICT: {stats['verdict']}]",
                 f"[COMPOSITES: {', '.join(styles)}]",
+                (f"[OUTPUT_PIXEL_TO_IMAGE_PX: x={rx}+output_x*{output_to_image['scale'][0]:.6f}; "
+                 f"y={ry}+output_y*{output_to_image['scale'][1]:.6f}; fp_act image_px uses full-frame coordinates.]"),
                 "[MOTION_METHOD: " + json.dumps(stats["composition"], ensure_ascii=False) + "]",
                 ("[COORDINATES: default images share the reference camera pose; contours do not encode time order or direction.]"
                  if stats["composition"] else
@@ -486,6 +493,7 @@ class HarnessVisionMixin:
                 "composites": styles,
                 "reference_index": stats["composition"].get("reference_index"),
                 "output_size": [built[0][1].width, built[0][1].height],
+                "output_to_image_px": output_to_image,
                 "cell_motion": cell_stats,
                 "backend": "client",
                 "capture_method": capture_method,

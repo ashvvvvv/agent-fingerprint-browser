@@ -153,6 +153,7 @@ def test_frames_normalizes_dpr_and_clamps_region():
         assert metadata["captured"] == 3
         assert metadata["reference_index"] == 1
         assert metadata["output_size"] == [40, 24]
+        assert metadata["output_to_image_px"] == {"offset": [10, 6], "scale": [1., 1.]}
         assert all(vision.decode_png(png).size == (40, 24) for _, png in images)
         assert "do not encode time order" in text
     asyncio.run(run())

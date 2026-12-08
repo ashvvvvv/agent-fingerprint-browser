@@ -96,3 +96,56 @@ def test_cancelled_stream_stops_and_unsubscribes():
         assert "Page.stopScreencast" in source.methods and "unsubscribe" in source.methods
         assert "Page.captureScreenshot" not in source.methods
     asyncio.run(run())
+
+
+def test_quiet_fallback_keeps_static_crop_pixels_identical():
+    async def run():
+        full = Image.new("RGB", (41, 29), (229, 229, 229))
+        for x in range(12, 28):
+            for y in range(9, 22):
+                full.putpixel((x, y), (200, 154, 62))
+        encoded = base64.b64encode(encode_png(full)).decode()
+        class QuietAfterFrame(Source):
+            async def send(self, method, params=None, **kwargs):
+                self.methods.append(method)
+                if method == "Page.startScreencast":
+                    # Chrome and Pillow must not independently downsample.
+                    assert "maxWidth" not in params and "maxHeight" not in params
+                    self.queue.put_nowait((time.monotonic(), time.time(), {
+                        "data": encoded, "sessionId": 1, "metadata": {},
+                    }))
+                if method == "Page.captureScreenshot":
+                    assert "clip" not in params
+                    return {"data": encoded}
+                return {}
+        source = QuietAfterFrame()
+        frames, _, method = await capture_burst(source, "sid", {"clip": {"x": 3.7}},
+            3, 17, (13, 11), (31, 22), (5, 4, 13, 11), prefer_stream=True)
+        assert method == "png_stream+screenshot"
+        assert source.methods.count("Page.captureScreenshot") == 2
+        assert all(frame.tobytes() == frames[0][1].tobytes() for _, frame in frames)
+    asyncio.run(run())
+
+
+def test_incompatible_stream_geometry_discards_previous_samples():
+    async def run():
+        class ChangedGeometry(Source):
+            async def send(self, method, params=None, **kwargs):
+                if method == "Page.startScreencast":
+                    self.emit()
+                    self.emit()
+                    self.queue._queue[-1][2]["metadata"]["pageScaleFactor"] = 2
+                    self.methods.append(method)
+                    return {}
+                if method == "Page.screencastFrameAck":
+                    self.methods.append(method)
+                    return {}
+                return await super().send(method, params, **kwargs)
+        source = ChangedGeometry()
+        frames, timestamps, method = await capture_burst(source, "sid", {}, 3, 17,
+            (10, 10), (30, 20), None, prefer_stream=True)
+        assert method == "screenshot_fallback"
+        assert len(frames) == len(timestamps) == 3
+        assert source.methods.count("Page.captureScreenshot") == 3
+        assert all(frame.getbbox() is None for _, frame in frames)
+    asyncio.run(run())
