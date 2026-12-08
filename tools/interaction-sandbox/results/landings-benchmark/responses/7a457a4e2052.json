@@ -1,0 +1,17 @@
+{
+  "sample": "7a457a4e2052",
+  "agent_id": "01a25114-fd14-78d3-85bf-64a1eb585459",
+  "nickname": "Epicurus the 3rd",
+  "started_ms": 1796656659722,
+  "observed_elapsed_s": 18.05,
+  "raw": "{\"sample\":\"7a457a4e2052\",\"highest_animal\":\"green\",\"unvisited_islands\":[3,8,9]}",
+  "parsed": {
+    "sample": "7a457a4e2052",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      3,
+      8,
+      9
+    ]
+  }
+}

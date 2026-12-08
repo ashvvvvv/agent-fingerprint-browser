@@ -1,0 +1,30 @@
+{
+  "sample": "fe92dfc93df5",
+  "agent_id": "01a250fd-84c8-74b0-9c8f-d8bfbdc30f8c",
+  "nickname": "Laplace the 2nd",
+  "started_ms": 1796655121602,
+  "observed_elapsed_s": 15.257,
+  "raw": "{\"sample\":\"fe92dfc93df5\",\"objects\":{\"red\":{\"kind\":\"cat\",\"behavior\":\"vertical\"},\"blue\":{\"kind\":\"unknown\",\"behavior\":\"unknown\"},\"green\":{\"kind\":\"rabbit\",\"behavior\":\"stationary\"},\"purple\":{\"kind\":\"turtle\",\"behavior\":\"horizontal\"}},\"background_count\":8}",
+  "parsed": {
+    "sample": "fe92dfc93df5",
+    "objects": {
+      "red": {
+        "kind": "cat",
+        "behavior": "vertical"
+      },
+      "blue": {
+        "kind": "unknown",
+        "behavior": "unknown"
+      },
+      "green": {
+        "kind": "rabbit",
+        "behavior": "stationary"
+      },
+      "purple": {
+        "kind": "turtle",
+        "behavior": "horizontal"
+      }
+    },
+    "background_count": 8
+  }
+}

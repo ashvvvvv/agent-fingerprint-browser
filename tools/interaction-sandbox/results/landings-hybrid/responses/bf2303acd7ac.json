@@ -1,0 +1,17 @@
+{
+  "sample": "bf2303acd7ac",
+  "agent_id": "01a2512f-610c-7101-8430-652a08fdaf79",
+  "nickname": "Boole the 4th",
+  "started_ms": 1796658388852,
+  "observed_elapsed_s": 12.812,
+  "raw": "{\"sample\":\"bf2303acd7ac\",\"highest_animal\":\"purple\",\"unvisited_islands\":[6,7,8]}",
+  "parsed": {
+    "sample": "bf2303acd7ac",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      6,
+      7,
+      8
+    ]
+  }
+}

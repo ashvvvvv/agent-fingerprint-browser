@@ -1,0 +1,30 @@
+{
+  "sample": "50be138c0cbe",
+  "agent_id": "01a250fe-a16b-79c1-ac19-27cac031d394",
+  "nickname": "Maxwell the 2nd",
+  "started_ms": 1796655194439,
+  "observed_elapsed_s": 7.483,
+  "raw": "{\"sample\":\"50be138c0cbe\",\"objects\":{\"red\":{\"kind\":\"turtle\",\"behavior\":\"unknown\"},\"blue\":{\"kind\":\"unknown\",\"behavior\":\"unknown\"},\"green\":{\"kind\":\"rabbit\",\"behavior\":\"unknown\"},\"purple\":{\"kind\":\"cat\",\"behavior\":\"unknown\"}},\"background_count\":5}",
+  "parsed": {
+    "sample": "50be138c0cbe",
+    "objects": {
+      "red": {
+        "kind": "turtle",
+        "behavior": "unknown"
+      },
+      "blue": {
+        "kind": "unknown",
+        "behavior": "unknown"
+      },
+      "green": {
+        "kind": "rabbit",
+        "behavior": "unknown"
+      },
+      "purple": {
+        "kind": "cat",
+        "behavior": "unknown"
+      }
+    },
+    "background_count": 5
+  }
+}

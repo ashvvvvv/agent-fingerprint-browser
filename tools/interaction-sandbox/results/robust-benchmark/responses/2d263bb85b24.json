@@ -1,0 +1,30 @@
+{
+  "sample": "2d263bb85b24",
+  "agent_id": "01a250fe-3c73-7ef1-9361-18c0dea063f2",
+  "nickname": "Confucius the 2nd",
+  "started_ms": 1796655168616,
+  "observed_elapsed_s": 20.777,
+  "raw": "{\"sample\":\"2d263bb85b24\",\"objects\":{\"red\":{\"kind\":\"cat\",\"behavior\":\"vertical\"},\"blue\":{\"kind\":\"bird\",\"behavior\":\"flashing\"},\"green\":{\"kind\":\"rabbit\",\"behavior\":\"stationary\"},\"purple\":{\"kind\":\"turtle\",\"behavior\":\"horizontal\"}},\"background_count\":8}",
+  "parsed": {
+    "sample": "2d263bb85b24",
+    "objects": {
+      "red": {
+        "kind": "cat",
+        "behavior": "vertical"
+      },
+      "blue": {
+        "kind": "bird",
+        "behavior": "flashing"
+      },
+      "green": {
+        "kind": "rabbit",
+        "behavior": "stationary"
+      },
+      "purple": {
+        "kind": "turtle",
+        "behavior": "horizontal"
+      }
+    },
+    "background_count": 8
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "sample": "9ea01e7c98cf",
+  "agent_id": "01a250fd-95aa-7ee0-862a-7d20312e095c",
+  "nickname": "Poincare the 2nd",
+  "started_ms": 1796655125913,
+  "observed_elapsed_s": 11.185,
+  "raw": "{\"sample\":\"9ea01e7c98cf\",\"objects\":{\"red\":{\"kind\":\"turtle\",\"behavior\":\"jump\"},\"blue\":{\"kind\":\"bird\",\"behavior\":\"flashing\"},\"green\":{\"kind\":\"rabbit\",\"behavior\":\"orbit\"},\"purple\":{\"kind\":\"cat\",\"behavior\":\"stationary\"}},\"background_count\":6}",
+  "parsed": {
+    "sample": "9ea01e7c98cf",
+    "objects": {
+      "red": {
+        "kind": "turtle",
+        "behavior": "jump"
+      },
+      "blue": {
+        "kind": "bird",
+        "behavior": "flashing"
+      },
+      "green": {
+        "kind": "rabbit",
+        "behavior": "orbit"
+      },
+      "purple": {
+        "kind": "cat",
+        "behavior": "stationary"
+      }
+    },
+    "background_count": 6
+  }
+}

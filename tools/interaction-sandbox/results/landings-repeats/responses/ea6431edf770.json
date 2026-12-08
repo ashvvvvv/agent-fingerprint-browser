@@ -1,0 +1,13 @@
+{
+  "sample": "ea6431edf770",
+  "agent_id": "01a25129-7c25-74e2-9e73-a7b71df704b4",
+  "nickname": "Kierkegaard the 4th",
+  "started_ms": 1796658002860,
+  "observed_elapsed_s": 48.766,
+  "raw": "{\"sample\":\"ea6431edf770\",\"highest_animal\":\"purple\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "ea6431edf770",
+    "highest_animal": "purple",
+    "unvisited_islands": "unknown"
+  }
+}

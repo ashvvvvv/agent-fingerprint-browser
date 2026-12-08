@@ -1,0 +1,16 @@
+{
+  "sample": "a3e4fe616a74",
+  "agent_id": "01a2512f-c185-7890-8158-c737ab48a7b8",
+  "nickname": "Pascal the 4th",
+  "started_ms": 1796658413950,
+  "observed_elapsed_s": 12.882,
+  "raw": "{\"sample\":\"a3e4fe616a74\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,3]}",
+  "parsed": {
+    "sample": "a3e4fe616a74",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      3
+    ]
+  }
+}

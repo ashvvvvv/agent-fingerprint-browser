@@ -1,0 +1,30 @@
+{
+  "sample": "d8c741cb2c68",
+  "agent_id": "01a25102-be45-7921-b17c-0961f388dcc1",
+  "nickname": "Tesla the 2nd",
+  "started_ms": 1796655463775,
+  "observed_elapsed_s": 17.45,
+  "raw": "{\"sample\":\"d8c741cb2c68\",\"objects\":{\"red\":{\"kind\":\"circle\",\"behavior\":\"unknown\"},\"blue\":{\"kind\":\"square\",\"behavior\":\"unknown\"},\"green\":{\"kind\":\"triangle\",\"behavior\":\"unknown\"},\"purple\":{\"kind\":\"diamond\",\"behavior\":\"unknown\"}},\"background_count\":5}",
+  "parsed": {
+    "sample": "d8c741cb2c68",
+    "objects": {
+      "red": {
+        "kind": "circle",
+        "behavior": "unknown"
+      },
+      "blue": {
+        "kind": "square",
+        "behavior": "unknown"
+      },
+      "green": {
+        "kind": "triangle",
+        "behavior": "unknown"
+      },
+      "purple": {
+        "kind": "diamond",
+        "behavior": "unknown"
+      }
+    },
+    "background_count": 5
+  }
+}

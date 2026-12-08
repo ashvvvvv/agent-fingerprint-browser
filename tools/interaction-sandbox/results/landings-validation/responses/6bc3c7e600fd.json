@@ -1,0 +1,17 @@
+{
+  "sample": "6bc3c7e600fd",
+  "agent_id": "01a25117-8a6f-7cb2-805e-870c587012fc",
+  "nickname": "Einstein the 3rd",
+  "started_ms": 1796656826983,
+  "observed_elapsed_s": 16.814,
+  "raw": "{\"sample\":\"6bc3c7e600fd\",\"highest_animal\":\"green\",\"unvisited_islands\":[2,5,7]}",
+  "parsed": {
+    "sample": "6bc3c7e600fd",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      2,
+      5,
+      7
+    ]
+  }
+}

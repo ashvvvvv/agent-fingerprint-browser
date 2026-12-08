@@ -1,0 +1,16 @@
+{
+  "sample": "cda24bbce633",
+  "agent_id": "01a25118-18da-7e53-b0ca-206601250621",
+  "nickname": "Beauvoir the 3rd",
+  "started_ms": 1796656863352,
+  "observed_elapsed_s": 14.634,
+  "raw": "{\"sample\":\"cda24bbce633\",\"highest_animal\":\"purple\",\"unvisited_islands\":[3,7]}",
+  "parsed": {
+    "sample": "cda24bbce633",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      3,
+      7
+    ]
+  }
+}

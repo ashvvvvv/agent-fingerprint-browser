@@ -1,0 +1,30 @@
+{
+  "sample": "074cdf0c34c3",
+  "agent_id": "01a250fc-6076-7af3-b365-6457e9f79f8b",
+  "nickname": "Cicero",
+  "started_ms": 1796655046329,
+  "observed_elapsed_s": 10.343,
+  "raw": "{\"sample\":\"074cdf0c34c3\",\"objects\":{\"red\":{\"kind\":\"bird\",\"behavior\":\"flashing\"},\"blue\":{\"kind\":\"rabbit\",\"behavior\":\"stationary\"},\"green\":{\"kind\":\"turtle\",\"behavior\":\"jump\"},\"purple\":{\"kind\":\"cat\",\"behavior\":\"orbit\"}},\"background_count\":5}",
+  "parsed": {
+    "sample": "074cdf0c34c3",
+    "objects": {
+      "red": {
+        "kind": "bird",
+        "behavior": "flashing"
+      },
+      "blue": {
+        "kind": "rabbit",
+        "behavior": "stationary"
+      },
+      "green": {
+        "kind": "turtle",
+        "behavior": "jump"
+      },
+      "purple": {
+        "kind": "cat",
+        "behavior": "orbit"
+      }
+    },
+    "background_count": 5
+  }
+}

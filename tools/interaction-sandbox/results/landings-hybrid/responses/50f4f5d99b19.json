@@ -1,0 +1,17 @@
+{
+  "sample": "50f4f5d99b19",
+  "agent_id": "01a2512f-600e-7962-92d7-e10304103e97",
+  "nickname": "Aquinas the 4th",
+  "started_ms": 1796658388852,
+  "observed_elapsed_s": 13.938,
+  "raw": "{\"sample\":\"50f4f5d99b19\",\"highest_animal\":\"green\",\"unvisited_islands\":[3,5,6]}",
+  "parsed": {
+    "sample": "50f4f5d99b19",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      3,
+      5,
+      6
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "sample": "cda79a3e366b",
+  "agent_id": "01a25117-1bbb-7b92-a211-d9db4ec75033",
+  "nickname": "Boyle the 3rd",
+  "started_ms": 1796656798643,
+  "observed_elapsed_s": 11.713,
+  "raw": "{\"sample\":\"cda79a3e366b\",\"highest_animal\":\"red\",\"unvisited_islands\":[2,8]}",
+  "parsed": {
+    "sample": "cda79a3e366b",
+    "highest_animal": "red",
+    "unvisited_islands": [
+      2,
+      8
+    ]
+  }
+}

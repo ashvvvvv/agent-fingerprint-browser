@@ -1,0 +1,19 @@
+Independent visual judgment of LOCAL synthetic animal animation, sample 97b6fefedb6a.
+Use ONLY the two attached images. Do not inspect files/code, use tools, or delegate.
+Image 1 is one randomly selected untouched original screenshot. Image 2 retains the pixel-estimated scene background and, at each detected foreground pixel, uses the observed RGB with the largest maximum absolute channel difference from the estimated background across all sampled times. Ties keep the earlier sample. Unchanged pixels remain original. Colors are observed scene colors, not time codes. Different pixels may come from different times; copies may be one object at different times. The composite does not encode direction or frequency, and overlap, occlusion, or imperfect pixel masks can hide evidence.
+The clip has 16 controlled samples from frame 0 through 15. Four animals have body
+colors red/orange-red, blue, green/teal, purple. They jump between numbered floating
+islands. All island surfaces have the same WORLD elevation within each scene.
+Scenery may be light/dark; camera may translate, posts partly occlude animals,
+and some animals briefly blink. Judge relative to world island surfaces.
+Question 1: Which colored animal makes the highest jump ANYWHERE in the clip?
+Compare maximum height of its FEET above an island surface, not head height or
+just screen y-coordinate. Do not judge only its final jump position.
+Question 2: Which numbered islands were NEVER touched by animal feet in the clip?
+Only actual contact with the TOP surface counts. Flying above or past an island
+does NOT count. Include contact at the beginning/end. Ignore events outside the
+clip. Temporal copies are not additional animals.
+Return ONLY JSON. Use unknown if evidence is insufficient rather than guessing:
+{"sample":"97b6fefedb6a","highest_animal":"red|blue|green|purple|unknown","unvisited_islands":[2,7]}
+Numbers in the schema are examples, not hints. unvisited_islands may instead be
+the string "unknown" if you cannot identify the entire set.

@@ -1,0 +1,30 @@
+{
+  "sample": "32519fe6ae",
+  "agent_id": "01a250ef-50a4-7940-9a0d-7eb994dc2c7c",
+  "nickname": "Bernoulli",
+  "started_ms": 1796654190507,
+  "observed_elapsed_s": 46.083,
+  "raw": "{\"sample\":\"32519fe6ae\",\"objects\":{\"red\":{\"kind\":\"rabbit\",\"behavior\":\"jump\"},\"blue\":{\"kind\":\"bird\",\"behavior\":\"unknown\"},\"green\":{\"kind\":\"cat\",\"behavior\":\"flashing\"},\"purple\":{\"kind\":\"turtle\",\"behavior\":\"vertical\"}},\"islands\":8}",
+  "parsed": {
+    "sample": "32519fe6ae",
+    "objects": {
+      "red": {
+        "kind": "rabbit",
+        "behavior": "jump"
+      },
+      "blue": {
+        "kind": "bird",
+        "behavior": "unknown"
+      },
+      "green": {
+        "kind": "cat",
+        "behavior": "flashing"
+      },
+      "purple": {
+        "kind": "turtle",
+        "behavior": "vertical"
+      }
+    },
+    "islands": 8
+  }
+}

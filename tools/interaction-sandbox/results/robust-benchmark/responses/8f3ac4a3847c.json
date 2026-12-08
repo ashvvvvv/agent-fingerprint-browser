@@ -1,0 +1,30 @@
+{
+  "sample": "8f3ac4a3847c",
+  "agent_id": "01a250fe-1292-7dc3-bbb2-cc45770a4661",
+  "nickname": "Noether the 2nd",
+  "started_ms": 1796655157893,
+  "observed_elapsed_s": 15.376,
+  "raw": "{\"sample\":\"8f3ac4a3847c\",\"objects\":{\"red\":{\"kind\":\"turtle\",\"behavior\":\"jump\"},\"blue\":{\"kind\":\"bird\",\"behavior\":\"orbit\"},\"green\":{\"kind\":\"unknown\",\"behavior\":\"unknown\"},\"purple\":{\"kind\":\"cat\",\"behavior\":\"stationary\"}},\"background_count\":8}",
+  "parsed": {
+    "sample": "8f3ac4a3847c",
+    "objects": {
+      "red": {
+        "kind": "turtle",
+        "behavior": "jump"
+      },
+      "blue": {
+        "kind": "bird",
+        "behavior": "orbit"
+      },
+      "green": {
+        "kind": "unknown",
+        "behavior": "unknown"
+      },
+      "purple": {
+        "kind": "cat",
+        "behavior": "stationary"
+      }
+    },
+    "background_count": 8
+  }
+}

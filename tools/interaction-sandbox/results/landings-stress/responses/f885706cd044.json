@@ -1,0 +1,17 @@
+{
+  "sample": "f885706cd044",
+  "agent_id": "01a25124-2e67-76a3-a364-77e11365dd5d",
+  "nickname": "Sartre the 3rd",
+  "started_ms": 1796657655392,
+  "observed_elapsed_s": 40.913,
+  "raw": "{\"sample\":\"f885706cd044\",\"highest_animal\":\"purple\",\"unvisited_islands\":[6,7,8]}",
+  "parsed": {
+    "sample": "f885706cd044",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      6,
+      7,
+      8
+    ]
+  }
+}

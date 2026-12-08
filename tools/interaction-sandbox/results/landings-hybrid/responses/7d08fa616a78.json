@@ -1,0 +1,17 @@
+{
+  "sample": "7d08fa616a78",
+  "agent_id": "01a2512f-ed14-7310-b553-9218ac28cbe6",
+  "nickname": "Goodall the 4th",
+  "started_ms": 1796658425101,
+  "observed_elapsed_s": 10.537,
+  "raw": "{\"sample\":\"7d08fa616a78\",\"highest_animal\":\"green\",\"unvisited_islands\":[3,5,6]}",
+  "parsed": {
+    "sample": "7d08fa616a78",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      3,
+      5,
+      6
+    ]
+  }
+}

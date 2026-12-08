@@ -1,0 +1,30 @@
+{
+  "sample": "4479cfac6817",
+  "agent_id": "01a25103-030b-7652-8aed-944d77af8aa6",
+  "nickname": "Boole the 2nd",
+  "started_ms": 1796655481383,
+  "observed_elapsed_s": 136.614,
+  "raw": "{\"sample\":\"4479cfac6817\",\"objects\":{\"red\":{\"kind\":\"triangle\",\"behavior\":\"unknown\"},\"blue\":{\"kind\":\"triangle\",\"behavior\":\"unknown\"},\"green\":{\"kind\":\"triangle\",\"behavior\":\"unknown\"},\"purple\":{\"kind\":\"triangle\",\"behavior\":\"unknown\"}},\"background_count\":9}",
+  "parsed": {
+    "sample": "4479cfac6817",
+    "objects": {
+      "red": {
+        "kind": "triangle",
+        "behavior": "unknown"
+      },
+      "blue": {
+        "kind": "triangle",
+        "behavior": "unknown"
+      },
+      "green": {
+        "kind": "triangle",
+        "behavior": "unknown"
+      },
+      "purple": {
+        "kind": "triangle",
+        "behavior": "unknown"
+      }
+    },
+    "background_count": 9
+  }
+}

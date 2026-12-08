@@ -1,0 +1,13 @@
+{
+  "sample": "0d4847825b68",
+  "agent_id": "01a2512c-1545-76b1-bf22-674e3e238062",
+  "nickname": "Einstein the 4th",
+  "started_ms": 1796658173248,
+  "observed_elapsed_s": 69.497,
+  "raw": "{\"sample\":\"0d4847825b68\",\"highest_animal\":\"purple\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "0d4847825b68",
+    "highest_animal": "purple",
+    "unvisited_islands": "unknown"
+  }
+}

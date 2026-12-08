@@ -1,0 +1,13 @@
+{
+  "sample": "bdc295a5d141",
+  "agent_id": "01a25126-0b6a-77d1-9a4d-e519befea3cc",
+  "nickname": "Laplace the 4th",
+  "started_ms": 1796657777508,
+  "observed_elapsed_s": 51.489,
+  "raw": "{\"sample\":\"bdc295a5d141\",\"highest_animal\":\"purple\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "bdc295a5d141",
+    "highest_animal": "purple",
+    "unvisited_islands": "unknown"
+  }
+}

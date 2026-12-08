@@ -1,0 +1,17 @@
+{
+  "sample": "b78bc80cf3a0",
+  "agent_id": "01a25124-cec4-7c10-86c0-5b8d439473cf",
+  "nickname": "Ohm the 4th",
+  "started_ms": 1796657696446,
+  "observed_elapsed_s": 13.984,
+  "raw": "{\"sample\":\"b78bc80cf3a0\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "b78bc80cf3a0",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

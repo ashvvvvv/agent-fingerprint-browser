@@ -1,0 +1,16 @@
+{
+  "sample": "f0d4af5d2d7e",
+  "agent_id": "01a25117-734f-72c1-b877-f87ef01f095c",
+  "nickname": "Russell the 3rd",
+  "started_ms": 1796656821064,
+  "observed_elapsed_s": 13.797,
+  "raw": "{\"sample\":\"f0d4af5d2d7e\",\"highest_animal\":\"blue\",\"unvisited_islands\":[4,9]}",
+  "parsed": {
+    "sample": "f0d4af5d2d7e",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      4,
+      9
+    ]
+  }
+}

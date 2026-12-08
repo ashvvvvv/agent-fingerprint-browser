@@ -1,0 +1,30 @@
+{
+  "sample": "d44299db3530",
+  "agent_id": "01a25103-02ad-7030-b78a-e9106e4c441d",
+  "nickname": "Leibniz the 2nd",
+  "started_ms": 1796655481383,
+  "observed_elapsed_s": 136.614,
+  "raw": "{\"sample\":\"d44299db3530\",\"objects\":{\"red\":{\"kind\":\"diamond\",\"behavior\":\"steady_right\"},\"blue\":{\"kind\":\"square\",\"behavior\":\"steady_left\"},\"green\":{\"kind\":\"circle\",\"behavior\":\"triple_right\"},\"purple\":{\"kind\":\"triangle\",\"behavior\":\"triple_left\"}},\"background_count\":5}",
+  "parsed": {
+    "sample": "d44299db3530",
+    "objects": {
+      "red": {
+        "kind": "diamond",
+        "behavior": "steady_right"
+      },
+      "blue": {
+        "kind": "square",
+        "behavior": "steady_left"
+      },
+      "green": {
+        "kind": "circle",
+        "behavior": "triple_right"
+      },
+      "purple": {
+        "kind": "triangle",
+        "behavior": "triple_left"
+      }
+    },
+    "background_count": 5
+  }
+}

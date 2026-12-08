@@ -1,0 +1,17 @@
+{
+  "sample": "51df227a7256",
+  "agent_id": "01a25122-895d-7c63-9779-0c2a80cc32f9",
+  "nickname": "Hubble the 3rd",
+  "started_ms": 1796657547283,
+  "observed_elapsed_s": 11.828,
+  "raw": "{\"sample\":\"51df227a7256\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "51df227a7256",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

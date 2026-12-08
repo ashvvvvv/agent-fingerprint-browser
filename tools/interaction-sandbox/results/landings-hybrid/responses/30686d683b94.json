@@ -1,0 +1,16 @@
+{
+  "sample": "30686d683b94",
+  "agent_id": "01a2512f-b451-7d13-922d-da5a8d08ea2a",
+  "nickname": "Planck the 4th",
+  "started_ms": 1796658410570,
+  "observed_elapsed_s": 11.108,
+  "raw": "{\"sample\":\"30686d683b94\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,3]}",
+  "parsed": {
+    "sample": "30686d683b94",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      3
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "sample": "b0a62d2b61e2",
+  "agent_id": "01a25112-21cb-7830-9212-fbde0a1ca838",
+  "nickname": "Einstein the 2nd",
+  "started_ms": 1796656472510,
+  "observed_elapsed_s": 32.358,
+  "raw": "{\"sample\":\"b0a62d2b61e2\",\"highest_animal\":\"green\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "b0a62d2b61e2",
+    "highest_animal": "green",
+    "unvisited_islands": "unknown"
+  }
+}

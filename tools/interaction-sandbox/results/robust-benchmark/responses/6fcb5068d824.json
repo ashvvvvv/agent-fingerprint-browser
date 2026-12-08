@@ -1,0 +1,30 @@
+{
+  "sample": "6fcb5068d824",
+  "agent_id": "01a250fe-8df5-70c3-ad3e-857585312ced",
+  "nickname": "Carver the 2nd",
+  "started_ms": 1796655189486,
+  "observed_elapsed_s": 15.226,
+  "raw": "{\"sample\":\"6fcb5068d824\",\"objects\":{\"red\":{\"kind\":\"rabbit\",\"behavior\":\"flashing\"},\"blue\":{\"kind\":\"cat\",\"behavior\":\"unknown\"},\"green\":{\"kind\":\"bird\",\"behavior\":\"jump\"},\"purple\":{\"kind\":\"turtle\",\"behavior\":\"orbit\"}},\"background_count\":8}",
+  "parsed": {
+    "sample": "6fcb5068d824",
+    "objects": {
+      "red": {
+        "kind": "rabbit",
+        "behavior": "flashing"
+      },
+      "blue": {
+        "kind": "cat",
+        "behavior": "unknown"
+      },
+      "green": {
+        "kind": "bird",
+        "behavior": "jump"
+      },
+      "purple": {
+        "kind": "turtle",
+        "behavior": "orbit"
+      }
+    },
+    "background_count": 8
+  }
+}

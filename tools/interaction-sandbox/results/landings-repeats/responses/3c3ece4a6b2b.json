@@ -1,0 +1,17 @@
+{
+  "sample": "3c3ece4a6b2b",
+  "agent_id": "01a2512b-9311-70f2-b590-8438cb900538",
+  "nickname": "Leibniz the 4th",
+  "started_ms": 1796658139918,
+  "observed_elapsed_s": 12.361,
+  "raw": "{\"sample\":\"3c3ece4a6b2b\",\"highest_animal\":\"purple\",\"unvisited_islands\":[6,7,8]}",
+  "parsed": {
+    "sample": "3c3ece4a6b2b",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      6,
+      7,
+      8
+    ]
+  }
+}

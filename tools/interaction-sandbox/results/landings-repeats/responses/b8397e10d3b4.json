@@ -1,0 +1,17 @@
+{
+  "sample": "b8397e10d3b4",
+  "agent_id": "01a2512d-d6b5-70a0-8170-50dc82e0a1c2",
+  "nickname": "Galileo the 4th",
+  "started_ms": 1796658288304,
+  "observed_elapsed_s": 13.254,
+  "raw": "{\"sample\":\"b8397e10d3b4\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,5,6]}",
+  "parsed": {
+    "sample": "b8397e10d3b4",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      5,
+      6
+    ]
+  }
+}

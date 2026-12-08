@@ -1,0 +1,2516 @@
+{
+  "scope": "local synthetic animation, not external verification",
+  "is_partial": false,
+  "frozen_manifest_sha256": "8bb13b552657ccadf9304c250a06a346ec8add5e3964ebc9584b265edb2bba75",
+  "completed_samples": 30,
+  "expected_samples": 30,
+  "independent_scenes": 6,
+  "judge_policy": "Fresh subagent per pair, parent model inherited, reasoning effort medium, no ground truth or other treatments supplied",
+  "cost_note": "PNG bytes are not model tokens. Processing excludes capture, PNG serialization, and model inference. Observed agent elapsed time includes orchestration and contention, not API latency.",
+  "limitations": [
+    "Six generated scenes, one visual-model family, one run per scene and method; exploratory paired comparison only.",
+    "Object and question scores within a scene are correlated, not independent trials.",
+    "Bright-background foreground extraction, fixed camera, no inter-object overlap or external validation services.",
+    "Some behavior information is absent from particular representations. Unknown scores zero but is reported separately.",
+    "The same animal choices and motion categories are supplied to all judges; this is a closed-label task."
+  ],
+  "methods": [
+    {
+      "method": "endpoints",
+      "label": "两张原始截图",
+      "counts": {
+        "kind": {
+          "correct": 22,
+          "total": 24
+        },
+        "behavior": {
+          "correct": 6,
+          "total": 24
+        },
+        "islands": {
+          "correct": 6,
+          "total": 6
+        },
+        "overall": {
+          "correct": 34,
+          "total": 54
+        },
+        "whole_scene": {
+          "correct": 0,
+          "total": 6
+        }
+      },
+      "behavior_detail": {
+        "stationary": {
+          "correct": 0,
+          "total": 6
+        },
+        "flashing": {
+          "correct": 0,
+          "total": 4
+        },
+        "horizontal": {
+          "correct": 3,
+          "total": 3
+        },
+        "vertical": {
+          "correct": 3,
+          "total": 3
+        },
+        "jump": {
+          "correct": 0,
+          "total": 4
+        },
+        "orbit": {
+          "correct": 0,
+          "total": 4
+        }
+      },
+      "unknown": 20,
+      "median_processing_ms": 0.77,
+      "median_two_png_bytes": 43891
+    },
+    {
+      "method": "dense",
+      "label": "全量实心残影",
+      "counts": {
+        "kind": {
+          "correct": 24,
+          "total": 24
+        },
+        "behavior": {
+          "correct": 16,
+          "total": 24
+        },
+        "islands": {
+          "correct": 6,
+          "total": 6
+        },
+        "overall": {
+          "correct": 46,
+          "total": 54
+        },
+        "whole_scene": {
+          "correct": 0,
+          "total": 6
+        }
+      },
+      "behavior_detail": {
+        "stationary": {
+          "correct": 0,
+          "total": 6
+        },
+        "flashing": {
+          "correct": 2,
+          "total": 4
+        },
+        "horizontal": {
+          "correct": 3,
+          "total": 3
+        },
+        "vertical": {
+          "correct": 3,
+          "total": 3
+        },
+        "jump": {
+          "correct": 4,
+          "total": 4
+        },
+        "orbit": {
+          "correct": 4,
+          "total": 4
+        }
+      },
+      "unknown": 8,
+      "median_processing_ms": 1086.14,
+      "median_two_png_bytes": 66800
+    },
+    {
+      "method": "sparse",
+      "label": "稀疏半透明残影",
+      "counts": {
+        "kind": {
+          "correct": 24,
+          "total": 24
+        },
+        "behavior": {
+          "correct": 21,
+          "total": 24
+        },
+        "islands": {
+          "correct": 6,
+          "total": 6
+        },
+        "overall": {
+          "correct": 51,
+          "total": 54
+        },
+        "whole_scene": {
+          "correct": 3,
+          "total": 6
+        }
+      },
+      "behavior_detail": {
+        "stationary": {
+          "correct": 3,
+          "total": 6
+        },
+        "flashing": {
+          "correct": 4,
+          "total": 4
+        },
+        "horizontal": {
+          "correct": 3,
+          "total": 3
+        },
+        "vertical": {
+          "correct": 3,
+          "total": 3
+        },
+        "jump": {
+          "correct": 4,
+          "total": 4
+        },
+        "orbit": {
+          "correct": 4,
+          "total": 4
+        }
+      },
+      "unknown": 3,
+      "median_processing_ms": 1444.3,
+      "median_two_png_bytes": 70184
+    },
+    {
+      "method": "outline",
+      "label": "轮廓残影",
+      "counts": {
+        "kind": {
+          "correct": 24,
+          "total": 24
+        },
+        "behavior": {
+          "correct": 23,
+          "total": 24
+        },
+        "islands": {
+          "correct": 6,
+          "total": 6
+        },
+        "overall": {
+          "correct": 53,
+          "total": 54
+        },
+        "whole_scene": {
+          "correct": 5,
+          "total": 6
+        }
+      },
+      "behavior_detail": {
+        "stationary": {
+          "correct": 5,
+          "total": 6
+        },
+        "flashing": {
+          "correct": 4,
+          "total": 4
+        },
+        "horizontal": {
+          "correct": 3,
+          "total": 3
+        },
+        "vertical": {
+          "correct": 3,
+          "total": 3
+        },
+        "jump": {
+          "correct": 4,
+          "total": 4
+        },
+        "orbit": {
+          "correct": 4,
+          "total": 4
+        }
+      },
+      "unknown": 1,
+      "median_processing_ms": 1566.11,
+      "median_two_png_bytes": 71472
+    },
+    {
+      "method": "montage",
+      "label": "四格时间拼图",
+      "counts": {
+        "kind": {
+          "correct": 22,
+          "total": 24
+        },
+        "behavior": {
+          "correct": 22,
+          "total": 24
+        },
+        "islands": {
+          "correct": 6,
+          "total": 6
+        },
+        "overall": {
+          "correct": 50,
+          "total": 54
+        },
+        "whole_scene": {
+          "correct": 4,
+          "total": 6
+        }
+      },
+      "behavior_detail": {
+        "stationary": {
+          "correct": 6,
+          "total": 6
+        },
+        "flashing": {
+          "correct": 2,
+          "total": 4
+        },
+        "horizontal": {
+          "correct": 3,
+          "total": 3
+        },
+        "vertical": {
+          "correct": 3,
+          "total": 3
+        },
+        "jump": {
+          "correct": 4,
+          "total": 4
+        },
+        "orbit": {
+          "correct": 4,
+          "total": 4
+        }
+      },
+      "unknown": 4,
+      "median_processing_ms": 45.38,
+      "median_two_png_bytes": 58856
+    }
+  ],
+  "cases": [
+    {
+      "sample": "0c182088bd",
+      "case": "C01",
+      "method": "endpoints",
+      "details": [
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "flashing",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "orbit",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "islands",
+          "expected": 10,
+          "actual": 10,
+          "correct": true
+        }
+      ],
+      "correct": 6,
+      "total": 9,
+      "unknown": 3,
+      "agent_id": "01a250ed-ca97-7703-bc5e-2512d7c62e9d",
+      "observed_elapsed_s": 99.372
+    },
+    {
+      "sample": "2515e11f35",
+      "case": "C01",
+      "method": "dense",
+      "details": [
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "flashing",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 10,
+          "actual": 10,
+          "correct": true
+        }
+      ],
+      "correct": 7,
+      "total": 9,
+      "unknown": 2,
+      "agent_id": "01a250ed-cb07-7472-a29c-3e56bce4a14c",
+      "observed_elapsed_s": 99.372
+    },
+    {
+      "sample": "0d5b20d7e3",
+      "case": "C01",
+      "method": "sparse",
+      "details": [
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "flashing",
+          "actual": "flashing",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 10,
+          "actual": 10,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0,
+      "agent_id": "01a250ef-5032-7733-9d70-150c4eeaafa7",
+      "observed_elapsed_s": 46.083
+    },
+    {
+      "sample": "65ec1551e6",
+      "case": "C01",
+      "method": "outline",
+      "details": [
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "flashing",
+          "actual": "flashing",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 10,
+          "actual": 10,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0,
+      "agent_id": "01a250ed-1937-7a63-9ceb-f8e3f5c8cd37",
+      "observed_elapsed_s": 45.668
+    },
+    {
+      "sample": "712740f1cf",
+      "case": "C01",
+      "method": "montage",
+      "details": [
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "flashing",
+          "actual": "flashing",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 10,
+          "actual": 10,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0,
+      "agent_id": "01a250ed-178c-76a2-b8fb-a7df9c83c381",
+      "observed_elapsed_s": 45.668
+    },
+    {
+      "sample": "ba68146b83",
+      "case": "C02",
+      "method": "endpoints",
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "jump",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "cat",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "flashing",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 5,
+      "total": 9,
+      "unknown": 4,
+      "agent_id": "01a250ed-cc18-7821-a40d-6b00717e4e10",
+      "observed_elapsed_s": 99.372
+    },
+    {
+      "sample": "9ccddc1a3d",
+      "case": "C02",
+      "method": "dense",
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "flashing",
+          "actual": "flashing",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 8,
+      "total": 9,
+      "unknown": 1,
+      "agent_id": "01a250ed-18d4-75f3-abd9-477d316ecaad",
+      "observed_elapsed_s": 45.668
+    },
+    {
+      "sample": "32519fe6ae",
+      "case": "C02",
+      "method": "sparse",
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "flashing",
+          "actual": "flashing",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 8,
+      "total": 9,
+      "unknown": 1,
+      "agent_id": "01a250ef-50a4-7940-9a0d-7eb994dc2c7c",
+      "observed_elapsed_s": 46.083
+    },
+    {
+      "sample": "24158db6bb",
+      "case": "C02",
+      "method": "outline",
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "flashing",
+          "actual": "flashing",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0,
+      "agent_id": "01a250f0-0545-7643-9b19-c8c8e66d049b",
+      "observed_elapsed_s": 39.287
+    },
+    {
+      "sample": "b1a018b0dc",
+      "case": "C02",
+      "method": "montage",
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "cat",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "flashing",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 7,
+      "total": 9,
+      "unknown": 2,
+      "agent_id": "01a250ef-4fb7-70e2-9b4d-17b59f1f3467",
+      "observed_elapsed_s": 46.083
+    },
+    {
+      "sample": "05bda3825e",
+      "case": "C03",
+      "method": "endpoints",
+      "details": [
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "orbit",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 6,
+      "total": 9,
+      "unknown": 3,
+      "agent_id": "01a250eb-9b7e-7863-8280-e03c5598aa04",
+      "observed_elapsed_s": 97.265
+    },
+    {
+      "sample": "569d5b4b80",
+      "case": "C03",
+      "method": "dense",
+      "details": [
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 8,
+      "total": 9,
+      "unknown": 1,
+      "agent_id": "01a250ea-ac85-7561-97f8-eda92a09e63c",
+      "observed_elapsed_s": 60.161
+    },
+    {
+      "sample": "dcd0e63664",
+      "case": "C03",
+      "method": "sparse",
+      "details": [
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 8,
+      "total": 9,
+      "unknown": 1,
+      "agent_id": "01a250ed-1a07-7db0-ad47-0260f5180fa0",
+      "observed_elapsed_s": 45.668
+    },
+    {
+      "sample": "a34af63554",
+      "case": "C03",
+      "method": "outline",
+      "details": [
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 8,
+      "total": 9,
+      "unknown": 1,
+      "agent_id": "01a250eb-9c08-7691-a280-bb73f70144ba",
+      "observed_elapsed_s": 97.264
+    },
+    {
+      "sample": "6b8c6600c1",
+      "case": "C03",
+      "method": "montage",
+      "details": [
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0,
+      "agent_id": "01a250ed-cb5b-7f00-a261-e5b5f95c9234",
+      "observed_elapsed_s": 99.372
+    },
+    {
+      "sample": "2010d5689e",
+      "case": "C04",
+      "method": "endpoints",
+      "details": [
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "flashing",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "orbit",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "islands",
+          "expected": 9,
+          "actual": 9,
+          "correct": true
+        }
+      ],
+      "correct": 5,
+      "total": 9,
+      "unknown": 4,
+      "agent_id": "01a250eb-9dff-7ef2-b32b-712324168b9c",
+      "observed_elapsed_s": 97.264
+    },
+    {
+      "sample": "27dd3e97e1",
+      "case": "C04",
+      "method": "dense",
+      "details": [
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "flashing",
+          "actual": "flashing",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 9,
+          "actual": 9,
+          "correct": true
+        }
+      ],
+      "correct": 8,
+      "total": 9,
+      "unknown": 1,
+      "agent_id": "01a250ed-cbb5-7053-bc65-0a72130014e0",
+      "observed_elapsed_s": 99.371
+    },
+    {
+      "sample": "7166119644",
+      "case": "C04",
+      "method": "sparse",
+      "details": [
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "flashing",
+          "actual": "flashing",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 9,
+          "actual": 9,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0,
+      "agent_id": "01a250ea-ad9b-70f0-aeff-06c900b66513",
+      "observed_elapsed_s": 60.164
+    },
+    {
+      "sample": "fb5fc14c6c",
+      "case": "C04",
+      "method": "outline",
+      "details": [
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "flashing",
+          "actual": "flashing",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 9,
+          "actual": 9,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0,
+      "agent_id": "01a250f0-04d5-7c22-929d-d03dd64751b3",
+      "observed_elapsed_s": 39.286
+    },
+    {
+      "sample": "059a78870f",
+      "case": "C04",
+      "method": "montage",
+      "details": [
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "flashing",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 9,
+          "actual": 9,
+          "correct": true
+        }
+      ],
+      "correct": 7,
+      "total": 9,
+      "unknown": 2,
+      "agent_id": "01a250f0-0597-7910-927f-8d401762b0f9",
+      "observed_elapsed_s": 39.287
+    },
+    {
+      "sample": "93f82517cf",
+      "case": "C05",
+      "method": "endpoints",
+      "details": [
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "flashing",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "islands",
+          "expected": 9,
+          "actual": 9,
+          "correct": true
+        }
+      ],
+      "correct": 6,
+      "total": 9,
+      "unknown": 3,
+      "agent_id": "01a250f0-046e-7443-87db-e42679e80eb8",
+      "observed_elapsed_s": 39.287
+    },
+    {
+      "sample": "39c56c8331",
+      "case": "C05",
+      "method": "dense",
+      "details": [
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "flashing",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "islands",
+          "expected": 9,
+          "actual": 9,
+          "correct": true
+        }
+      ],
+      "correct": 7,
+      "total": 9,
+      "unknown": 2,
+      "agent_id": "01a250eb-9afe-7e00-a26d-f7365f1cce2e",
+      "observed_elapsed_s": 97.265
+    },
+    {
+      "sample": "77c36cb2ab",
+      "case": "C05",
+      "method": "sparse",
+      "details": [
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "flashing",
+          "actual": "flashing",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 9,
+          "actual": 9,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0,
+      "agent_id": "01a250eb-9ce1-7dc3-87c3-6bec66fc6192",
+      "observed_elapsed_s": 97.264
+    },
+    {
+      "sample": "2ecd4857af",
+      "case": "C05",
+      "method": "outline",
+      "details": [
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "flashing",
+          "actual": "flashing",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 9,
+          "actual": 9,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0,
+      "agent_id": "01a250ea-af28-7240-baa5-3df8aee6b7f6",
+      "observed_elapsed_s": 60.163
+    },
+    {
+      "sample": "15e4cd7274",
+      "case": "C05",
+      "method": "montage",
+      "details": [
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "horizontal",
+          "actual": "horizontal",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "flashing",
+          "actual": "flashing",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 9,
+          "actual": 9,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0,
+      "agent_id": "01a250ea-adfe-7603-80a5-9412319b19a5",
+      "observed_elapsed_s": 60.162
+    },
+    {
+      "sample": "e24249879f",
+      "case": "C06",
+      "method": "endpoints",
+      "details": [
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "orbit",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 6,
+      "total": 9,
+      "unknown": 3,
+      "agent_id": "01a250ea-ad18-76a3-af00-83c4add3de75",
+      "observed_elapsed_s": 60.164
+    },
+    {
+      "sample": "192b4ddb7d",
+      "case": "C06",
+      "method": "dense",
+      "details": [
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 8,
+      "total": 9,
+      "unknown": 1,
+      "agent_id": "01a250f0-05fe-78d0-b554-18e1f36687e0",
+      "observed_elapsed_s": 39.287
+    },
+    {
+      "sample": "d3f922bb98",
+      "case": "C06",
+      "method": "sparse",
+      "details": [
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "unknown",
+          "correct": false
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 8,
+      "total": 9,
+      "unknown": 1,
+      "agent_id": "01a250ef-5170-73f3-92b4-ae82b31315c9",
+      "observed_elapsed_s": 46.083
+    },
+    {
+      "sample": "755b153a0b",
+      "case": "C06",
+      "method": "outline",
+      "details": [
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0,
+      "agent_id": "01a250ef-5104-79d0-b868-d9449ec2daf0",
+      "observed_elapsed_s": 46.083
+    },
+    {
+      "sample": "92575daeeb",
+      "case": "C06",
+      "method": "montage",
+      "details": [
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "rabbit",
+          "actual": "rabbit",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "vertical",
+          "actual": "vertical",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "turtle",
+          "actual": "turtle",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "orbit",
+          "actual": "orbit",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "cat",
+          "actual": "cat",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "jump",
+          "actual": "jump",
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "bird",
+          "actual": "bird",
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "stationary",
+          "actual": "stationary",
+          "correct": true
+        },
+        {
+          "question": "islands",
+          "expected": 8,
+          "actual": 8,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0,
+      "agent_id": "01a250ed-1809-77a1-8921-ee8cc41c80a3",
+      "observed_elapsed_s": 45.668
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "sample": "b41d98688a67",
+  "agent_id": "01a25111-d9c8-7c83-804a-897918c01a69",
+  "nickname": "Hypatia the 2nd",
+  "started_ms": 1796656453365,
+  "observed_elapsed_s": 21.944,
+  "raw": "{\"sample\":\"b41d98688a67\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,3,8]}",
+  "parsed": {
+    "sample": "b41d98688a67",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      3,
+      8
+    ]
+  }
+}

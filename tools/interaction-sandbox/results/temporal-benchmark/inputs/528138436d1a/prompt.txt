@@ -1,0 +1,12 @@
+Independent visual judgment of LOCAL synthetic temporal animation. Sample 528138436d1a.
+Use ONLY these two images, no tools/files/code/other images/delegation.
+Image 1 is one randomly selected original screenshot. Image 2 is a 2x2 contact sheet of four original screenshots in chronological reading order (top left, top right, bottom left, bottom right). Times are labeled. Small panels share the same scene coordinates.
+16 samples cover 0..1500ms, with a fixed camera and background. Four colored symbols
+are red/orange-red, blue, green/teal, purple. Temporal copies do not mean extra objects.
+Each colored symbol remains at one location but changes shape twice. Give the three shapes IN TIME ORDER, joined with hyphens, e.g. circle-square-triangle. Shapes come from circle,square,triangle,diamond; each stage has a different shape. Do not infer time order merely from superimposed shapes.
+For each color, kind is its FINAL shape: circle, square, triangle, diamond, or unknown.
+behavior is the requested direction/traversal/order label, or unknown if evidence is
+insufficient. There is no guarantee all labels occur. Guessing is not required.
+Count bottom gold stars in ONE scene, not across contact-sheet panels.
+Return ONLY JSON:
+{"sample":"528138436d1a","objects":{"red":{"kind":"...","behavior":"..."},"blue":{"kind":"...","behavior":"..."},"green":{"kind":"...","behavior":"..."},"purple":{"kind":"...","behavior":"..."}},"background_count":0}

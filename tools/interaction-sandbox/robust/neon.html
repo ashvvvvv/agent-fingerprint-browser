@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Neon</title>
+  <style>
+    html, body { margin: 0; min-height: 100%; background: #03050c; }
+    body { display: grid; place-items: center; min-height: 100vh; }
+    canvas { display: block; width: 800px; height: 400px; max-width: 100%; object-fit: contain; }
+  </style>
+</head>
+<body>
+  <canvas width="800" height="400"></canvas>
+  <script src="common.js"></script>
+  <script>
+    (() => {
+      'use strict';
+
+      // A fixed seed keeps every background independent of the frame index.
+      function randomSource(seed) {
+        return () => {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          return seed / 4294967296;
+        };
+      }
+
+      function haze(x, y, radius, color) {
+        const light = g.createRadialGradient(x, y, 0, x, y, radius);
+        light.addColorStop(0, color);
+        light.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = light;
+        g.fillRect(0, 0, 800, 365);
+      }
+
+      function starfield() {
+        haze(85, 55, 310, 'rgba(35,25,77,0.36)');
+        haze(740, 320, 285, 'rgba(0,45,63,0.30)');
+        const random = randomSource(4127);
+        for (let k = 0; k < 125; k++) {
+          const x = 8 + random() * 784;
+          const y = 8 + random() * 347;
+          const radius = 0.35 + random() * 0.65;
+          g.fillStyle = k % 3 === 0 ? '#253047' : '#18263a';
+          g.beginPath();
+          g.arc(x, y, radius, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+
+      function electronicGrid() {
+        haze(0, 0, 360, 'rgba(0,51,63,0.28)');
+        haze(800, 365, 360, 'rgba(49,17,69,0.28)');
+        g.lineWidth = 1;
+        g.strokeStyle = '#0c1926';
+        g.beginPath();
+        for (let x = 16.5; x < 800; x += 32) {
+          g.moveTo(x, 0);
+          g.lineTo(x, 365);
+        }
+        for (let y = 12.5; y < 365; y += 32) {
+          g.moveTo(0, y);
+          g.lineTo(800, y);
+        }
+        g.stroke();
+        const random = randomSource(8291);
+        for (let k = 0; k < 30; k++) {
+          const x = 16.5 + Math.floor(random() * 25) * 32;
+          const y = 12.5 + Math.floor(random() * 11) * 32;
+          g.fillStyle = k % 2 ? '#17233a' : '#10303a';
+          g.fillRect(x - 1, y - 1, 2, 2);
+        }
+      }
+
+      function darkTexture() {
+        haze(70, 325, 350, 'rgba(37,15,63,0.32)');
+        haze(730, 35, 330, 'rgba(0,39,51,0.27)');
+        const random = randomSource(16381);
+        for (let k = 0; k < 2400; k++) {
+          const x = Math.floor(random() * 800);
+          const y = Math.floor(random() * 365);
+          g.fillStyle = k % 2 ? 'rgba(66,78,103,0.10)' : 'rgba(0,0,0,0.18)';
+          g.fillRect(x, y, 1 + Math.floor(random() * 3), 1);
+        }
+        g.strokeStyle = 'rgba(36,37,61,0.22)';
+        g.lineWidth = 1;
+        g.beginPath();
+        for (let y = 6.5; y < 365; y += 8) {
+          g.moveTo(0, y);
+          g.lineTo(800, y);
+        }
+        g.stroke();
+      }
+
+      window.renderScene = (cfg, index) => {
+        g.save();
+        try {
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.globalAlpha = 1;
+          g.globalCompositeOperation = 'source-over';
+          g.shadowBlur = 0;
+          g.shadowOffsetX = 0;
+          g.shadowOffsetY = 0;
+          g.filter = 'none';
+          g.clearRect(0, 0, 800, 400);
+          g.fillStyle = '#03050c';
+          g.fillRect(0, 0, 800, 400);
+
+          // Scenery ends above the plain, unobstructed counting strip.
+          g.save();
+          g.beginPath();
+          g.rect(0, 0, 800, 365);
+          g.clip();
+          if (cfg.variant === 1) electronicGrid();
+          else if (cfg.variant === 2) darkTexture();
+          else starfield();
+          g.restore();
+
+          Bench.actors(cfg, index, { shared: false });
+          Bench.stars(cfg);
+        } finally {
+          g.restore();
+        }
+      };
+    })();
+  </script>
+</body>
+</html>

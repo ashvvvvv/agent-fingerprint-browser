@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Local animation benchmark</title>
+<style>html,body{margin:0;background:#edf5fb}canvas{display:block}</style>
+<canvas id="scene" width="800" height="400"></canvas>
+<script>
+// Deterministic local animation; no external resources or services.
+const c=document.querySelector('canvas'), g=c.getContext('2d');
+function ellipse(x,y,rx,ry,color,rotation=0){g.fillStyle=color;g.beginPath();g.ellipse(x,y,rx,ry,rotation,0,Math.PI*2);g.fill()}
+function poly(points,color){g.fillStyle=color;g.beginPath();points.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.fill()}
+function island(x,y,w){poly([[x-w/2,y],[x+w/2,y],[x+8,y+32],[x-15,y+27]],'#967656');ellipse(x,y,w/2,10,'#75aa5e');ellipse(x-5,y-3,w*.26,3,'#a7ce87')}
+function animal(kind,x,y,color){
+  g.save();g.translate(x,y);
+  if(kind==='rabbit'){
+    ellipse(0,0,17,12,color);ellipse(11,-12,11,11,color);
+    ellipse(7,-29,4,13,color,-.15);ellipse(18,-29,4,13,color,.15);
+    ellipse(-17,0,5,5,'#fff');ellipse(15,-14,2,2,'#182e43');
+  }else if(kind==='cat'){
+    ellipse(0,0,18,12,color);ellipse(12,-14,12,11,color);
+    poly([[2,-20],[3,-33],[12,-24]],color);poly([[14,-24],[24,-32],[23,-16]],color);
+    g.strokeStyle=color;g.lineWidth=7;g.lineCap='round';g.beginPath();g.moveTo(-15,0);g.quadraticCurveTo(-33,-23,-23,-25);g.stroke();
+    ellipse(10,-15,1.8,2,'#182e43');ellipse(19,-15,1.8,2,'#182e43');
+    g.strokeStyle='#182e43';g.lineWidth=1;g.beginPath();g.moveTo(19,-10);g.lineTo(29,-13);g.moveTo(19,-8);g.lineTo(29,-6);g.stroke();
+  }else if(kind==='bird'){
+    ellipse(0,0,19,13,color);ellipse(13,-12,11,11,color);
+    poly([[22,-14],[34,-9],[23,-6]],'#e8ad26');poly([[-14,-3],[-31,-14],[-25,4]],color);
+    ellipse(-3,0,11,6,'#f6e2c9',-.15);ellipse(16,-14,2,2,'#182e43');
+    g.strokeStyle='#b58024';g.lineWidth=2;g.beginPath();g.moveTo(-5,10);g.lineTo(-5,18);g.moveTo(7,10);g.lineTo(7,18);g.stroke();
+  }else if(kind==='turtle'){
+    ellipse(-12,10,6,5,color);ellipse(12,10,6,5,color);ellipse(23,1,9,8,color);ellipse(0,0,22,15,color);
+    g.strokeStyle='#eff5de';g.lineWidth=2;g.beginPath();g.ellipse(0,0,12,9,0,0,Math.PI*2);g.moveTo(-20,0);g.lineTo(20,0);g.moveTo(0,-14);g.lineTo(0,14);g.stroke();ellipse(27,-1,1.8,1.8,'#182e43');
+  }
+  g.restore();
+}
+window.renderScene=(cfg,index)=>{
+  const bg=g.createLinearGradient(0,0,0,400);bg.addColorStop(0,'#deeff9');bg.addColorStop(1,'#f1f7fa');g.fillStyle=bg;g.fillRect(0,0,800,400);
+  for(const [x,y] of [[90,24],[410,22],[730,220]]){ellipse(x,y,18,10,'#fff');ellipse(x+18,y-5,21,13,'#fff');ellipse(x+39,y,16,9,'#fff')}
+  cfg.objects.forEach((o,j)=>{
+    const ox=(j%2)*400,oy=Math.floor(j/2)*200;
+    const places=o.islands===3?[65,200,335]:[85,315];places.forEach(x=>island(ox+x,oy+158,68));
+  });
+  cfg.objects.forEach((o,j)=>{
+    const ox=(j%2)*400,oy=Math.floor(j/2)*200,p=index/15;let x=200,y=117;
+    if(o.behavior==='flashing'&&!o.visible_frames.includes(index))return;
+    if(o.behavior==='horizontal'){x=68+264*(o.reverse?1-p:p);y=110}
+    if(o.behavior==='vertical'){x=200;y=70+72*(o.reverse?1-p:p)}
+    if(o.behavior==='jump'){x=68+264*(o.reverse?1-p:p);y=137-66*Math.sin(p*Math.PI)}
+    if(o.behavior==='orbit'){const a=(o.reverse?-1:1)*p*Math.PI*2+o.phase;x=200+100*Math.cos(a);y=111+37*Math.sin(a)}
+    animal(o.kind,ox+x,oy+y,o.hex);
+  });
+};
+</script>

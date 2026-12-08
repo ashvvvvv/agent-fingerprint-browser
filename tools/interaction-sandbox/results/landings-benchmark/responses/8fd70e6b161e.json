@@ -1,0 +1,17 @@
+{
+  "sample": "8fd70e6b161e",
+  "agent_id": "01a25113-6361-7f13-81ce-03dab3cc8a0b",
+  "nickname": "Mencius the 2nd",
+  "started_ms": 1796656554838,
+  "observed_elapsed_s": 22.484,
+  "raw": "{\"sample\":\"8fd70e6b161e\",\"highest_animal\":\"blue\",\"unvisited_islands\":[2,4,6]}",
+  "parsed": {
+    "sample": "8fd70e6b161e",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      2,
+      4,
+      6
+    ]
+  }
+}

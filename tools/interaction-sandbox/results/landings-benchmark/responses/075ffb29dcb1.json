@@ -1,0 +1,16 @@
+{
+  "sample": "075ffb29dcb1",
+  "agent_id": "01a25115-4631-79f0-b192-ac5b0b422f3f",
+  "nickname": "Rawls the 3rd",
+  "started_ms": 1796656678063,
+  "observed_elapsed_s": 19.19,
+  "raw": "{\"sample\":\"075ffb29dcb1\",\"highest_animal\":\"purple\",\"unvisited_islands\":[3,4]}",
+  "parsed": {
+    "sample": "075ffb29dcb1",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      3,
+      4
+    ]
+  }
+}

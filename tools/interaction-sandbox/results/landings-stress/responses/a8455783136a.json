@@ -1,0 +1,16 @@
+{
+  "sample": "a8455783136a",
+  "agent_id": "01a25123-b5ac-7431-a5a0-ea29e21a0bec",
+  "nickname": "Darwin the 3rd",
+  "started_ms": 1796657624486,
+  "observed_elapsed_s": 31.04,
+  "raw": "{\"sample\":\"a8455783136a\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,3]}",
+  "parsed": {
+    "sample": "a8455783136a",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      3
+    ]
+  }
+}

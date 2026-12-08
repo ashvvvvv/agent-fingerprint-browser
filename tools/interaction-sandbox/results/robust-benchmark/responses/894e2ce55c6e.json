@@ -1,0 +1,30 @@
+{
+  "sample": "894e2ce55c6e",
+  "agent_id": "01a250fd-69be-7df1-a9b8-9523321a6c45",
+  "nickname": "Lovelace the 2nd",
+  "started_ms": 1796655114679,
+  "observed_elapsed_s": 11.121,
+  "raw": "{\"sample\":\"894e2ce55c6e\",\"objects\":{\"red\":{\"kind\":\"turtle\",\"behavior\":\"stationary\"},\"blue\":{\"kind\":\"bird\",\"behavior\":\"vertical\"},\"green\":{\"kind\":\"cat\",\"behavior\":\"horizontal\"},\"purple\":{\"kind\":\"rabbit\",\"behavior\":\"flashing\"}},\"background_count\":9}",
+  "parsed": {
+    "sample": "894e2ce55c6e",
+    "objects": {
+      "red": {
+        "kind": "turtle",
+        "behavior": "stationary"
+      },
+      "blue": {
+        "kind": "bird",
+        "behavior": "vertical"
+      },
+      "green": {
+        "kind": "cat",
+        "behavior": "horizontal"
+      },
+      "purple": {
+        "kind": "rabbit",
+        "behavior": "flashing"
+      }
+    },
+    "background_count": 9
+  }
+}

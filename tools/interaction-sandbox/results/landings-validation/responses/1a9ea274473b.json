@@ -1,0 +1,17 @@
+{
+  "sample": "1a9ea274473b",
+  "agent_id": "01a25117-2f10-7631-b344-3eb1e4a4ecb2",
+  "nickname": "Sagan the 3rd",
+  "started_ms": 1796656803591,
+  "observed_elapsed_s": 22.576,
+  "raw": "{\"sample\":\"1a9ea274473b\",\"highest_animal\":\"green\",\"unvisited_islands\":[2,5,7]}",
+  "parsed": {
+    "sample": "1a9ea274473b",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      2,
+      5,
+      7
+    ]
+  }
+}

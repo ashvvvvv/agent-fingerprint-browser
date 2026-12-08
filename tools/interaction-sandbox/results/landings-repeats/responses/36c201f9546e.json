@@ -1,0 +1,17 @@
+{
+  "sample": "36c201f9546e",
+  "agent_id": "01a2512c-301c-7d50-af98-4cd665991bfc",
+  "nickname": "Ampere the 4th",
+  "started_ms": 1796658180118,
+  "observed_elapsed_s": 9.977,
+  "raw": "{\"sample\":\"36c201f9546e\",\"highest_animal\":\"blue\",\"unvisited_islands\":[2,4,7]}",
+  "parsed": {
+    "sample": "36c201f9546e",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      2,
+      4,
+      7
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "sample": "2d6bd367e132",
+  "agent_id": "01a25114-3ed7-7c40-abae-24892f0ba8f0",
+  "nickname": "Bernoulli the 2nd",
+  "started_ms": 1796656611011,
+  "observed_elapsed_s": 8.562,
+  "raw": "{\"sample\":\"2d6bd367e132\",\"highest_animal\":\"unknown\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "2d6bd367e132",
+    "highest_animal": "unknown",
+    "unvisited_islands": "unknown"
+  }
+}

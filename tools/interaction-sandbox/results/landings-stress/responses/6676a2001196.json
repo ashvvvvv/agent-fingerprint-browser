@@ -1,0 +1,16 @@
+{
+  "sample": "6676a2001196",
+  "agent_id": "01a25124-30a8-7041-8153-40deffe0f3b4",
+  "nickname": "Chandrasekhar the 3rd",
+  "started_ms": 1796657655753,
+  "observed_elapsed_s": 33.372,
+  "raw": "{\"sample\":\"6676a2001196\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,3]}",
+  "parsed": {
+    "sample": "6676a2001196",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      3
+    ]
+  }
+}

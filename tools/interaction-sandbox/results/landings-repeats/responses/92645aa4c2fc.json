@@ -1,0 +1,17 @@
+{
+  "sample": "92645aa4c2fc",
+  "agent_id": "01a2512b-57cc-7b40-bc1b-351b63ab3039",
+  "nickname": "Schrodinger the 4th",
+  "started_ms": 1796658124740,
+  "observed_elapsed_s": 12.194,
+  "raw": "{\"sample\":\"92645aa4c2fc\",\"highest_animal\":\"blue\",\"unvisited_islands\":[2,4,7]}",
+  "parsed": {
+    "sample": "92645aa4c2fc",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      2,
+      4,
+      7
+    ]
+  }
+}

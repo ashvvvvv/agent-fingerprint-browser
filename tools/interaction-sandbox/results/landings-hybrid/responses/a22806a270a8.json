@@ -1,0 +1,17 @@
+{
+  "sample": "a22806a270a8",
+  "agent_id": "01a2512f-9222-7c92-b682-d6b3aec62c6f",
+  "nickname": "Copernicus the 4th",
+  "started_ms": 1796658401820,
+  "observed_elapsed_s": 11.981,
+  "raw": "{\"sample\":\"a22806a270a8\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "a22806a270a8",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

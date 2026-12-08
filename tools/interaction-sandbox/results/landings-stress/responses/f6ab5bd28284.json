@@ -1,0 +1,17 @@
+{
+  "sample": "f6ab5bd28284",
+  "agent_id": "01a25124-cdb7-7dc2-9be9-7f53ef333390",
+  "nickname": "Newton the 4th",
+  "started_ms": 1796657696177,
+  "observed_elapsed_s": 21.813,
+  "raw": "{\"sample\":\"f6ab5bd28284\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,5,6]}",
+  "parsed": {
+    "sample": "f6ab5bd28284",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      5,
+      6
+    ]
+  }
+}

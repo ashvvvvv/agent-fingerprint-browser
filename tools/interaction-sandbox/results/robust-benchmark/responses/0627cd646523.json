@@ -1,0 +1,30 @@
+{
+  "sample": "0627cd646523",
+  "agent_id": "01a250fe-250e-7cb0-b761-4c9a53bb0baf",
+  "nickname": "Dewey the 2nd",
+  "started_ms": 1796655162632,
+  "observed_elapsed_s": 10.87,
+  "raw": "{\"sample\":\"0627cd646523\",\"objects\":{\"red\":{\"kind\":\"cat\",\"behavior\":\"horizontal\"},\"blue\":{\"kind\":\"unknown\",\"behavior\":\"unknown\"},\"green\":{\"kind\":\"bird\",\"behavior\":\"vertical\"},\"purple\":{\"kind\":\"turtle\",\"behavior\":\"stationary\"}},\"background_count\":8}",
+  "parsed": {
+    "sample": "0627cd646523",
+    "objects": {
+      "red": {
+        "kind": "cat",
+        "behavior": "horizontal"
+      },
+      "blue": {
+        "kind": "unknown",
+        "behavior": "unknown"
+      },
+      "green": {
+        "kind": "bird",
+        "behavior": "vertical"
+      },
+      "purple": {
+        "kind": "turtle",
+        "behavior": "stationary"
+      }
+    },
+    "background_count": 8
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "sample": "1e671fa4a055",
+  "agent_id": "01a25118-d56c-75a2-9fd0-658fb71ca9f5",
+  "nickname": "Hilbert the 3rd",
+  "started_ms": 1796656911710,
+  "observed_elapsed_s": 17.699,
+  "raw": "{\"sample\":\"1e671fa4a055\",\"highest_animal\":\"blue\",\"unvisited_islands\":[4,9]}",
+  "parsed": {
+    "sample": "1e671fa4a055",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      4,
+      9
+    ]
+  }
+}

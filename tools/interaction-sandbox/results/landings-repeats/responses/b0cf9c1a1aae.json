@@ -1,0 +1,17 @@
+{
+  "sample": "b0cf9c1a1aae",
+  "agent_id": "01a2512b-d27a-7300-b3dd-ade8a711192b",
+  "nickname": "Tesla the 4th",
+  "started_ms": 1796658156146,
+  "observed_elapsed_s": 11.201,
+  "raw": "{\"sample\":\"b0cf9c1a1aae\",\"highest_animal\":\"green\",\"unvisited_islands\":[3,5,6]}",
+  "parsed": {
+    "sample": "b0cf9c1a1aae",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      3,
+      5,
+      6
+    ]
+  }
+}

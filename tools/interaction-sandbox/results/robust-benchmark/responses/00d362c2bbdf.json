@@ -1,0 +1,30 @@
+{
+  "sample": "00d362c2bbdf",
+  "agent_id": "01a250fe-4ef7-74f2-9101-7d7c21930aee",
+  "nickname": "Locke the 2nd",
+  "started_ms": 1796655173357,
+  "observed_elapsed_s": 10.956,
+  "raw": "{\"sample\":\"00d362c2bbdf\",\"objects\":{\"red\":{\"kind\":\"rabbit\",\"behavior\":\"unknown\"},\"blue\":{\"kind\":\"cat\",\"behavior\":\"vertical\"},\"green\":{\"kind\":\"bird\",\"behavior\":\"horizontal\"},\"purple\":{\"kind\":\"turtle\",\"behavior\":\"unknown\"}},\"background_count\":9}",
+  "parsed": {
+    "sample": "00d362c2bbdf",
+    "objects": {
+      "red": {
+        "kind": "rabbit",
+        "behavior": "unknown"
+      },
+      "blue": {
+        "kind": "cat",
+        "behavior": "vertical"
+      },
+      "green": {
+        "kind": "bird",
+        "behavior": "horizontal"
+      },
+      "purple": {
+        "kind": "turtle",
+        "behavior": "unknown"
+      }
+    },
+    "background_count": 9
+  }
+}

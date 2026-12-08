@@ -1,0 +1,977 @@
+{
+  "version": 1,
+  "base_directory": "tools\\interaction-sandbox\\results\\landings-stress",
+  "base_manifest_sha256": "c35114b9f2ebf57610d220482740b283703024674b0c276c1a00cecea131e091",
+  "methods": [
+    "adaptive_outline",
+    "max_contrast",
+    "segmented_dense",
+    "sensitive_outline",
+    "registered_outline"
+  ],
+  "extra_repetitions": 2,
+  "underlying_scenes": 6,
+  "stimuli": [
+    {
+      "sample": "5d4f2e4aa659",
+      "source_sample": "feb2e57ff60b",
+      "repeat": 2,
+      "case": "small-1",
+      "family": "small",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\feb2e57ff60b\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\feb2e57ff60b\\b.png",
+      "hashes": {
+        "a.png": "08b87f7d44507f2b687ebf839783d994d7241a91ba2207d72e962bab8a710be2",
+        "b.png": "1c3597bc1b55893a3a6113ff67bba330b420b5afb1516cb009ef9b4098e97756"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\5d4f2e4aa659.txt",
+      "prompt_sha256": "adaf31a31dee32da102896015d4183cd77e78a5c214d4f3a1e688ad753b3e52b"
+    },
+    {
+      "sample": "346cb65e3a24",
+      "source_sample": "feb2e57ff60b",
+      "repeat": 3,
+      "case": "small-1",
+      "family": "small",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\feb2e57ff60b\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\feb2e57ff60b\\b.png",
+      "hashes": {
+        "a.png": "08b87f7d44507f2b687ebf839783d994d7241a91ba2207d72e962bab8a710be2",
+        "b.png": "1c3597bc1b55893a3a6113ff67bba330b420b5afb1516cb009ef9b4098e97756"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\346cb65e3a24.txt",
+      "prompt_sha256": "d6f539ce861a40a7276a58dc30d60ddad36f7a48ccba084c7c65d65324717f77"
+    },
+    {
+      "sample": "82eae65cfc17",
+      "source_sample": "3b2e5954a3aa",
+      "repeat": 2,
+      "case": "small-1",
+      "family": "small",
+      "method": "max_contrast",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\3b2e5954a3aa\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\3b2e5954a3aa\\b.png",
+      "hashes": {
+        "a.png": "08b87f7d44507f2b687ebf839783d994d7241a91ba2207d72e962bab8a710be2",
+        "b.png": "b9937c3804b34e087d64c41ece13ba9ac0ce94c8b8af82b91bad6b15e589d639"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\82eae65cfc17.txt",
+      "prompt_sha256": "26583f902f9bae9e7ddef8541305ce93a1cfcc7468b2a98833244eca52bfac14"
+    },
+    {
+      "sample": "92645aa4c2fc",
+      "source_sample": "3b2e5954a3aa",
+      "repeat": 3,
+      "case": "small-1",
+      "family": "small",
+      "method": "max_contrast",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\3b2e5954a3aa\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\3b2e5954a3aa\\b.png",
+      "hashes": {
+        "a.png": "08b87f7d44507f2b687ebf839783d994d7241a91ba2207d72e962bab8a710be2",
+        "b.png": "b9937c3804b34e087d64c41ece13ba9ac0ce94c8b8af82b91bad6b15e589d639"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\92645aa4c2fc.txt",
+      "prompt_sha256": "a1505b0c6a203bbf49de64631dc4bfa538c56884684e0b598f03019b0f2a11a2"
+    },
+    {
+      "sample": "927ef76b38ee",
+      "source_sample": "e444f6c76021",
+      "repeat": 2,
+      "case": "small-1",
+      "family": "small",
+      "method": "segmented_dense",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e444f6c76021\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e444f6c76021\\b.png",
+      "hashes": {
+        "a.png": "08b87f7d44507f2b687ebf839783d994d7241a91ba2207d72e962bab8a710be2",
+        "b.png": "33ea6efc5066941de156c27f9817aeb18fa9fbb072038f8bd4f9288f263a4c09"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\927ef76b38ee.txt",
+      "prompt_sha256": "5688933c6e568c234bd87a2b03129fa56aca7aaf0f934eb6fb983fca8c1df3a3"
+    },
+    {
+      "sample": "cf01dc71dc78",
+      "source_sample": "e444f6c76021",
+      "repeat": 3,
+      "case": "small-1",
+      "family": "small",
+      "method": "segmented_dense",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e444f6c76021\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e444f6c76021\\b.png",
+      "hashes": {
+        "a.png": "08b87f7d44507f2b687ebf839783d994d7241a91ba2207d72e962bab8a710be2",
+        "b.png": "33ea6efc5066941de156c27f9817aeb18fa9fbb072038f8bd4f9288f263a4c09"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\cf01dc71dc78.txt",
+      "prompt_sha256": "c5ffbe773169a51ef784b46b6081b7cac0ee657654b3638291cbf56df12f0486"
+    },
+    {
+      "sample": "8379a14dad64",
+      "source_sample": "f6669a15170c",
+      "repeat": 2,
+      "case": "small-1",
+      "family": "small",
+      "method": "sensitive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\f6669a15170c\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\f6669a15170c\\b.png",
+      "hashes": {
+        "a.png": "08b87f7d44507f2b687ebf839783d994d7241a91ba2207d72e962bab8a710be2",
+        "b.png": "616adf9dd2e83a20108a518006f23461fff84c0dcaf2768ebc7d27d198a522da"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\8379a14dad64.txt",
+      "prompt_sha256": "04a0199863c0e9399f107ae70c2f17af84d3f5313bef5290d30049d921b8fc7d"
+    },
+    {
+      "sample": "9694ce65c61e",
+      "source_sample": "f6669a15170c",
+      "repeat": 3,
+      "case": "small-1",
+      "family": "small",
+      "method": "sensitive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\f6669a15170c\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\f6669a15170c\\b.png",
+      "hashes": {
+        "a.png": "08b87f7d44507f2b687ebf839783d994d7241a91ba2207d72e962bab8a710be2",
+        "b.png": "616adf9dd2e83a20108a518006f23461fff84c0dcaf2768ebc7d27d198a522da"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\9694ce65c61e.txt",
+      "prompt_sha256": "2f7956624e5b64493121db1fc61896088d2cf611ab567c841690661951f46dda"
+    },
+    {
+      "sample": "2685f701e553",
+      "source_sample": "e299bed6a253",
+      "repeat": 2,
+      "case": "small-2",
+      "family": "small",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e299bed6a253\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e299bed6a253\\b.png",
+      "hashes": {
+        "a.png": "8588afde2e607b00a4d307b58c94d97daed3fa9e97b3715830b9e206399a0d37",
+        "b.png": "cdfa8f63c288539d330474044c24220aacd41ba0fe7731347cd13521ca5727f0"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\2685f701e553.txt",
+      "prompt_sha256": "885d820ca19d80e3a5fbee51a4351efa60d9fbdeb6149939e8311c4428206cf7"
+    },
+    {
+      "sample": "71a484a37b1d",
+      "source_sample": "e299bed6a253",
+      "repeat": 3,
+      "case": "small-2",
+      "family": "small",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e299bed6a253\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e299bed6a253\\b.png",
+      "hashes": {
+        "a.png": "8588afde2e607b00a4d307b58c94d97daed3fa9e97b3715830b9e206399a0d37",
+        "b.png": "cdfa8f63c288539d330474044c24220aacd41ba0fe7731347cd13521ca5727f0"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\71a484a37b1d.txt",
+      "prompt_sha256": "7df8de78eddf027f6c22f03453ae98dd6a54f6a92c787ebe162a909f6d94f0a5"
+    },
+    {
+      "sample": "538eefb90360",
+      "source_sample": "922bd4074f86",
+      "repeat": 2,
+      "case": "small-2",
+      "family": "small",
+      "method": "max_contrast",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\922bd4074f86\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\922bd4074f86\\b.png",
+      "hashes": {
+        "a.png": "8588afde2e607b00a4d307b58c94d97daed3fa9e97b3715830b9e206399a0d37",
+        "b.png": "1817b68177c175f4c335a31f3290a9155fbd80ae114e4156fa513ca9e465bbfd"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\538eefb90360.txt",
+      "prompt_sha256": "453b2b944099234f3c313f1a481fe41366fe98a1a94914772cf413142432d6ee"
+    },
+    {
+      "sample": "b4b98716ec72",
+      "source_sample": "922bd4074f86",
+      "repeat": 3,
+      "case": "small-2",
+      "family": "small",
+      "method": "max_contrast",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\922bd4074f86\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\922bd4074f86\\b.png",
+      "hashes": {
+        "a.png": "8588afde2e607b00a4d307b58c94d97daed3fa9e97b3715830b9e206399a0d37",
+        "b.png": "1817b68177c175f4c335a31f3290a9155fbd80ae114e4156fa513ca9e465bbfd"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\b4b98716ec72.txt",
+      "prompt_sha256": "d39a3b60bbb011159ecf2d37c917e5f0b8d1390095681d87fd596f3e84c3e078"
+    },
+    {
+      "sample": "09bea3e0749e",
+      "source_sample": "71b84bf9ee77",
+      "repeat": 2,
+      "case": "small-2",
+      "family": "small",
+      "method": "segmented_dense",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\71b84bf9ee77\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\71b84bf9ee77\\b.png",
+      "hashes": {
+        "a.png": "8588afde2e607b00a4d307b58c94d97daed3fa9e97b3715830b9e206399a0d37",
+        "b.png": "d53167e90b465ead8716ee90059c2d41030d259e3ecdcccb620777c3b79531d6"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\09bea3e0749e.txt",
+      "prompt_sha256": "982aee1a4d118cf992a925e066256edf5b69a99bde534a18ee007ee277c22e95"
+    },
+    {
+      "sample": "69545b637311",
+      "source_sample": "71b84bf9ee77",
+      "repeat": 3,
+      "case": "small-2",
+      "family": "small",
+      "method": "segmented_dense",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\71b84bf9ee77\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\71b84bf9ee77\\b.png",
+      "hashes": {
+        "a.png": "8588afde2e607b00a4d307b58c94d97daed3fa9e97b3715830b9e206399a0d37",
+        "b.png": "d53167e90b465ead8716ee90059c2d41030d259e3ecdcccb620777c3b79531d6"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\69545b637311.txt",
+      "prompt_sha256": "f01835394c09ad71d9de37d7773f3d0aa40648c12a969befc72bbad5e11c5a47"
+    },
+    {
+      "sample": "b48288903c8d",
+      "source_sample": "20c8dd0b8200",
+      "repeat": 2,
+      "case": "small-2",
+      "family": "small",
+      "method": "sensitive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\20c8dd0b8200\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\20c8dd0b8200\\b.png",
+      "hashes": {
+        "a.png": "8588afde2e607b00a4d307b58c94d97daed3fa9e97b3715830b9e206399a0d37",
+        "b.png": "88f14e8149eda9f7dd2c96f6370794eda41f3afad42b86c8bd9f6f97e7ddaa0c"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\b48288903c8d.txt",
+      "prompt_sha256": "de362b2c73684cd1f9bb2f0259de8fe66bad90efb554ffee01d4f95513ded0ad"
+    },
+    {
+      "sample": "bcac153d22cb",
+      "source_sample": "20c8dd0b8200",
+      "repeat": 3,
+      "case": "small-2",
+      "family": "small",
+      "method": "sensitive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\20c8dd0b8200\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\20c8dd0b8200\\b.png",
+      "hashes": {
+        "a.png": "8588afde2e607b00a4d307b58c94d97daed3fa9e97b3715830b9e206399a0d37",
+        "b.png": "88f14e8149eda9f7dd2c96f6370794eda41f3afad42b86c8bd9f6f97e7ddaa0c"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\bcac153d22cb.txt",
+      "prompt_sha256": "c70d52fe66bcc88675346f5948d6a52fafe68d9c6f4fad7a20e68bf748a8dd2d"
+    },
+    {
+      "sample": "673634884d28",
+      "source_sample": "74e239310611",
+      "repeat": 2,
+      "case": "low_contrast-1",
+      "family": "low_contrast",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\74e239310611\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\74e239310611\\b.png",
+      "hashes": {
+        "a.png": "2d5a88d2d350a1149504a7b2195ab85396178c383645f1419aadc3907de12c6d",
+        "b.png": "419078210b98b141596225e9d1b54c9c41c5ad635b2517bbaae29fa4c44769a5"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\673634884d28.txt",
+      "prompt_sha256": "13d620bf1b4d99d91573c6e3940acc8dc105736fb96fac7dd50a4e62972641a9"
+    },
+    {
+      "sample": "8e451d71a4c0",
+      "source_sample": "74e239310611",
+      "repeat": 3,
+      "case": "low_contrast-1",
+      "family": "low_contrast",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\74e239310611\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\74e239310611\\b.png",
+      "hashes": {
+        "a.png": "2d5a88d2d350a1149504a7b2195ab85396178c383645f1419aadc3907de12c6d",
+        "b.png": "419078210b98b141596225e9d1b54c9c41c5ad635b2517bbaae29fa4c44769a5"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\8e451d71a4c0.txt",
+      "prompt_sha256": "d49fd217931922b4359c72e55777489a5051a947e541a159a6a36b240bf88a91"
+    },
+    {
+      "sample": "daea986511de",
+      "source_sample": "ca0e6ac35800",
+      "repeat": 2,
+      "case": "low_contrast-1",
+      "family": "low_contrast",
+      "method": "max_contrast",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ca0e6ac35800\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ca0e6ac35800\\b.png",
+      "hashes": {
+        "a.png": "2d5a88d2d350a1149504a7b2195ab85396178c383645f1419aadc3907de12c6d",
+        "b.png": "33cdf0f750732d695cd4b600c6cab43a85f66706c510479376004267e55e10d9"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\daea986511de.txt",
+      "prompt_sha256": "500de72fd6ef39a46cd5298506d9aaae7a8509d908c3812870b81e07735003db"
+    },
+    {
+      "sample": "97b6fefedb6a",
+      "source_sample": "ca0e6ac35800",
+      "repeat": 3,
+      "case": "low_contrast-1",
+      "family": "low_contrast",
+      "method": "max_contrast",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ca0e6ac35800\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ca0e6ac35800\\b.png",
+      "hashes": {
+        "a.png": "2d5a88d2d350a1149504a7b2195ab85396178c383645f1419aadc3907de12c6d",
+        "b.png": "33cdf0f750732d695cd4b600c6cab43a85f66706c510479376004267e55e10d9"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\97b6fefedb6a.txt",
+      "prompt_sha256": "0c7856864ed7a4ac2a12e340f5ef47b154fe38a7071847357219efcc7e9d8a85"
+    },
+    {
+      "sample": "7582d9bbb679",
+      "source_sample": "2e364928692a",
+      "repeat": 2,
+      "case": "low_contrast-1",
+      "family": "low_contrast",
+      "method": "segmented_dense",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\2e364928692a\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\2e364928692a\\b.png",
+      "hashes": {
+        "a.png": "2d5a88d2d350a1149504a7b2195ab85396178c383645f1419aadc3907de12c6d",
+        "b.png": "913d1c6bc5da8fbe867ca0abd833abe4bacf94579caf08b81d0de2af8440a9e5"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\7582d9bbb679.txt",
+      "prompt_sha256": "c8ebc1b67c2f30577d0e85870c22230c0de4607879de32bbf682bf29d78a8a79"
+    },
+    {
+      "sample": "384f8b8a9dc0",
+      "source_sample": "2e364928692a",
+      "repeat": 3,
+      "case": "low_contrast-1",
+      "family": "low_contrast",
+      "method": "segmented_dense",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\2e364928692a\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\2e364928692a\\b.png",
+      "hashes": {
+        "a.png": "2d5a88d2d350a1149504a7b2195ab85396178c383645f1419aadc3907de12c6d",
+        "b.png": "913d1c6bc5da8fbe867ca0abd833abe4bacf94579caf08b81d0de2af8440a9e5"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\384f8b8a9dc0.txt",
+      "prompt_sha256": "d4bd4dc78684a13dd3c70a417200740dafaa7b4c7ff11a59cd8907484a754f46"
+    },
+    {
+      "sample": "7a3478294152",
+      "source_sample": "be575fb19caf",
+      "repeat": 2,
+      "case": "low_contrast-1",
+      "family": "low_contrast",
+      "method": "sensitive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\be575fb19caf\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\be575fb19caf\\b.png",
+      "hashes": {
+        "a.png": "2d5a88d2d350a1149504a7b2195ab85396178c383645f1419aadc3907de12c6d",
+        "b.png": "0f07a76f90e2fd412f742ca98585e82b5e228f5817e0f2bbc2d973d75525b8c1"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\7a3478294152.txt",
+      "prompt_sha256": "e362b2d23ebec79c98bdb4af9fe8a31c383c577dbfae0bc8b65f757e48be6485"
+    },
+    {
+      "sample": "665dedc0fbd6",
+      "source_sample": "be575fb19caf",
+      "repeat": 3,
+      "case": "low_contrast-1",
+      "family": "low_contrast",
+      "method": "sensitive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\be575fb19caf\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\be575fb19caf\\b.png",
+      "hashes": {
+        "a.png": "2d5a88d2d350a1149504a7b2195ab85396178c383645f1419aadc3907de12c6d",
+        "b.png": "0f07a76f90e2fd412f742ca98585e82b5e228f5817e0f2bbc2d973d75525b8c1"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\665dedc0fbd6.txt",
+      "prompt_sha256": "960c710ca099405b1e809c2a1871822957c8d77e616057c0501eceba4a9f414a"
+    },
+    {
+      "sample": "ad3aa67c9144",
+      "source_sample": "d6c640e47093",
+      "repeat": 2,
+      "case": "low_contrast-2",
+      "family": "low_contrast",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\d6c640e47093\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\d6c640e47093\\b.png",
+      "hashes": {
+        "a.png": "5f9fb5a994548837d615e2e5bc7f2dec38421316316f2b8553b69250b4c914d0",
+        "b.png": "8dd83584baef17093e2d4cc6de4d57a38a2c84de0b485feedf86b25efb57a7dd"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\ad3aa67c9144.txt",
+      "prompt_sha256": "3310428b3005c58ceb8e31d477cb72ed38647def5fbc5a55244ae177ba3ff274"
+    },
+    {
+      "sample": "a9deca78843c",
+      "source_sample": "d6c640e47093",
+      "repeat": 3,
+      "case": "low_contrast-2",
+      "family": "low_contrast",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\d6c640e47093\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\d6c640e47093\\b.png",
+      "hashes": {
+        "a.png": "5f9fb5a994548837d615e2e5bc7f2dec38421316316f2b8553b69250b4c914d0",
+        "b.png": "8dd83584baef17093e2d4cc6de4d57a38a2c84de0b485feedf86b25efb57a7dd"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\a9deca78843c.txt",
+      "prompt_sha256": "0881c9084a32fb1b2d90b382df8d3146b945c2c0d1d6c027a51828f799d1ae65"
+    },
+    {
+      "sample": "0d4847825b68",
+      "source_sample": "84e1d9b9a86c",
+      "repeat": 2,
+      "case": "low_contrast-2",
+      "family": "low_contrast",
+      "method": "max_contrast",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\84e1d9b9a86c\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\84e1d9b9a86c\\b.png",
+      "hashes": {
+        "a.png": "5f9fb5a994548837d615e2e5bc7f2dec38421316316f2b8553b69250b4c914d0",
+        "b.png": "aff58a0e7632ebfbfdd1d25fa17b73b377f9840f0589b17991efd0d228db30f0"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\0d4847825b68.txt",
+      "prompt_sha256": "b745accf24bb1f9eb5234692f9f8eeb42b2d8f7d6ec2b8dae3b081ca2f6dffac"
+    },
+    {
+      "sample": "b9f37790805b",
+      "source_sample": "84e1d9b9a86c",
+      "repeat": 3,
+      "case": "low_contrast-2",
+      "family": "low_contrast",
+      "method": "max_contrast",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\84e1d9b9a86c\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\84e1d9b9a86c\\b.png",
+      "hashes": {
+        "a.png": "5f9fb5a994548837d615e2e5bc7f2dec38421316316f2b8553b69250b4c914d0",
+        "b.png": "aff58a0e7632ebfbfdd1d25fa17b73b377f9840f0589b17991efd0d228db30f0"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\b9f37790805b.txt",
+      "prompt_sha256": "0974ebfb6a3c5e9f35d54508b07bc84c358a9357a027cf57b1f589c2d484f081"
+    },
+    {
+      "sample": "b7e5e261bf66",
+      "source_sample": "41c1079caf3a",
+      "repeat": 2,
+      "case": "low_contrast-2",
+      "family": "low_contrast",
+      "method": "segmented_dense",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\41c1079caf3a\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\41c1079caf3a\\b.png",
+      "hashes": {
+        "a.png": "5f9fb5a994548837d615e2e5bc7f2dec38421316316f2b8553b69250b4c914d0",
+        "b.png": "2c49def3ac7bf4dbe19c67a8a614df9fb35231030b92923fb136ba47497a9f40"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\b7e5e261bf66.txt",
+      "prompt_sha256": "514c9365ae5f4fe3ac651b13526c2ea15fd1c9065ffb7ee25c040bf3736d197e"
+    },
+    {
+      "sample": "f872a5bc124a",
+      "source_sample": "41c1079caf3a",
+      "repeat": 3,
+      "case": "low_contrast-2",
+      "family": "low_contrast",
+      "method": "segmented_dense",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\41c1079caf3a\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\41c1079caf3a\\b.png",
+      "hashes": {
+        "a.png": "5f9fb5a994548837d615e2e5bc7f2dec38421316316f2b8553b69250b4c914d0",
+        "b.png": "2c49def3ac7bf4dbe19c67a8a614df9fb35231030b92923fb136ba47497a9f40"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\f872a5bc124a.txt",
+      "prompt_sha256": "41593b7ed4c5ebbe755063d3bba481767c7083f4ac65d6e41b29ea7762e7b763"
+    },
+    {
+      "sample": "3c3ece4a6b2b",
+      "source_sample": "e04b0062cadb",
+      "repeat": 2,
+      "case": "low_contrast-2",
+      "family": "low_contrast",
+      "method": "sensitive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e04b0062cadb\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e04b0062cadb\\b.png",
+      "hashes": {
+        "a.png": "5f9fb5a994548837d615e2e5bc7f2dec38421316316f2b8553b69250b4c914d0",
+        "b.png": "a7cc7d52de357d26825576a47ec63970471e7c5c18a44463f9103d31a9e0b0d8"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\3c3ece4a6b2b.txt",
+      "prompt_sha256": "8bb36890976aff6416b6dc3cad13c8f090bb41969897e70a80948ab4b0d30870"
+    },
+    {
+      "sample": "3195ff94a82c",
+      "source_sample": "e04b0062cadb",
+      "repeat": 3,
+      "case": "low_contrast-2",
+      "family": "low_contrast",
+      "method": "sensitive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e04b0062cadb\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e04b0062cadb\\b.png",
+      "hashes": {
+        "a.png": "5f9fb5a994548837d615e2e5bc7f2dec38421316316f2b8553b69250b4c914d0",
+        "b.png": "a7cc7d52de357d26825576a47ec63970471e7c5c18a44463f9103d31a9e0b0d8"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\3195ff94a82c.txt",
+      "prompt_sha256": "c3921504e286538928b2449a256e22dbbcf49c798048f7a5ea34d997098fe4cf"
+    },
+    {
+      "sample": "b81cca5b8672",
+      "source_sample": "4616e49a8a63",
+      "repeat": 2,
+      "case": "camera_crowded-1",
+      "family": "camera_crowded",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\4616e49a8a63\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\4616e49a8a63\\b.png",
+      "hashes": {
+        "a.png": "767483b425e5d240fd0b50eb26a91e4563ec2123675e29f00f433de21d18ea0f",
+        "b.png": "7b132fb00603aa55bac6ddf91a038d03c6ac08d044e814fc6d67dbf214a28ce6"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\b81cca5b8672.txt",
+      "prompt_sha256": "30570f08c126e1cba71060ef2fd7a6253f6e57439a6a7447ec2ccb0dc7801ecf"
+    },
+    {
+      "sample": "88a59c1b3ebb",
+      "source_sample": "4616e49a8a63",
+      "repeat": 3,
+      "case": "camera_crowded-1",
+      "family": "camera_crowded",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\4616e49a8a63\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\4616e49a8a63\\b.png",
+      "hashes": {
+        "a.png": "767483b425e5d240fd0b50eb26a91e4563ec2123675e29f00f433de21d18ea0f",
+        "b.png": "7b132fb00603aa55bac6ddf91a038d03c6ac08d044e814fc6d67dbf214a28ce6"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\88a59c1b3ebb.txt",
+      "prompt_sha256": "9e8d235ba071223d95e8633e94fd00a05afd7f36d1e7252b343f9caf12962d42"
+    },
+    {
+      "sample": "70ce894cfc6d",
+      "source_sample": "ab91b83c6368",
+      "repeat": 2,
+      "case": "camera_crowded-1",
+      "family": "camera_crowded",
+      "method": "max_contrast",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ab91b83c6368\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ab91b83c6368\\b.png",
+      "hashes": {
+        "a.png": "767483b425e5d240fd0b50eb26a91e4563ec2123675e29f00f433de21d18ea0f",
+        "b.png": "f06a561b98ed0ddc2f1dccf024a7908f2637ce9a33006122118ec05256e5281c"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\70ce894cfc6d.txt",
+      "prompt_sha256": "394643aa132b25ad97a7c02935f6d6839fa98375931249158afd636d68f23870"
+    },
+    {
+      "sample": "927683829158",
+      "source_sample": "ab91b83c6368",
+      "repeat": 3,
+      "case": "camera_crowded-1",
+      "family": "camera_crowded",
+      "method": "max_contrast",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ab91b83c6368\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ab91b83c6368\\b.png",
+      "hashes": {
+        "a.png": "767483b425e5d240fd0b50eb26a91e4563ec2123675e29f00f433de21d18ea0f",
+        "b.png": "f06a561b98ed0ddc2f1dccf024a7908f2637ce9a33006122118ec05256e5281c"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\927683829158.txt",
+      "prompt_sha256": "ee4ee1a54ce77cca813755fde4943b5d762d482e416dd4e0b47ff02a6055e0af"
+    },
+    {
+      "sample": "5c1522164b3b",
+      "source_sample": "2725f03e79d4",
+      "repeat": 2,
+      "case": "camera_crowded-1",
+      "family": "camera_crowded",
+      "method": "segmented_dense",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\2725f03e79d4\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\2725f03e79d4\\b.png",
+      "hashes": {
+        "a.png": "767483b425e5d240fd0b50eb26a91e4563ec2123675e29f00f433de21d18ea0f",
+        "b.png": "d816b7236115a4bd7879026de7dd1ca8da2f33e429cfd6bbbee06d172434e793"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\5c1522164b3b.txt",
+      "prompt_sha256": "cb0827e795cdb03824c3afbfee7ce4f398285b08db3e5cc76aca9977856afe6a"
+    },
+    {
+      "sample": "b1640441ee96",
+      "source_sample": "2725f03e79d4",
+      "repeat": 3,
+      "case": "camera_crowded-1",
+      "family": "camera_crowded",
+      "method": "segmented_dense",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\2725f03e79d4\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\2725f03e79d4\\b.png",
+      "hashes": {
+        "a.png": "767483b425e5d240fd0b50eb26a91e4563ec2123675e29f00f433de21d18ea0f",
+        "b.png": "d816b7236115a4bd7879026de7dd1ca8da2f33e429cfd6bbbee06d172434e793"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\b1640441ee96.txt",
+      "prompt_sha256": "862d89c623d35497e3c1233f9acd55898e35722a8b74f4677f3caf5281ad72d9"
+    },
+    {
+      "sample": "a43ca02f0dd1",
+      "source_sample": "e8b08fafa93d",
+      "repeat": 2,
+      "case": "camera_crowded-1",
+      "family": "camera_crowded",
+      "method": "sensitive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e8b08fafa93d\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e8b08fafa93d\\b.png",
+      "hashes": {
+        "a.png": "767483b425e5d240fd0b50eb26a91e4563ec2123675e29f00f433de21d18ea0f",
+        "b.png": "5ca5434dee738aa14ddb71284ff212bf8f5d17afba67adecc3f009e21f033db4"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\a43ca02f0dd1.txt",
+      "prompt_sha256": "409bf8c601c2d3b890f88e64ae9b289c37cf7112569dfc5d2562a3ef98fff8cd"
+    },
+    {
+      "sample": "cb1e56f15f8b",
+      "source_sample": "e8b08fafa93d",
+      "repeat": 3,
+      "case": "camera_crowded-1",
+      "family": "camera_crowded",
+      "method": "sensitive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e8b08fafa93d\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\e8b08fafa93d\\b.png",
+      "hashes": {
+        "a.png": "767483b425e5d240fd0b50eb26a91e4563ec2123675e29f00f433de21d18ea0f",
+        "b.png": "5ca5434dee738aa14ddb71284ff212bf8f5d17afba67adecc3f009e21f033db4"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\cb1e56f15f8b.txt",
+      "prompt_sha256": "bf38928525731a3113de6617e0c6d5904c3aad67ab1e3b24ec16c8bdee2b8fe7"
+    },
+    {
+      "sample": "4a0b21275142",
+      "source_sample": "ad6dc65e06dc",
+      "repeat": 2,
+      "case": "camera_crowded-2",
+      "family": "camera_crowded",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ad6dc65e06dc\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ad6dc65e06dc\\b.png",
+      "hashes": {
+        "a.png": "1f390c2c0823298cdce80cd5518fdbd23ef7386d19467cba60d3fe3124138c71",
+        "b.png": "5a1100bedc6333ddbfbb60d0ef7572d232b5adadf345ff1759cc878dbe58404b"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\4a0b21275142.txt",
+      "prompt_sha256": "6bd0fcd7c70fece954b5142344f5272a3893dcc4f29c5a5dfd60bb64a6cb2258"
+    },
+    {
+      "sample": "188597adc482",
+      "source_sample": "ad6dc65e06dc",
+      "repeat": 3,
+      "case": "camera_crowded-2",
+      "family": "camera_crowded",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ad6dc65e06dc\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ad6dc65e06dc\\b.png",
+      "hashes": {
+        "a.png": "1f390c2c0823298cdce80cd5518fdbd23ef7386d19467cba60d3fe3124138c71",
+        "b.png": "5a1100bedc6333ddbfbb60d0ef7572d232b5adadf345ff1759cc878dbe58404b"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\188597adc482.txt",
+      "prompt_sha256": "31ff8e056fce4cc69e8db13acb954a54e13bd600291a2745b1138ae4b105b7c0"
+    },
+    {
+      "sample": "ebb4d74a54c7",
+      "source_sample": "ddb362710133",
+      "repeat": 2,
+      "case": "camera_crowded-2",
+      "family": "camera_crowded",
+      "method": "max_contrast",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ddb362710133\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ddb362710133\\b.png",
+      "hashes": {
+        "a.png": "1f390c2c0823298cdce80cd5518fdbd23ef7386d19467cba60d3fe3124138c71",
+        "b.png": "62922df922705c7cfa6b2eaca42537a991f6d2c39d5338c82523ec81299ec639"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\ebb4d74a54c7.txt",
+      "prompt_sha256": "cc629e31ebd2653c42793b79b9be0632f99383822df86b0a78152bd08456da5d"
+    },
+    {
+      "sample": "9c0e1d8918af",
+      "source_sample": "ddb362710133",
+      "repeat": 3,
+      "case": "camera_crowded-2",
+      "family": "camera_crowded",
+      "method": "max_contrast",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ddb362710133\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ddb362710133\\b.png",
+      "hashes": {
+        "a.png": "1f390c2c0823298cdce80cd5518fdbd23ef7386d19467cba60d3fe3124138c71",
+        "b.png": "62922df922705c7cfa6b2eaca42537a991f6d2c39d5338c82523ec81299ec639"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\9c0e1d8918af.txt",
+      "prompt_sha256": "16743c9d2544138cbb84eb99b2940676eed846e79fe14fb4c144bb5b9eb62e05"
+    },
+    {
+      "sample": "7763ba2124d4",
+      "source_sample": "10f808fd3ffe",
+      "repeat": 2,
+      "case": "camera_crowded-2",
+      "family": "camera_crowded",
+      "method": "segmented_dense",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\10f808fd3ffe\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\10f808fd3ffe\\b.png",
+      "hashes": {
+        "a.png": "1f390c2c0823298cdce80cd5518fdbd23ef7386d19467cba60d3fe3124138c71",
+        "b.png": "6dd43ced7e3698ae58b5edc122cf3f149af24b046b51c2efe4a64b3e1ad89c50"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\7763ba2124d4.txt",
+      "prompt_sha256": "1f9ea2689a79a32aa89bc68f3dbeffd059999881205353378ec142b3a1ea05a1"
+    },
+    {
+      "sample": "ff1ad488f946",
+      "source_sample": "10f808fd3ffe",
+      "repeat": 3,
+      "case": "camera_crowded-2",
+      "family": "camera_crowded",
+      "method": "segmented_dense",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\10f808fd3ffe\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\10f808fd3ffe\\b.png",
+      "hashes": {
+        "a.png": "1f390c2c0823298cdce80cd5518fdbd23ef7386d19467cba60d3fe3124138c71",
+        "b.png": "6dd43ced7e3698ae58b5edc122cf3f149af24b046b51c2efe4a64b3e1ad89c50"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\ff1ad488f946.txt",
+      "prompt_sha256": "c600524dc583459b6ba80a543a64a3f609fca6f034da30e99cd96c719824bcc1"
+    },
+    {
+      "sample": "1d4ca6a1a3fa",
+      "source_sample": "0bd467329eec",
+      "repeat": 2,
+      "case": "camera_crowded-2",
+      "family": "camera_crowded",
+      "method": "sensitive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\0bd467329eec\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\0bd467329eec\\b.png",
+      "hashes": {
+        "a.png": "1f390c2c0823298cdce80cd5518fdbd23ef7386d19467cba60d3fe3124138c71",
+        "b.png": "c7f05418d15130dc9dc28290a79826e585d71e796dd3ecd07bcca2f4c6471138"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\1d4ca6a1a3fa.txt",
+      "prompt_sha256": "d8e8c9105bfc08ab045e09b98f4cf1be04bda3f25938802abfe60b1501102dcf"
+    },
+    {
+      "sample": "3866bb1af46e",
+      "source_sample": "0bd467329eec",
+      "repeat": 3,
+      "case": "camera_crowded-2",
+      "family": "camera_crowded",
+      "method": "sensitive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\0bd467329eec\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\0bd467329eec\\b.png",
+      "hashes": {
+        "a.png": "1f390c2c0823298cdce80cd5518fdbd23ef7386d19467cba60d3fe3124138c71",
+        "b.png": "c7f05418d15130dc9dc28290a79826e585d71e796dd3ecd07bcca2f4c6471138"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\3866bb1af46e.txt",
+      "prompt_sha256": "f36381fff86272c6e28904ab77430958f089e8562ccf8862f9386603141980aa"
+    },
+    {
+      "sample": "2275e21214bb",
+      "source_sample": "ffd1179d5cdd",
+      "repeat": 2,
+      "case": "small-1",
+      "family": "small",
+      "method": "registered_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ffd1179d5cdd\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ffd1179d5cdd\\b.png",
+      "hashes": {
+        "a.png": "08b87f7d44507f2b687ebf839783d994d7241a91ba2207d72e962bab8a710be2",
+        "b.png": "d13724853663dc7f4e1c69aeb8e844847c289c3d4b8454a5dbf0c0d010ccaa84"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\2275e21214bb.txt",
+      "prompt_sha256": "4d21f22ac499d6de03ba04d546cd93413c3ad032f778f928690a607f9671a39c"
+    },
+    {
+      "sample": "36c201f9546e",
+      "source_sample": "ffd1179d5cdd",
+      "repeat": 3,
+      "case": "small-1",
+      "family": "small",
+      "method": "registered_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ffd1179d5cdd\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\ffd1179d5cdd\\b.png",
+      "hashes": {
+        "a.png": "08b87f7d44507f2b687ebf839783d994d7241a91ba2207d72e962bab8a710be2",
+        "b.png": "d13724853663dc7f4e1c69aeb8e844847c289c3d4b8454a5dbf0c0d010ccaa84"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\36c201f9546e.txt",
+      "prompt_sha256": "f444747f9d0e8125319ffa159f5be4e2579b329a863de91886b97a2d34e03af9"
+    },
+    {
+      "sample": "39ce9eb6debb",
+      "source_sample": "79f87a0931c4",
+      "repeat": 2,
+      "case": "small-2",
+      "family": "small",
+      "method": "registered_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\79f87a0931c4\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\79f87a0931c4\\b.png",
+      "hashes": {
+        "a.png": "8588afde2e607b00a4d307b58c94d97daed3fa9e97b3715830b9e206399a0d37",
+        "b.png": "77c60ec0671fd7fe034aa31ecdc226fed50b1b6ea7c35748e6fc1c8abd7efa49"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\39ce9eb6debb.txt",
+      "prompt_sha256": "29830e335dd634aea660058c3012ae1cf846243a1fa6a8054abe086abdefdab2"
+    },
+    {
+      "sample": "7eabca767a7b",
+      "source_sample": "79f87a0931c4",
+      "repeat": 3,
+      "case": "small-2",
+      "family": "small",
+      "method": "registered_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\79f87a0931c4\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\79f87a0931c4\\b.png",
+      "hashes": {
+        "a.png": "8588afde2e607b00a4d307b58c94d97daed3fa9e97b3715830b9e206399a0d37",
+        "b.png": "77c60ec0671fd7fe034aa31ecdc226fed50b1b6ea7c35748e6fc1c8abd7efa49"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\7eabca767a7b.txt",
+      "prompt_sha256": "395c9db1460dbb55595b347d3b73f3e81b5a196626fcdc1cd4a468dfdc97d6ce"
+    },
+    {
+      "sample": "a520bf1aab88",
+      "source_sample": "6676a2001196",
+      "repeat": 2,
+      "case": "low_contrast-1",
+      "family": "low_contrast",
+      "method": "registered_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\6676a2001196\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\6676a2001196\\b.png",
+      "hashes": {
+        "a.png": "2d5a88d2d350a1149504a7b2195ab85396178c383645f1419aadc3907de12c6d",
+        "b.png": "146916de3963812a48fc59fd5229d74229a01f6eaf2b6a1971ef55a29cf0a69e"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\a520bf1aab88.txt",
+      "prompt_sha256": "2ebc7f8b52fb1c1981d0451bd4676af4d2146033584a5d0ef421d3e88718c724"
+    },
+    {
+      "sample": "34346cc8abf9",
+      "source_sample": "6676a2001196",
+      "repeat": 3,
+      "case": "low_contrast-1",
+      "family": "low_contrast",
+      "method": "registered_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\6676a2001196\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\6676a2001196\\b.png",
+      "hashes": {
+        "a.png": "2d5a88d2d350a1149504a7b2195ab85396178c383645f1419aadc3907de12c6d",
+        "b.png": "146916de3963812a48fc59fd5229d74229a01f6eaf2b6a1971ef55a29cf0a69e"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\34346cc8abf9.txt",
+      "prompt_sha256": "33589a63233dc4d4c87eda978aa49ff78ddf721390ced9b0a98380d50e6069dd"
+    },
+    {
+      "sample": "573e30c68faf",
+      "source_sample": "f885706cd044",
+      "repeat": 2,
+      "case": "low_contrast-2",
+      "family": "low_contrast",
+      "method": "registered_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\f885706cd044\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\f885706cd044\\b.png",
+      "hashes": {
+        "a.png": "5f9fb5a994548837d615e2e5bc7f2dec38421316316f2b8553b69250b4c914d0",
+        "b.png": "aff58a0e7632ebfbfdd1d25fa17b73b377f9840f0589b17991efd0d228db30f0"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\573e30c68faf.txt",
+      "prompt_sha256": "6a40d90283bfa1c913ad724816119a69c5232efe746624890b2258f24e92b4d0"
+    },
+    {
+      "sample": "ea6431edf770",
+      "source_sample": "f885706cd044",
+      "repeat": 3,
+      "case": "low_contrast-2",
+      "family": "low_contrast",
+      "method": "registered_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\f885706cd044\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\f885706cd044\\b.png",
+      "hashes": {
+        "a.png": "5f9fb5a994548837d615e2e5bc7f2dec38421316316f2b8553b69250b4c914d0",
+        "b.png": "aff58a0e7632ebfbfdd1d25fa17b73b377f9840f0589b17991efd0d228db30f0"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\ea6431edf770.txt",
+      "prompt_sha256": "4d2410b4250e9f12cee92b4103e961ad0fba472b378f76e514c5dd0b2673421f"
+    },
+    {
+      "sample": "b8397e10d3b4",
+      "source_sample": "2839a6ed2604",
+      "repeat": 2,
+      "case": "camera_crowded-1",
+      "family": "camera_crowded",
+      "method": "registered_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\2839a6ed2604\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\2839a6ed2604\\b.png",
+      "hashes": {
+        "a.png": "767483b425e5d240fd0b50eb26a91e4563ec2123675e29f00f433de21d18ea0f",
+        "b.png": "9c0c4f08df0d9703283e764870b22f084da978110ee0a9f845267250b1458976"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\b8397e10d3b4.txt",
+      "prompt_sha256": "c30ca42c667daf5fb9ed02aa47dc64b41e3778da1326609b28f4e2fa76be9c65"
+    },
+    {
+      "sample": "fc1e1f3961a1",
+      "source_sample": "2839a6ed2604",
+      "repeat": 3,
+      "case": "camera_crowded-1",
+      "family": "camera_crowded",
+      "method": "registered_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\2839a6ed2604\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\2839a6ed2604\\b.png",
+      "hashes": {
+        "a.png": "767483b425e5d240fd0b50eb26a91e4563ec2123675e29f00f433de21d18ea0f",
+        "b.png": "9c0c4f08df0d9703283e764870b22f084da978110ee0a9f845267250b1458976"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\fc1e1f3961a1.txt",
+      "prompt_sha256": "c6ef0e850b3c73bfd961e9735d73da3d090751ed2756e62b4e0ad9323f0f3fab"
+    },
+    {
+      "sample": "f9c5d2ab7dd2",
+      "source_sample": "6d0935651ff0",
+      "repeat": 2,
+      "case": "camera_crowded-2",
+      "family": "camera_crowded",
+      "method": "registered_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\6d0935651ff0\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\6d0935651ff0\\b.png",
+      "hashes": {
+        "a.png": "1f390c2c0823298cdce80cd5518fdbd23ef7386d19467cba60d3fe3124138c71",
+        "b.png": "c997496754c0b3d1c9aab5ced457f7dce8488de4d7ae195c0a998a5e6bbc5ad7"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\f9c5d2ab7dd2.txt",
+      "prompt_sha256": "13f30cc3d8960f2c65d3255e628c29c0b279ac4e94670a4caca165063429700f"
+    },
+    {
+      "sample": "b0cf9c1a1aae",
+      "source_sample": "6d0935651ff0",
+      "repeat": 3,
+      "case": "camera_crowded-2",
+      "family": "camera_crowded",
+      "method": "registered_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\6d0935651ff0\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\landings-stress\\inputs\\6d0935651ff0\\b.png",
+      "hashes": {
+        "a.png": "1f390c2c0823298cdce80cd5518fdbd23ef7386d19467cba60d3fe3124138c71",
+        "b.png": "c997496754c0b3d1c9aab5ced457f7dce8488de4d7ae195c0a998a5e6bbc5ad7"
+      },
+      "prompt": "tools\\interaction-sandbox\\results\\landings-repeats\\prompts\\b0cf9c1a1aae.txt",
+      "prompt_sha256": "1d3182523a5fa322dbc5130c8fb507bdfb1b0dd3608e5acca7b929bebf7b4936"
+    }
+  ],
+  "scope": "repeat-only: no new source scenes; candidates selected after first stress results"
+}

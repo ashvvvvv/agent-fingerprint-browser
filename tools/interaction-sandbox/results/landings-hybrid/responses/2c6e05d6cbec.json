@@ -1,0 +1,16 @@
+{
+  "sample": "2c6e05d6cbec",
+  "agent_id": "01a2512f-befe-7452-ac28-a8870ee1f407",
+  "nickname": "Faraday the 4th",
+  "started_ms": 1796658413305,
+  "observed_elapsed_s": 11.663,
+  "raw": "{\"sample\":\"2c6e05d6cbec\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,3]}",
+  "parsed": {
+    "sample": "2c6e05d6cbec",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      3
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "sample": "2a162df2a970",
+  "agent_id": "01a25118-b75c-77e0-b08d-ca7914a70620",
+  "nickname": "Carver the 3rd",
+  "started_ms": 1796656903908,
+  "observed_elapsed_s": 22.704,
+  "raw": "{\"sample\":\"2a162df2a970\",\"highest_animal\":\"red\",\"unvisited_islands\":[2,8]}",
+  "parsed": {
+    "sample": "2a162df2a970",
+    "highest_animal": "red",
+    "unvisited_islands": [
+      2,
+      8
+    ]
+  }
+}

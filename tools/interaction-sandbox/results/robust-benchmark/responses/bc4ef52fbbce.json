@@ -1,0 +1,30 @@
+{
+  "sample": "bc4ef52fbbce",
+  "agent_id": "01a250fe-7b55-7950-910b-82f2388f50bb",
+  "nickname": "Kepler the 2nd",
+  "started_ms": 1796655184717,
+  "observed_elapsed_s": 8.803,
+  "raw": "{\"sample\":\"bc4ef52fbbce\",\"objects\":{\"red\":{\"kind\":\"bird\",\"behavior\":\"orbit\"},\"blue\":{\"kind\":\"rabbit\",\"behavior\":\"flashing\"},\"green\":{\"kind\":\"cat\",\"behavior\":\"stationary\"},\"purple\":{\"kind\":\"turtle\",\"behavior\":\"vertical\"}},\"background_count\":6}",
+  "parsed": {
+    "sample": "bc4ef52fbbce",
+    "objects": {
+      "red": {
+        "kind": "bird",
+        "behavior": "orbit"
+      },
+      "blue": {
+        "kind": "rabbit",
+        "behavior": "flashing"
+      },
+      "green": {
+        "kind": "cat",
+        "behavior": "stationary"
+      },
+      "purple": {
+        "kind": "turtle",
+        "behavior": "vertical"
+      }
+    },
+    "background_count": 6
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "sample": "a387489ef57e",
+  "agent_id": "01a2512f-9dee-7a73-97ed-588718c3a534",
+  "nickname": "Feynman the 4th",
+  "started_ms": 1796658404841,
+  "observed_elapsed_s": 11.967,
+  "raw": "{\"sample\":\"a387489ef57e\",\"highest_animal\":\"blue\",\"unvisited_islands\":[2,4,7]}",
+  "parsed": {
+    "sample": "a387489ef57e",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      2,
+      4,
+      7
+    ]
+  }
+}

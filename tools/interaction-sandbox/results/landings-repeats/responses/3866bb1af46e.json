@@ -1,0 +1,13 @@
+{
+  "sample": "3866bb1af46e",
+  "agent_id": "01a2512a-71a2-71a1-9f69-6a3475d53f22",
+  "nickname": "Euclid the 4th",
+  "started_ms": 1796658065820,
+  "observed_elapsed_s": 20.698,
+  "raw": "{\"sample\":\"3866bb1af46e\",\"highest_animal\":\"green\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "3866bb1af46e",
+    "highest_animal": "green",
+    "unvisited_islands": "unknown"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "sample": "af4f8e29a811",
+  "agent_id": "01a25118-61d6-7152-bfb6-0020d2151839",
+  "nickname": "Zeno the 3rd",
+  "started_ms": 1796656882128,
+  "observed_elapsed_s": 13.804,
+  "raw": "{\"sample\":\"af4f8e29a811\",\"highest_animal\":\"purple\",\"unvisited_islands\":[3,7]}",
+  "parsed": {
+    "sample": "af4f8e29a811",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      3,
+      7
+    ]
+  }
+}

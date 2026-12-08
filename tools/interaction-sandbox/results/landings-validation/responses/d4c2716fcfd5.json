@@ -1,0 +1,16 @@
+{
+  "sample": "d4c2716fcfd5",
+  "agent_id": "01a25117-a523-76a3-b37c-adacc99388c9",
+  "nickname": "Confucius the 3rd",
+  "started_ms": 1796656833814,
+  "observed_elapsed_s": 16.259,
+  "raw": "{\"sample\":\"d4c2716fcfd5\",\"highest_animal\":\"blue\",\"unvisited_islands\":[4,9]}",
+  "parsed": {
+    "sample": "d4c2716fcfd5",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      4,
+      9
+    ]
+  }
+}

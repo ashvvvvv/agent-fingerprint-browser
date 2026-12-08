@@ -1,0 +1,1141 @@
+{
+  "version": 3,
+  "seed": 2026120793,
+  "methods": [
+    "endpoints",
+    "dense",
+    "sparse",
+    "outline",
+    "montage",
+    "adaptive_outline",
+    "stabilized_outline"
+  ],
+  "cases": [
+    {
+      "id": "rotation-1",
+      "family": "rotation",
+      "config": {
+        "case": "rotation-1",
+        "family": "rotation",
+        "objects": [
+          {
+            "color": "red",
+            "hex": "#d65c36",
+            "kind": "diamond",
+            "behavior": "counterclockwise",
+            "sequence": [
+              "circle",
+              "diamond",
+              "square"
+            ],
+            "phase": 1.0650025837656152
+          },
+          {
+            "color": "blue",
+            "hex": "#247bc1",
+            "kind": "square",
+            "behavior": "counterclockwise",
+            "sequence": [
+              "circle",
+              "diamond",
+              "triangle"
+            ],
+            "phase": 4.2406647408237
+          },
+          {
+            "color": "green",
+            "hex": "#15836c",
+            "kind": "circle",
+            "behavior": "clockwise",
+            "sequence": [
+              "diamond",
+              "square",
+              "circle"
+            ],
+            "phase": 6.261427510694899
+          },
+          {
+            "color": "purple",
+            "hex": "#8355ad",
+            "kind": "triangle",
+            "behavior": "counterclockwise",
+            "sequence": [
+              "triangle",
+              "diamond",
+              "square"
+            ],
+            "phase": 0.21381864928365035
+          }
+        ],
+        "variant": 0,
+        "star_count": 6,
+        "reference_index": 0
+      },
+      "truth": {
+        "objects": {
+          "red": {
+            "kind": "diamond",
+            "behavior": "counterclockwise"
+          },
+          "blue": {
+            "kind": "square",
+            "behavior": "counterclockwise"
+          },
+          "green": {
+            "kind": "circle",
+            "behavior": "clockwise"
+          },
+          "purple": {
+            "kind": "triangle",
+            "behavior": "counterclockwise"
+          }
+        },
+        "background_count": 6
+      }
+    },
+    {
+      "id": "rotation-2",
+      "family": "rotation",
+      "config": {
+        "case": "rotation-2",
+        "family": "rotation",
+        "objects": [
+          {
+            "color": "red",
+            "hex": "#d65c36",
+            "kind": "circle",
+            "behavior": "counterclockwise",
+            "sequence": [
+              "triangle",
+              "circle",
+              "square"
+            ],
+            "phase": 5.362212661670321
+          },
+          {
+            "color": "blue",
+            "hex": "#247bc1",
+            "kind": "square",
+            "behavior": "counterclockwise",
+            "sequence": [
+              "circle",
+              "triangle",
+              "diamond"
+            ],
+            "phase": 4.3242860355399735
+          },
+          {
+            "color": "green",
+            "hex": "#15836c",
+            "kind": "triangle",
+            "behavior": "counterclockwise",
+            "sequence": [
+              "diamond",
+              "circle",
+              "triangle"
+            ],
+            "phase": 1.0030170387262831
+          },
+          {
+            "color": "purple",
+            "hex": "#8355ad",
+            "kind": "diamond",
+            "behavior": "clockwise",
+            "sequence": [
+              "circle",
+              "diamond",
+              "triangle"
+            ],
+            "phase": 0.5312867017359431
+          }
+        ],
+        "variant": 1,
+        "star_count": 5,
+        "reference_index": 6
+      },
+      "truth": {
+        "objects": {
+          "red": {
+            "kind": "circle",
+            "behavior": "counterclockwise"
+          },
+          "blue": {
+            "kind": "square",
+            "behavior": "counterclockwise"
+          },
+          "green": {
+            "kind": "triangle",
+            "behavior": "counterclockwise"
+          },
+          "purple": {
+            "kind": "diamond",
+            "behavior": "clockwise"
+          }
+        },
+        "background_count": 5
+      }
+    },
+    {
+      "id": "reversal-1",
+      "family": "reversal",
+      "config": {
+        "case": "reversal-1",
+        "family": "reversal",
+        "objects": [
+          {
+            "color": "red",
+            "hex": "#d65c36",
+            "kind": "diamond",
+            "behavior": "steady_right",
+            "sequence": [
+              "circle",
+              "diamond",
+              "square"
+            ],
+            "phase": 1.576541171756302
+          },
+          {
+            "color": "blue",
+            "hex": "#247bc1",
+            "kind": "square",
+            "behavior": "steady_left",
+            "sequence": [
+              "diamond",
+              "triangle",
+              "circle"
+            ],
+            "phase": 2.9529069169909445
+          },
+          {
+            "color": "green",
+            "hex": "#15836c",
+            "kind": "circle",
+            "behavior": "triple_right",
+            "sequence": [
+              "square",
+              "triangle",
+              "diamond"
+            ],
+            "phase": 2.5948107341663444
+          },
+          {
+            "color": "purple",
+            "hex": "#8355ad",
+            "kind": "triangle",
+            "behavior": "triple_left",
+            "sequence": [
+              "triangle",
+              "diamond",
+              "square"
+            ],
+            "phase": 1.7404598744068236
+          }
+        ],
+        "variant": 0,
+        "star_count": 5,
+        "reference_index": 2
+      },
+      "truth": {
+        "objects": {
+          "red": {
+            "kind": "diamond",
+            "behavior": "steady_right"
+          },
+          "blue": {
+            "kind": "square",
+            "behavior": "steady_left"
+          },
+          "green": {
+            "kind": "circle",
+            "behavior": "triple_right"
+          },
+          "purple": {
+            "kind": "triangle",
+            "behavior": "triple_left"
+          }
+        },
+        "background_count": 5
+      }
+    },
+    {
+      "id": "reversal-2",
+      "family": "reversal",
+      "config": {
+        "case": "reversal-2",
+        "family": "reversal",
+        "objects": [
+          {
+            "color": "red",
+            "hex": "#d65c36",
+            "kind": "triangle",
+            "behavior": "steady_left",
+            "sequence": [
+              "triangle",
+              "circle",
+              "diamond"
+            ],
+            "phase": 0.9369021214654876
+          },
+          {
+            "color": "blue",
+            "hex": "#247bc1",
+            "kind": "square",
+            "behavior": "triple_right",
+            "sequence": [
+              "square",
+              "triangle",
+              "circle"
+            ],
+            "phase": 2.089468151325553
+          },
+          {
+            "color": "green",
+            "hex": "#15836c",
+            "kind": "circle",
+            "behavior": "triple_left",
+            "sequence": [
+              "triangle",
+              "diamond",
+              "circle"
+            ],
+            "phase": 1.6795907458343993
+          },
+          {
+            "color": "purple",
+            "hex": "#8355ad",
+            "kind": "diamond",
+            "behavior": "steady_right",
+            "sequence": [
+              "triangle",
+              "square",
+              "circle"
+            ],
+            "phase": 3.0045254695062757
+          }
+        ],
+        "variant": 1,
+        "star_count": 7,
+        "reference_index": 3
+      },
+      "truth": {
+        "objects": {
+          "red": {
+            "kind": "triangle",
+            "behavior": "steady_left"
+          },
+          "blue": {
+            "kind": "square",
+            "behavior": "triple_right"
+          },
+          "green": {
+            "kind": "circle",
+            "behavior": "triple_left"
+          },
+          "purple": {
+            "kind": "diamond",
+            "behavior": "steady_right"
+          }
+        },
+        "background_count": 7
+      }
+    },
+    {
+      "id": "sequence-1",
+      "family": "sequence",
+      "config": {
+        "case": "sequence-1",
+        "family": "sequence",
+        "objects": [
+          {
+            "color": "red",
+            "hex": "#d65c36",
+            "kind": "diamond",
+            "behavior": "triangle-square-diamond",
+            "sequence": [
+              "triangle",
+              "square",
+              "diamond"
+            ],
+            "phase": 1.3353256232517794
+          },
+          {
+            "color": "blue",
+            "hex": "#247bc1",
+            "kind": "diamond",
+            "behavior": "square-triangle-diamond",
+            "sequence": [
+              "square",
+              "triangle",
+              "diamond"
+            ],
+            "phase": 4.0322665580263735
+          },
+          {
+            "color": "green",
+            "hex": "#15836c",
+            "kind": "circle",
+            "behavior": "triangle-square-circle",
+            "sequence": [
+              "triangle",
+              "square",
+              "circle"
+            ],
+            "phase": 3.388667333378681
+          },
+          {
+            "color": "purple",
+            "hex": "#8355ad",
+            "kind": "circle",
+            "behavior": "triangle-diamond-circle",
+            "sequence": [
+              "triangle",
+              "diamond",
+              "circle"
+            ],
+            "phase": 4.623969349194493
+          }
+        ],
+        "variant": 0,
+        "star_count": 9,
+        "reference_index": 0
+      },
+      "truth": {
+        "objects": {
+          "red": {
+            "kind": "diamond",
+            "behavior": "triangle-square-diamond"
+          },
+          "blue": {
+            "kind": "diamond",
+            "behavior": "square-triangle-diamond"
+          },
+          "green": {
+            "kind": "circle",
+            "behavior": "triangle-square-circle"
+          },
+          "purple": {
+            "kind": "circle",
+            "behavior": "triangle-diamond-circle"
+          }
+        },
+        "background_count": 9
+      }
+    },
+    {
+      "id": "sequence-2",
+      "family": "sequence",
+      "config": {
+        "case": "sequence-2",
+        "family": "sequence",
+        "objects": [
+          {
+            "color": "red",
+            "hex": "#d65c36",
+            "kind": "triangle",
+            "behavior": "square-diamond-triangle",
+            "sequence": [
+              "square",
+              "diamond",
+              "triangle"
+            ],
+            "phase": 6.134859621601036
+          },
+          {
+            "color": "blue",
+            "hex": "#247bc1",
+            "kind": "triangle",
+            "behavior": "circle-square-triangle",
+            "sequence": [
+              "circle",
+              "square",
+              "triangle"
+            ],
+            "phase": 4.628099983447345
+          },
+          {
+            "color": "green",
+            "hex": "#15836c",
+            "kind": "triangle",
+            "behavior": "square-diamond-triangle",
+            "sequence": [
+              "square",
+              "diamond",
+              "triangle"
+            ],
+            "phase": 4.529840719216318
+          },
+          {
+            "color": "purple",
+            "hex": "#8355ad",
+            "kind": "triangle",
+            "behavior": "square-circle-triangle",
+            "sequence": [
+              "square",
+              "circle",
+              "triangle"
+            ],
+            "phase": 0.9761724965916097
+          }
+        ],
+        "variant": 1,
+        "star_count": 9,
+        "reference_index": 12
+      },
+      "truth": {
+        "objects": {
+          "red": {
+            "kind": "triangle",
+            "behavior": "square-diamond-triangle"
+          },
+          "blue": {
+            "kind": "triangle",
+            "behavior": "circle-square-triangle"
+          },
+          "green": {
+            "kind": "triangle",
+            "behavior": "square-diamond-triangle"
+          },
+          "purple": {
+            "kind": "triangle",
+            "behavior": "square-circle-triangle"
+          }
+        },
+        "background_count": 9
+      }
+    }
+  ],
+  "stimuli": [
+    {
+      "sample": "80a181f15920",
+      "case": "rotation-1",
+      "family": "rotation",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\80a181f15920\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\80a181f15920\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\80a181f15920\\prompt.txt",
+      "processing_ms": 0.43,
+      "two_png_bytes": 22564,
+      "hashes": {
+        "a.png": "05b8167e9b710954574131f5829f1d0d5783e39e6d598f01dec37791faa517c7",
+        "b.png": "05b8167e9b710954574131f5829f1d0d5783e39e6d598f01dec37791faa517c7"
+      }
+    },
+    {
+      "sample": "137421940151",
+      "case": "rotation-1",
+      "family": "rotation",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\137421940151\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\137421940151\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\137421940151\\prompt.txt",
+      "processing_ms": 1069.76,
+      "two_png_bytes": 38742,
+      "hashes": {
+        "a.png": "05b8167e9b710954574131f5829f1d0d5783e39e6d598f01dec37791faa517c7",
+        "b.png": "ad8ace771f3f9971c6d87f9454d433205a3029fd65230ce645a4a960e0fcc254"
+      }
+    },
+    {
+      "sample": "9379b90c4332",
+      "case": "rotation-1",
+      "family": "rotation",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\9379b90c4332\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\9379b90c4332\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\9379b90c4332\\prompt.txt",
+      "processing_ms": 1450.86,
+      "two_png_bytes": 44599,
+      "hashes": {
+        "a.png": "05b8167e9b710954574131f5829f1d0d5783e39e6d598f01dec37791faa517c7",
+        "b.png": "7cd268ade0584ac0c95bf9576b49f669c234c2c468f297f6cbbb80ca1da569e5"
+      }
+    },
+    {
+      "sample": "94b3ddac2614",
+      "case": "rotation-1",
+      "family": "rotation",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\94b3ddac2614\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\94b3ddac2614\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\94b3ddac2614\\prompt.txt",
+      "processing_ms": 1650.78,
+      "two_png_bytes": 46264,
+      "hashes": {
+        "a.png": "05b8167e9b710954574131f5829f1d0d5783e39e6d598f01dec37791faa517c7",
+        "b.png": "7c963abbe8cb006216801ae3515ab4085b74af5dca91b4455f0b12cc8b62e1c4"
+      }
+    },
+    {
+      "sample": "47b23f2fd8f8",
+      "case": "rotation-1",
+      "family": "rotation",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\47b23f2fd8f8\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\47b23f2fd8f8\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\47b23f2fd8f8\\prompt.txt",
+      "processing_ms": 62.55,
+      "two_png_bytes": 35170,
+      "hashes": {
+        "a.png": "05b8167e9b710954574131f5829f1d0d5783e39e6d598f01dec37791faa517c7",
+        "b.png": "0a41c73ade21154f60dd74fc0b485795ebd2051949580b477299d5deefab3a0f"
+      }
+    },
+    {
+      "sample": "d8c37d95e268",
+      "case": "rotation-1",
+      "family": "rotation",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\d8c37d95e268\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\d8c37d95e268\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\d8c37d95e268\\prompt.txt",
+      "processing_ms": 2028.26,
+      "two_png_bytes": 46146,
+      "hashes": {
+        "a.png": "05b8167e9b710954574131f5829f1d0d5783e39e6d598f01dec37791faa517c7",
+        "b.png": "21572464e235427ad151a30bc66d156d61640e7fde0aa18e2818c7f53550de91"
+      }
+    },
+    {
+      "sample": "f212143baa51",
+      "case": "rotation-1",
+      "family": "rotation",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\f212143baa51\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\f212143baa51\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\f212143baa51\\prompt.txt",
+      "processing_ms": 2322.79,
+      "two_png_bytes": 46146,
+      "hashes": {
+        "a.png": "05b8167e9b710954574131f5829f1d0d5783e39e6d598f01dec37791faa517c7",
+        "b.png": "21572464e235427ad151a30bc66d156d61640e7fde0aa18e2818c7f53550de91"
+      }
+    },
+    {
+      "sample": "d8c741cb2c68",
+      "case": "rotation-2",
+      "family": "rotation",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\d8c741cb2c68\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\d8c741cb2c68\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\d8c741cb2c68\\prompt.txt",
+      "processing_ms": 0.31,
+      "two_png_bytes": 23230,
+      "hashes": {
+        "a.png": "15afde527737b8971c24a5a7d514b213b9260d94b4cd2115c016ef4a0f3af47d",
+        "b.png": "f155d300a8cafcd4da5c18b013e99a60848d85f2df5a9b6366c43ed15a651317"
+      }
+    },
+    {
+      "sample": "a83e3035509b",
+      "case": "rotation-2",
+      "family": "rotation",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\a83e3035509b\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\a83e3035509b\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\a83e3035509b\\prompt.txt",
+      "processing_ms": 1080.5,
+      "two_png_bytes": 37940,
+      "hashes": {
+        "a.png": "15afde527737b8971c24a5a7d514b213b9260d94b4cd2115c016ef4a0f3af47d",
+        "b.png": "d737ec659b7ddc4c2f38d5e816454b89f425ff53c8a5530e7610505eff40aa9e"
+      }
+    },
+    {
+      "sample": "c67434a78c3f",
+      "case": "rotation-2",
+      "family": "rotation",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\c67434a78c3f\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\c67434a78c3f\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\c67434a78c3f\\prompt.txt",
+      "processing_ms": 1441.02,
+      "two_png_bytes": 43921,
+      "hashes": {
+        "a.png": "15afde527737b8971c24a5a7d514b213b9260d94b4cd2115c016ef4a0f3af47d",
+        "b.png": "077bea332a34061af125e0e852d96362bb3cf005bd449c07dacbb9689839ab40"
+      }
+    },
+    {
+      "sample": "2affa2baf751",
+      "case": "rotation-2",
+      "family": "rotation",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\2affa2baf751\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\2affa2baf751\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\2affa2baf751\\prompt.txt",
+      "processing_ms": 1630.64,
+      "two_png_bytes": 46556,
+      "hashes": {
+        "a.png": "15afde527737b8971c24a5a7d514b213b9260d94b4cd2115c016ef4a0f3af47d",
+        "b.png": "ee20884d34fbafcb134580622173a66ec078ad58276dd95120500de4d76b3087"
+      }
+    },
+    {
+      "sample": "0494fae28432",
+      "case": "rotation-2",
+      "family": "rotation",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\0494fae28432\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\0494fae28432\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\0494fae28432\\prompt.txt",
+      "processing_ms": 42.35,
+      "two_png_bytes": 35301,
+      "hashes": {
+        "a.png": "15afde527737b8971c24a5a7d514b213b9260d94b4cd2115c016ef4a0f3af47d",
+        "b.png": "4b6be9fb87ad37d1d05e851d963d13988741a3dc62f6d43494a04b5a6db0e200"
+      }
+    },
+    {
+      "sample": "38268674eca0",
+      "case": "rotation-2",
+      "family": "rotation",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\38268674eca0\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\38268674eca0\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\38268674eca0\\prompt.txt",
+      "processing_ms": 1820.76,
+      "two_png_bytes": 46332,
+      "hashes": {
+        "a.png": "15afde527737b8971c24a5a7d514b213b9260d94b4cd2115c016ef4a0f3af47d",
+        "b.png": "ebca8cd1ec42b6c7c2d4a7c1bb7dfdb3d839af8d1065a24d58e62fee83bf77d9"
+      }
+    },
+    {
+      "sample": "cb95f6d4aabc",
+      "case": "rotation-2",
+      "family": "rotation",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\cb95f6d4aabc\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\cb95f6d4aabc\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\cb95f6d4aabc\\prompt.txt",
+      "processing_ms": 2289.41,
+      "two_png_bytes": 46332,
+      "hashes": {
+        "a.png": "15afde527737b8971c24a5a7d514b213b9260d94b4cd2115c016ef4a0f3af47d",
+        "b.png": "ebca8cd1ec42b6c7c2d4a7c1bb7dfdb3d839af8d1065a24d58e62fee83bf77d9"
+      }
+    },
+    {
+      "sample": "80263e3898a8",
+      "case": "reversal-1",
+      "family": "reversal",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\80263e3898a8\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\80263e3898a8\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\80263e3898a8\\prompt.txt",
+      "processing_ms": 1.04,
+      "two_png_bytes": 8885,
+      "hashes": {
+        "a.png": "c5f82a487f428f523ca7d5ef4f16f9d9b9b0f58e335ccd61ec3358fc1968e064",
+        "b.png": "bdd6d8a32ef8abc859124b4c04bf32259f8742ed8a1aca0bc05aa816dda83325"
+      }
+    },
+    {
+      "sample": "cecc7effe60f",
+      "case": "reversal-1",
+      "family": "reversal",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\cecc7effe60f\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\cecc7effe60f\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\cecc7effe60f\\prompt.txt",
+      "processing_ms": 984.35,
+      "two_png_bytes": 10136,
+      "hashes": {
+        "a.png": "c5f82a487f428f523ca7d5ef4f16f9d9b9b0f58e335ccd61ec3358fc1968e064",
+        "b.png": "04cea6930bc763b707a649c2ff7c0ae9e8cf6fd9df0fed3761a97d26c92a2406"
+      }
+    },
+    {
+      "sample": "ee99fb28fbd7",
+      "case": "reversal-1",
+      "family": "reversal",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\ee99fb28fbd7\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\ee99fb28fbd7\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\ee99fb28fbd7\\prompt.txt",
+      "processing_ms": 1378.33,
+      "two_png_bytes": 11670,
+      "hashes": {
+        "a.png": "c5f82a487f428f523ca7d5ef4f16f9d9b9b0f58e335ccd61ec3358fc1968e064",
+        "b.png": "61a8d655db10c045d377028770b89343ce676bd1dffe263809f942b577f36b78"
+      }
+    },
+    {
+      "sample": "d44299db3530",
+      "case": "reversal-1",
+      "family": "reversal",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\d44299db3530\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\d44299db3530\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\d44299db3530\\prompt.txt",
+      "processing_ms": 1588.31,
+      "two_png_bytes": 13539,
+      "hashes": {
+        "a.png": "c5f82a487f428f523ca7d5ef4f16f9d9b9b0f58e335ccd61ec3358fc1968e064",
+        "b.png": "7fc012e521c9741953a69b8db824e62f978ffef3962b6087976cf3538d79fab9"
+      }
+    },
+    {
+      "sample": "6453831ea431",
+      "case": "reversal-1",
+      "family": "reversal",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\6453831ea431\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\6453831ea431\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\6453831ea431\\prompt.txt",
+      "processing_ms": 43.88,
+      "two_png_bytes": 15719,
+      "hashes": {
+        "a.png": "c5f82a487f428f523ca7d5ef4f16f9d9b9b0f58e335ccd61ec3358fc1968e064",
+        "b.png": "330c1c997181c03130e316076de9b99b318bb8281929a4aa4026afae7885a985"
+      }
+    },
+    {
+      "sample": "a55628d1d642",
+      "case": "reversal-1",
+      "family": "reversal",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\a55628d1d642\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\a55628d1d642\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\a55628d1d642\\prompt.txt",
+      "processing_ms": 1785.9,
+      "two_png_bytes": 13481,
+      "hashes": {
+        "a.png": "c5f82a487f428f523ca7d5ef4f16f9d9b9b0f58e335ccd61ec3358fc1968e064",
+        "b.png": "42762f6ddd8f33113624d0aafc0b413f26775f5ec058a6e6fc805a16c7381b70"
+      }
+    },
+    {
+      "sample": "e611f2ddfe58",
+      "case": "reversal-1",
+      "family": "reversal",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\e611f2ddfe58\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\e611f2ddfe58\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\e611f2ddfe58\\prompt.txt",
+      "processing_ms": 1910.3,
+      "two_png_bytes": 13481,
+      "hashes": {
+        "a.png": "c5f82a487f428f523ca7d5ef4f16f9d9b9b0f58e335ccd61ec3358fc1968e064",
+        "b.png": "42762f6ddd8f33113624d0aafc0b413f26775f5ec058a6e6fc805a16c7381b70"
+      }
+    },
+    {
+      "sample": "bc0bb49d1c96",
+      "case": "reversal-2",
+      "family": "reversal",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\bc0bb49d1c96\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\bc0bb49d1c96\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\bc0bb49d1c96\\prompt.txt",
+      "processing_ms": 0.59,
+      "two_png_bytes": 8762,
+      "hashes": {
+        "a.png": "5ca3bf3a8e0a2be5c7e7bd5a256befb9d308b294dc8f7ab69fe4974c6728b310",
+        "b.png": "9520de5c511367b5a576f5f830bfd11fd07ef9f2ee05c8ac26ebb56f00e6bab4"
+      }
+    },
+    {
+      "sample": "409a88544bb3",
+      "case": "reversal-2",
+      "family": "reversal",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\409a88544bb3\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\409a88544bb3\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\409a88544bb3\\prompt.txt",
+      "processing_ms": 1082.51,
+      "two_png_bytes": 10644,
+      "hashes": {
+        "a.png": "5ca3bf3a8e0a2be5c7e7bd5a256befb9d308b294dc8f7ab69fe4974c6728b310",
+        "b.png": "70ddf927cc8774662740445792e17d774d1ee8d81c0fd06bae03d7c284611e2b"
+      }
+    },
+    {
+      "sample": "1306e635fc41",
+      "case": "reversal-2",
+      "family": "reversal",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\1306e635fc41\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\1306e635fc41\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\1306e635fc41\\prompt.txt",
+      "processing_ms": 1458.06,
+      "two_png_bytes": 12086,
+      "hashes": {
+        "a.png": "5ca3bf3a8e0a2be5c7e7bd5a256befb9d308b294dc8f7ab69fe4974c6728b310",
+        "b.png": "56c57619ac86b45d4d6713f893720e850479430d8e96a04f349ac6a8120ddde3"
+      }
+    },
+    {
+      "sample": "895f460a5ab8",
+      "case": "reversal-2",
+      "family": "reversal",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\895f460a5ab8\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\895f460a5ab8\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\895f460a5ab8\\prompt.txt",
+      "processing_ms": 1587.12,
+      "two_png_bytes": 13735,
+      "hashes": {
+        "a.png": "5ca3bf3a8e0a2be5c7e7bd5a256befb9d308b294dc8f7ab69fe4974c6728b310",
+        "b.png": "26d1554b84207bcd91330208a7cabdcef808a339d51f1076e2da3ccf06dd47b0"
+      }
+    },
+    {
+      "sample": "549e7fd40d87",
+      "case": "reversal-2",
+      "family": "reversal",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\549e7fd40d87\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\549e7fd40d87\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\549e7fd40d87\\prompt.txt",
+      "processing_ms": 39.38,
+      "two_png_bytes": 16264,
+      "hashes": {
+        "a.png": "5ca3bf3a8e0a2be5c7e7bd5a256befb9d308b294dc8f7ab69fe4974c6728b310",
+        "b.png": "52fdce47b1ada03985fae8a1378c4cab2bd39810875b3856f1dd525d8b74a7c2"
+      }
+    },
+    {
+      "sample": "b1c67b81db2c",
+      "case": "reversal-2",
+      "family": "reversal",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\b1c67b81db2c\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\b1c67b81db2c\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\b1c67b81db2c\\prompt.txt",
+      "processing_ms": 2021.6,
+      "two_png_bytes": 13832,
+      "hashes": {
+        "a.png": "5ca3bf3a8e0a2be5c7e7bd5a256befb9d308b294dc8f7ab69fe4974c6728b310",
+        "b.png": "18016673d982f558a7703d0b6a10e17423b9d6a30321957b4ff868176d6da4c0"
+      }
+    },
+    {
+      "sample": "3c30b9f28408",
+      "case": "reversal-2",
+      "family": "reversal",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\3c30b9f28408\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\3c30b9f28408\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\3c30b9f28408\\prompt.txt",
+      "processing_ms": 2089.93,
+      "two_png_bytes": 13832,
+      "hashes": {
+        "a.png": "5ca3bf3a8e0a2be5c7e7bd5a256befb9d308b294dc8f7ab69fe4974c6728b310",
+        "b.png": "18016673d982f558a7703d0b6a10e17423b9d6a30321957b4ff868176d6da4c0"
+      }
+    },
+    {
+      "sample": "4d5593c2947c",
+      "case": "sequence-1",
+      "family": "sequence",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\4d5593c2947c\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\4d5593c2947c\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\4d5593c2947c\\prompt.txt",
+      "processing_ms": 0.91,
+      "two_png_bytes": 8903,
+      "hashes": {
+        "a.png": "41a31b5f0107176045b91ddf67757a1da399d54de28d70b463a9693b335c20c1",
+        "b.png": "20003f57391cf9d3652ccdf59be5e8c41f23fe4733db79ed8ac1bfb9e2f5ef6f"
+      }
+    },
+    {
+      "sample": "ae9ee87ee674",
+      "case": "sequence-1",
+      "family": "sequence",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\ae9ee87ee674\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\ae9ee87ee674\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\ae9ee87ee674\\prompt.txt",
+      "processing_ms": 1078.67,
+      "two_png_bytes": 9227,
+      "hashes": {
+        "a.png": "41a31b5f0107176045b91ddf67757a1da399d54de28d70b463a9693b335c20c1",
+        "b.png": "274ea18fa4b479c1bafc29e1ad2e0b61940804f527a56a73f8724059b12b8ce7"
+      }
+    },
+    {
+      "sample": "d29185c6ce72",
+      "case": "sequence-1",
+      "family": "sequence",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\d29185c6ce72\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\d29185c6ce72\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\d29185c6ce72\\prompt.txt",
+      "processing_ms": 1322.36,
+      "two_png_bytes": 9674,
+      "hashes": {
+        "a.png": "41a31b5f0107176045b91ddf67757a1da399d54de28d70b463a9693b335c20c1",
+        "b.png": "49904bd573649bfacd4418eb799974b53096d10011ff565ef751ccde962a60d8"
+      }
+    },
+    {
+      "sample": "c4dc514c1a61",
+      "case": "sequence-1",
+      "family": "sequence",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\c4dc514c1a61\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\c4dc514c1a61\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\c4dc514c1a61\\prompt.txt",
+      "processing_ms": 1572.38,
+      "two_png_bytes": 9915,
+      "hashes": {
+        "a.png": "41a31b5f0107176045b91ddf67757a1da399d54de28d70b463a9693b335c20c1",
+        "b.png": "fc6213ab6c162a7258c870afeeb95170ee725450137febbdb8e839c6609f3af9"
+      }
+    },
+    {
+      "sample": "528138436d1a",
+      "case": "sequence-1",
+      "family": "sequence",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\528138436d1a\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\528138436d1a\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\528138436d1a\\prompt.txt",
+      "processing_ms": 41.49,
+      "two_png_bytes": 15153,
+      "hashes": {
+        "a.png": "41a31b5f0107176045b91ddf67757a1da399d54de28d70b463a9693b335c20c1",
+        "b.png": "1ef86fac6ed4615a6d9132eb6ffd50ed77ffe5f6c7d11a7c3948e6923ddfb028"
+      }
+    },
+    {
+      "sample": "14ae312cb5cd",
+      "case": "sequence-1",
+      "family": "sequence",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\14ae312cb5cd\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\14ae312cb5cd\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\14ae312cb5cd\\prompt.txt",
+      "processing_ms": 1760.09,
+      "two_png_bytes": 10858,
+      "hashes": {
+        "a.png": "41a31b5f0107176045b91ddf67757a1da399d54de28d70b463a9693b335c20c1",
+        "b.png": "3d28c853b8188ac5c4b48899a26924f2a281d0b68b719947b99b21efb327dfa3"
+      }
+    },
+    {
+      "sample": "6a718f31b3ee",
+      "case": "sequence-1",
+      "family": "sequence",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\6a718f31b3ee\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\6a718f31b3ee\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\6a718f31b3ee\\prompt.txt",
+      "processing_ms": 1818.28,
+      "two_png_bytes": 10858,
+      "hashes": {
+        "a.png": "41a31b5f0107176045b91ddf67757a1da399d54de28d70b463a9693b335c20c1",
+        "b.png": "3d28c853b8188ac5c4b48899a26924f2a281d0b68b719947b99b21efb327dfa3"
+      }
+    },
+    {
+      "sample": "4479cfac6817",
+      "case": "sequence-2",
+      "family": "sequence",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\4479cfac6817\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\4479cfac6817\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\4479cfac6817\\prompt.txt",
+      "processing_ms": 0.82,
+      "two_png_bytes": 7584,
+      "hashes": {
+        "a.png": "dfee0507b4140ca20f5b2a18b1f44689ae04090e32d747a2afe8c5937d2230e9",
+        "b.png": "dfee0507b4140ca20f5b2a18b1f44689ae04090e32d747a2afe8c5937d2230e9"
+      }
+    },
+    {
+      "sample": "3317da00d17a",
+      "case": "sequence-2",
+      "family": "sequence",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\3317da00d17a\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\3317da00d17a\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\3317da00d17a\\prompt.txt",
+      "processing_ms": 1026.88,
+      "two_png_bytes": 9001,
+      "hashes": {
+        "a.png": "dfee0507b4140ca20f5b2a18b1f44689ae04090e32d747a2afe8c5937d2230e9",
+        "b.png": "ab1a7dfa70485edb824991455846b1b9b1910c057324f5228b048f0b987c341f"
+      }
+    },
+    {
+      "sample": "85fd929ca908",
+      "case": "sequence-2",
+      "family": "sequence",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\85fd929ca908\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\85fd929ca908\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\85fd929ca908\\prompt.txt",
+      "processing_ms": 1378.95,
+      "two_png_bytes": 8908,
+      "hashes": {
+        "a.png": "dfee0507b4140ca20f5b2a18b1f44689ae04090e32d747a2afe8c5937d2230e9",
+        "b.png": "2e68a12de31fcc3361983a125137def79e0fc1000c35025fb36490b36e151257"
+      }
+    },
+    {
+      "sample": "5e0a6caa9ae2",
+      "case": "sequence-2",
+      "family": "sequence",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\5e0a6caa9ae2\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\5e0a6caa9ae2\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\5e0a6caa9ae2\\prompt.txt",
+      "processing_ms": 1665.84,
+      "two_png_bytes": 9951,
+      "hashes": {
+        "a.png": "dfee0507b4140ca20f5b2a18b1f44689ae04090e32d747a2afe8c5937d2230e9",
+        "b.png": "6f28ae64bca85b437b4f5003f863ee1879e04886f70ab406ec95252a41d3a1a8"
+      }
+    },
+    {
+      "sample": "61bcb998b479",
+      "case": "sequence-2",
+      "family": "sequence",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\61bcb998b479\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\61bcb998b479\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\61bcb998b479\\prompt.txt",
+      "processing_ms": 91.66,
+      "two_png_bytes": 14962,
+      "hashes": {
+        "a.png": "dfee0507b4140ca20f5b2a18b1f44689ae04090e32d747a2afe8c5937d2230e9",
+        "b.png": "f1c7b5f1f02d2f5e7589b0bea6d0d3d05fe505459004cd5e41e53595fc68c333"
+      }
+    },
+    {
+      "sample": "a25886e4b8cb",
+      "case": "sequence-2",
+      "family": "sequence",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\a25886e4b8cb\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\a25886e4b8cb\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\a25886e4b8cb\\prompt.txt",
+      "processing_ms": 1886.52,
+      "two_png_bytes": 9858,
+      "hashes": {
+        "a.png": "dfee0507b4140ca20f5b2a18b1f44689ae04090e32d747a2afe8c5937d2230e9",
+        "b.png": "3060c0cc673ddfbfc5b5834b7db9d8885d412826d21301a9d7ddfa347e94cdc9"
+      }
+    },
+    {
+      "sample": "371b5e582826",
+      "case": "sequence-2",
+      "family": "sequence",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\371b5e582826\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\371b5e582826\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\temporal-benchmark\\inputs\\371b5e582826\\prompt.txt",
+      "processing_ms": 2251.74,
+      "two_png_bytes": 9858,
+      "hashes": {
+        "a.png": "dfee0507b4140ca20f5b2a18b1f44689ae04090e32d747a2afe8c5937d2230e9",
+        "b.png": "3060c0cc673ddfbfc5b5834b7db9d8885d412826d21301a9d7ddfa347e94cdc9"
+      }
+    }
+  ],
+  "scope": "local temporal stress test",
+  "frozen_rules": "6 scenes, all seven pipelines, fresh judges, two 800x400 images, unknown scores zero; no parameter tuning after judging"
+}

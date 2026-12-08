@@ -1,0 +1,17 @@
+{
+  "sample": "3b2e5954a3aa",
+  "agent_id": "01a25125-14ea-7371-83f6-8f32df6213de",
+  "nickname": "Wegener the 4th",
+  "started_ms": 1796657714401,
+  "observed_elapsed_s": 12.916,
+  "raw": "{\"sample\":\"3b2e5954a3aa\",\"highest_animal\":\"blue\",\"unvisited_islands\":[2,4,7]}",
+  "parsed": {
+    "sample": "3b2e5954a3aa",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      2,
+      4,
+      7
+    ]
+  }
+}

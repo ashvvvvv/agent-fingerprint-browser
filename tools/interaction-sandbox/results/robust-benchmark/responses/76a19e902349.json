@@ -1,0 +1,30 @@
+{
+  "sample": "76a19e902349",
+  "agent_id": "01a250fe-a3ab-79e3-8f4c-ba8db07b950f",
+  "nickname": "Feynman the 2nd",
+  "started_ms": 1796655195039,
+  "observed_elapsed_s": 12.366,
+  "raw": "{\"sample\":\"76a19e902349\",\"objects\":{\"red\":{\"kind\":\"cat\",\"behavior\":\"vertical\"},\"blue\":{\"kind\":\"turtle\",\"behavior\":\"flashing\"},\"green\":{\"kind\":\"rabbit\",\"behavior\":\"stationary\"},\"purple\":{\"kind\":\"turtle\",\"behavior\":\"horizontal\"}},\"background_count\":8}",
+  "parsed": {
+    "sample": "76a19e902349",
+    "objects": {
+      "red": {
+        "kind": "cat",
+        "behavior": "vertical"
+      },
+      "blue": {
+        "kind": "turtle",
+        "behavior": "flashing"
+      },
+      "green": {
+        "kind": "rabbit",
+        "behavior": "stationary"
+      },
+      "purple": {
+        "kind": "turtle",
+        "behavior": "horizontal"
+      }
+    },
+    "background_count": 8
+  }
+}

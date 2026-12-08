@@ -1,0 +1,17 @@
+{
+  "sample": "7a3a77774032",
+  "agent_id": "01a25118-ce5f-77d0-966b-c8e9c4d7ad65",
+  "nickname": "Nash the 3rd",
+  "started_ms": 1796656909908,
+  "observed_elapsed_s": 14.359,
+  "raw": "{\"sample\":\"7a3a77774032\",\"highest_animal\":\"blue\",\"unvisited_islands\":[3,4,6]}",
+  "parsed": {
+    "sample": "7a3a77774032",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      3,
+      4,
+      6
+    ]
+  }
+}

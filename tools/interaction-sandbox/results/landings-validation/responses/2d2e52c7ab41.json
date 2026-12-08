@@ -1,0 +1,16 @@
+{
+  "sample": "2d2e52c7ab41",
+  "agent_id": "01a25119-4578-7be2-b0dd-a033ade23698",
+  "nickname": "Harvey the 3rd",
+  "started_ms": 1796656940386,
+  "observed_elapsed_s": 23.257,
+  "raw": "{\"sample\":\"2d2e52c7ab41\",\"highest_animal\":\"purple\",\"unvisited_islands\":[3,7]}",
+  "parsed": {
+    "sample": "2d2e52c7ab41",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      3,
+      7
+    ]
+  }
+}

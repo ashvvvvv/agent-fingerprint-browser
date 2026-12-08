@@ -1,0 +1,13 @@
+{
+  "sample": "24edf05314bb",
+  "agent_id": "01a25118-aa15-7be3-9ff8-857e49f431eb",
+  "nickname": "Franklin the 3rd",
+  "started_ms": 1796656900615,
+  "observed_elapsed_s": 38.108,
+  "raw": "{\"sample\":\"24edf05314bb\",\"highest_animal\":\"green\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "24edf05314bb",
+    "highest_animal": "green",
+    "unvisited_islands": "unknown"
+  }
+}

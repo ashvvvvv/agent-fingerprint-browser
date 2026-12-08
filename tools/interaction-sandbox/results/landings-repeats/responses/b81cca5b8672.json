@@ -1,0 +1,17 @@
+{
+  "sample": "b81cca5b8672",
+  "agent_id": "01a2512a-166e-7d92-ad60-cd18f240f8d6",
+  "nickname": "Halley the 4th",
+  "started_ms": 1796658042472,
+  "observed_elapsed_s": 23.236,
+  "raw": "{\"sample\":\"b81cca5b8672\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,5,6]}",
+  "parsed": {
+    "sample": "b81cca5b8672",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      5,
+      6
+    ]
+  }
+}

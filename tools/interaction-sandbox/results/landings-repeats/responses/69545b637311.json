@@ -1,0 +1,17 @@
+{
+  "sample": "69545b637311",
+  "agent_id": "01a2512b-3e99-74e2-8cb1-32581eeee8ec",
+  "nickname": "Kepler the 4th",
+  "started_ms": 1796658118267,
+  "observed_elapsed_s": 21.52,
+  "raw": "{\"sample\":\"69545b637311\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "69545b637311",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

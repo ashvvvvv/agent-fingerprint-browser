@@ -1,0 +1,13 @@
+{
+  "sample": "e5ef2f982b80",
+  "agent_id": "01a25111-d797-7eb1-b9dc-9b0f3c2e8778",
+  "nickname": "Turing the 2nd",
+  "started_ms": 1796656453364,
+  "observed_elapsed_s": 19.928,
+  "raw": "{\"sample\":\"e5ef2f982b80\",\"highest_animal\":\"purple\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "e5ef2f982b80",
+    "highest_animal": "purple",
+    "unvisited_islands": "unknown"
+  }
+}

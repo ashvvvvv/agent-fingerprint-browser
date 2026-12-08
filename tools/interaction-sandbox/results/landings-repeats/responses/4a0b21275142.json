@@ -1,0 +1,13 @@
+{
+  "sample": "4a0b21275142",
+  "agent_id": "01a2512b-c3e1-7aa2-99f2-1265b1ac9799",
+  "nickname": "Dirac the 4th",
+  "started_ms": 1796658152412,
+  "observed_elapsed_s": 20.702,
+  "raw": "{\"sample\":\"4a0b21275142\",\"highest_animal\":\"green\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "4a0b21275142",
+    "highest_animal": "green",
+    "unvisited_islands": "unknown"
+  }
+}

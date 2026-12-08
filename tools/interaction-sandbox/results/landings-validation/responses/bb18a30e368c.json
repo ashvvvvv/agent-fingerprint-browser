@@ -1,0 +1,16 @@
+{
+  "sample": "bb18a30e368c",
+  "agent_id": "01a25118-1b91-7493-a115-29e4ddeb61fa",
+  "nickname": "Aquinas the 3rd",
+  "started_ms": 1796656864090,
+  "observed_elapsed_s": 28.75,
+  "raw": "{\"sample\":\"bb18a30e368c\",\"highest_animal\":\"purple\",\"unvisited_islands\":[3,9]}",
+  "parsed": {
+    "sample": "bb18a30e368c",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      3,
+      9
+    ]
+  }
+}

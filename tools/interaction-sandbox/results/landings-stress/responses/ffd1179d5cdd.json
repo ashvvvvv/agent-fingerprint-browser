@@ -1,0 +1,17 @@
+{
+  "sample": "ffd1179d5cdd",
+  "agent_id": "01a25122-c47f-7da2-9e3f-123e99908ec5",
+  "nickname": "Kierkegaard the 3rd",
+  "started_ms": 1796657562741,
+  "observed_elapsed_s": 13.562,
+  "raw": "{\"sample\":\"ffd1179d5cdd\",\"highest_animal\":\"blue\",\"unvisited_islands\":[2,4,7]}",
+  "parsed": {
+    "sample": "ffd1179d5cdd",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      2,
+      4,
+      7
+    ]
+  }
+}

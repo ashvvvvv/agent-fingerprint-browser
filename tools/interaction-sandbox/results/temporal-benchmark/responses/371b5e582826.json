@@ -1,0 +1,30 @@
+{
+  "sample": "371b5e582826",
+  "agent_id": "01a25102-bee9-7772-841e-d5011360d0cf",
+  "nickname": "Cicero the 2nd",
+  "started_ms": 1796655463774,
+  "observed_elapsed_s": 17.451,
+  "raw": "{\"sample\":\"371b5e582826\",\"objects\":{\"red\":{\"kind\":\"triangle\",\"behavior\":\"unknown\"},\"blue\":{\"kind\":\"triangle\",\"behavior\":\"unknown\"},\"green\":{\"kind\":\"triangle\",\"behavior\":\"unknown\"},\"purple\":{\"kind\":\"triangle\",\"behavior\":\"unknown\"}},\"background_count\":9}",
+  "parsed": {
+    "sample": "371b5e582826",
+    "objects": {
+      "red": {
+        "kind": "triangle",
+        "behavior": "unknown"
+      },
+      "blue": {
+        "kind": "triangle",
+        "behavior": "unknown"
+      },
+      "green": {
+        "kind": "triangle",
+        "behavior": "unknown"
+      },
+      "purple": {
+        "kind": "triangle",
+        "behavior": "unknown"
+      }
+    },
+    "background_count": 9
+  }
+}

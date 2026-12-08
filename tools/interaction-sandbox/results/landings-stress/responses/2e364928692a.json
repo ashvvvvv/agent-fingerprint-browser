@@ -1,0 +1,13 @@
+{
+  "sample": "2e364928692a",
+  "agent_id": "01a25123-54c2-77d3-9acf-d4cc519f1e41",
+  "nickname": "Locke the 3rd",
+  "started_ms": 1796657599676,
+  "observed_elapsed_s": 55.85,
+  "raw": "{\"sample\":\"2e364928692a\",\"highest_animal\":\"blue\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "2e364928692a",
+    "highest_animal": "blue",
+    "unvisited_islands": "unknown"
+  }
+}

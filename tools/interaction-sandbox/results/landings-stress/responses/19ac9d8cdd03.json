@@ -1,0 +1,17 @@
+{
+  "sample": "19ac9d8cdd03",
+  "agent_id": "01a25125-8ed6-7ca1-b85d-ad684741d412",
+  "nickname": "Mill the 4th",
+  "started_ms": 1796657745609,
+  "observed_elapsed_s": 32.024,
+  "raw": "{\"sample\":\"19ac9d8cdd03\",\"highest_animal\":\"green\",\"unvisited_islands\":[3,5,6]}",
+  "parsed": {
+    "sample": "19ac9d8cdd03",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      3,
+      5,
+      6
+    ]
+  }
+}

@@ -1,0 +1,4457 @@
+{
+  "version": 2,
+  "seed": 2026120719,
+  "scope": "local multi-family animation only",
+  "families": [
+    "neon",
+    "occlusion",
+    "camera",
+    "crossing",
+    "particles"
+  ],
+  "methods": [
+    "endpoints",
+    "dense",
+    "sparse",
+    "outline",
+    "montage",
+    "adaptive_outline",
+    "stabilized_outline"
+  ],
+  "two_image_dimensions": [
+    800,
+    400
+  ],
+  "cases": [
+    {
+      "id": "neon-1",
+      "family": "neon",
+      "config": {
+        "case": "neon-1",
+        "family": "neon",
+        "variant": 0,
+        "objects": [
+          {
+            "kind": "turtle",
+            "color": "red",
+            "hex": "#f47762",
+            "behavior": "stationary",
+            "reverse": true,
+            "phase": 4.281108014168896,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "blue",
+            "hex": "#5eb5f0",
+            "behavior": "vertical",
+            "reverse": true,
+            "phase": 3.3748466234695917,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "rabbit",
+            "color": "purple",
+            "hex": "#b38cde",
+            "behavior": "flashing",
+            "reverse": false,
+            "phase": 4.411690844280889,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "cat",
+            "color": "green",
+            "hex": "#39c49a",
+            "behavior": "horizontal",
+            "reverse": true,
+            "phase": 5.092210423634691,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          }
+        ],
+        "scale": 1,
+        "star_count": 9,
+        "reference_index": 7
+      },
+      "capture_ms": 2394.34,
+      "truth": {
+        "objects": {
+          "red": {
+            "kind": "turtle",
+            "behavior": "stationary"
+          },
+          "blue": {
+            "kind": "bird",
+            "behavior": "vertical"
+          },
+          "purple": {
+            "kind": "rabbit",
+            "behavior": "flashing"
+          },
+          "green": {
+            "kind": "cat",
+            "behavior": "horizontal"
+          }
+        },
+        "background_count": 9
+      },
+      "estimated_alignment": [
+        {
+          "dx": 0.04,
+          "dy": 36.47,
+          "response": 0.408,
+          "accepted": false
+        },
+        {
+          "dx": -0.3,
+          "dy": 0.28,
+          "response": 0.457,
+          "accepted": false
+        },
+        {
+          "dx": -0.2,
+          "dy": 25.44,
+          "response": 0.337,
+          "accepted": false
+        },
+        {
+          "dx": -0.27,
+          "dy": -0.46,
+          "response": 0.277,
+          "accepted": false
+        },
+        {
+          "dx": -0.11,
+          "dy": 15.61,
+          "response": 0.362,
+          "accepted": false
+        },
+        {
+          "dx": 0.08,
+          "dy": 11.27,
+          "response": 0.332,
+          "accepted": false
+        },
+        {
+          "dx": -0.1,
+          "dy": 1.37,
+          "response": 0.337,
+          "accepted": false
+        },
+        {
+          "dx": 0.0,
+          "dy": 0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": 0.11,
+          "dy": -1.21,
+          "response": 0.58,
+          "accepted": false
+        },
+        {
+          "dx": -0.26,
+          "dy": -10.59,
+          "response": 0.318,
+          "accepted": false
+        },
+        {
+          "dx": -0.82,
+          "dy": 0.18,
+          "response": 0.264,
+          "accepted": false
+        },
+        {
+          "dx": -0.03,
+          "dy": -0.12,
+          "response": 0.261,
+          "accepted": false
+        },
+        {
+          "dx": -0.01,
+          "dy": 0.39,
+          "response": 0.335,
+          "accepted": false
+        },
+        {
+          "dx": -0.05,
+          "dy": -0.49,
+          "response": 0.445,
+          "accepted": false
+        },
+        {
+          "dx": -0.37,
+          "dy": 0.01,
+          "response": 0.262,
+          "accepted": false
+        },
+        {
+          "dx": -0.18,
+          "dy": -0.34,
+          "response": 0.295,
+          "accepted": false
+        }
+      ]
+    },
+    {
+      "id": "neon-2",
+      "family": "neon",
+      "config": {
+        "case": "neon-2",
+        "family": "neon",
+        "variant": 1,
+        "objects": [
+          {
+            "kind": "rabbit",
+            "color": "blue",
+            "hex": "#5eb5f0",
+            "behavior": "stationary",
+            "reverse": false,
+            "phase": 3.0965505870435597,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "red",
+            "hex": "#f47762",
+            "behavior": "flashing",
+            "reverse": false,
+            "phase": 1.4109792911699761,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "turtle",
+            "color": "green",
+            "hex": "#39c49a",
+            "behavior": "jump",
+            "reverse": true,
+            "phase": 0.6855559683644765,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "cat",
+            "color": "purple",
+            "hex": "#b38cde",
+            "behavior": "orbit",
+            "reverse": false,
+            "phase": 3.209519275140183,
+            "visible_frames": [
+              3,
+              11
+            ]
+          }
+        ],
+        "scale": 0.7,
+        "star_count": 5,
+        "reference_index": 8
+      },
+      "capture_ms": 2382.32,
+      "truth": {
+        "objects": {
+          "blue": {
+            "kind": "rabbit",
+            "behavior": "stationary"
+          },
+          "red": {
+            "kind": "bird",
+            "behavior": "flashing"
+          },
+          "green": {
+            "kind": "turtle",
+            "behavior": "jump"
+          },
+          "purple": {
+            "kind": "cat",
+            "behavior": "orbit"
+          }
+        },
+        "background_count": 5
+      },
+      "estimated_alignment": [
+        {
+          "dx": -0.01,
+          "dy": 0.05,
+          "response": 0.619,
+          "accepted": false
+        },
+        {
+          "dx": 0.04,
+          "dy": 0.03,
+          "response": 0.547,
+          "accepted": false
+        },
+        {
+          "dx": -0.03,
+          "dy": 0.01,
+          "response": 0.478,
+          "accepted": false
+        },
+        {
+          "dx": 0.03,
+          "dy": 0.05,
+          "response": 0.38,
+          "accepted": false
+        },
+        {
+          "dx": 0.0,
+          "dy": -0.05,
+          "response": 0.501,
+          "accepted": false
+        },
+        {
+          "dx": 0.07,
+          "dy": -0.03,
+          "response": 0.564,
+          "accepted": false
+        },
+        {
+          "dx": 0.22,
+          "dy": -0.06,
+          "response": 0.558,
+          "accepted": false
+        },
+        {
+          "dx": -0.12,
+          "dy": 0.44,
+          "response": 0.601,
+          "accepted": false
+        },
+        {
+          "dx": 0.0,
+          "dy": 0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": -0.23,
+          "dy": 0.04,
+          "response": 0.71,
+          "accepted": false
+        },
+        {
+          "dx": 0.03,
+          "dy": -0.02,
+          "response": 0.706,
+          "accepted": false
+        },
+        {
+          "dx": 0.19,
+          "dy": 0.07,
+          "response": 0.482,
+          "accepted": false
+        },
+        {
+          "dx": -0.02,
+          "dy": 0.06,
+          "response": 0.747,
+          "accepted": false
+        },
+        {
+          "dx": -0.03,
+          "dy": 0.02,
+          "response": 0.732,
+          "accepted": false
+        },
+        {
+          "dx": -0.0,
+          "dy": 0.03,
+          "response": 0.692,
+          "accepted": false
+        },
+        {
+          "dx": -0.01,
+          "dy": 0.04,
+          "response": 0.621,
+          "accepted": false
+        }
+      ]
+    },
+    {
+      "id": "neon-3",
+      "family": "neon",
+      "config": {
+        "case": "neon-3",
+        "family": "neon",
+        "variant": 2,
+        "objects": [
+          {
+            "kind": "rabbit",
+            "color": "purple",
+            "hex": "#b38cde",
+            "behavior": "flashing",
+            "reverse": false,
+            "phase": 6.248189041235232,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "cat",
+            "color": "blue",
+            "hex": "#5eb5f0",
+            "behavior": "stationary",
+            "reverse": false,
+            "phase": 3.06804286131326,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "turtle",
+            "color": "green",
+            "hex": "#39c49a",
+            "behavior": "orbit",
+            "reverse": true,
+            "phase": 6.228764678303085,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "red",
+            "hex": "#f47762",
+            "behavior": "vertical",
+            "reverse": false,
+            "phase": 2.627693682141044,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          }
+        ],
+        "scale": 0.85,
+        "star_count": 5,
+        "reference_index": 2
+      },
+      "capture_ms": 2682.77,
+      "truth": {
+        "objects": {
+          "purple": {
+            "kind": "rabbit",
+            "behavior": "flashing"
+          },
+          "blue": {
+            "kind": "cat",
+            "behavior": "stationary"
+          },
+          "green": {
+            "kind": "turtle",
+            "behavior": "orbit"
+          },
+          "red": {
+            "kind": "bird",
+            "behavior": "vertical"
+          }
+        },
+        "background_count": 5
+      },
+      "estimated_alignment": [
+        {
+          "dx": -0.14,
+          "dy": 0.02,
+          "response": 0.438,
+          "accepted": false
+        },
+        {
+          "dx": 0.03,
+          "dy": -0.19,
+          "response": 0.683,
+          "accepted": false
+        },
+        {
+          "dx": 0.0,
+          "dy": 0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": -0.07,
+          "dy": 0.37,
+          "response": 0.413,
+          "accepted": false
+        },
+        {
+          "dx": -0.13,
+          "dy": 0.0,
+          "response": 0.449,
+          "accepted": false
+        },
+        {
+          "dx": -0.33,
+          "dy": -0.06,
+          "response": 0.401,
+          "accepted": false
+        },
+        {
+          "dx": -0.24,
+          "dy": -0.14,
+          "response": 0.437,
+          "accepted": false
+        },
+        {
+          "dx": 0.05,
+          "dy": 0.09,
+          "response": 0.695,
+          "accepted": false
+        },
+        {
+          "dx": 0.09,
+          "dy": 0.02,
+          "response": 0.693,
+          "accepted": false
+        },
+        {
+          "dx": -0.09,
+          "dy": 0.02,
+          "response": 0.506,
+          "accepted": false
+        },
+        {
+          "dx": -0.16,
+          "dy": -0.03,
+          "response": 0.511,
+          "accepted": false
+        },
+        {
+          "dx": -0.19,
+          "dy": -0.13,
+          "response": 0.499,
+          "accepted": false
+        },
+        {
+          "dx": -0.12,
+          "dy": -0.1,
+          "response": 0.493,
+          "accepted": false
+        },
+        {
+          "dx": 0.06,
+          "dy": 0.01,
+          "response": 0.707,
+          "accepted": false
+        },
+        {
+          "dx": -0.12,
+          "dy": -0.06,
+          "response": 0.48,
+          "accepted": false
+        },
+        {
+          "dx": -0.07,
+          "dy": -0.03,
+          "response": 0.481,
+          "accepted": false
+        }
+      ]
+    },
+    {
+      "id": "occlusion-1",
+      "family": "occlusion",
+      "config": {
+        "case": "occlusion-1",
+        "family": "occlusion",
+        "variant": 0,
+        "objects": [
+          {
+            "kind": "turtle",
+            "color": "purple",
+            "hex": "#8355ad",
+            "behavior": "flashing",
+            "reverse": true,
+            "phase": 1.5419846262563033,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "rabbit",
+            "color": "red",
+            "hex": "#d65c36",
+            "behavior": "stationary",
+            "reverse": false,
+            "phase": 2.0318991328691185,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "cat",
+            "color": "blue",
+            "hex": "#247bc1",
+            "behavior": "vertical",
+            "reverse": true,
+            "phase": 3.4921922834686416,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "green",
+            "hex": "#15836c",
+            "behavior": "horizontal",
+            "reverse": false,
+            "phase": 4.551894653002751,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          }
+        ],
+        "scale": 1,
+        "star_count": 9,
+        "reference_index": 8
+      },
+      "capture_ms": 1708.34,
+      "truth": {
+        "objects": {
+          "purple": {
+            "kind": "turtle",
+            "behavior": "flashing"
+          },
+          "red": {
+            "kind": "rabbit",
+            "behavior": "stationary"
+          },
+          "blue": {
+            "kind": "cat",
+            "behavior": "vertical"
+          },
+          "green": {
+            "kind": "bird",
+            "behavior": "horizontal"
+          }
+        },
+        "background_count": 9
+      },
+      "estimated_alignment": [
+        {
+          "dx": 0.01,
+          "dy": 0.11,
+          "response": 0.449,
+          "accepted": false
+        },
+        {
+          "dx": -0.01,
+          "dy": 0.0,
+          "response": 0.722,
+          "accepted": false
+        },
+        {
+          "dx": -0.01,
+          "dy": 0.05,
+          "response": 0.717,
+          "accepted": false
+        },
+        {
+          "dx": 0.04,
+          "dy": 0.1,
+          "response": 0.44,
+          "accepted": false
+        },
+        {
+          "dx": -0.03,
+          "dy": 0.15,
+          "response": 0.456,
+          "accepted": false
+        },
+        {
+          "dx": 0.04,
+          "dy": 0.11,
+          "response": 0.448,
+          "accepted": false
+        },
+        {
+          "dx": -0.05,
+          "dy": 0.12,
+          "response": 0.463,
+          "accepted": false
+        },
+        {
+          "dx": -0.14,
+          "dy": 0.17,
+          "response": 0.786,
+          "accepted": false
+        },
+        {
+          "dx": 0.0,
+          "dy": 0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": 0.19,
+          "dy": -0.13,
+          "response": 0.522,
+          "accepted": false
+        },
+        {
+          "dx": 0.19,
+          "dy": 0.04,
+          "response": 0.485,
+          "accepted": false
+        },
+        {
+          "dx": 0.09,
+          "dy": 0.1,
+          "response": 0.459,
+          "accepted": false
+        },
+        {
+          "dx": 0.11,
+          "dy": 0.26,
+          "response": 0.444,
+          "accepted": false
+        },
+        {
+          "dx": 0.03,
+          "dy": 0.03,
+          "response": 0.709,
+          "accepted": false
+        },
+        {
+          "dx": 0.01,
+          "dy": 0.19,
+          "response": 0.442,
+          "accepted": false
+        },
+        {
+          "dx": -0.02,
+          "dy": 0.15,
+          "response": 0.423,
+          "accepted": false
+        }
+      ]
+    },
+    {
+      "id": "occlusion-2",
+      "family": "occlusion",
+      "config": {
+        "case": "occlusion-2",
+        "family": "occlusion",
+        "variant": 1,
+        "objects": [
+          {
+            "kind": "turtle",
+            "color": "red",
+            "hex": "#d65c36",
+            "behavior": "jump",
+            "reverse": true,
+            "phase": 4.224920749338913,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "rabbit",
+            "color": "green",
+            "hex": "#15836c",
+            "behavior": "flashing",
+            "reverse": false,
+            "phase": 5.762058054599268,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "blue",
+            "hex": "#247bc1",
+            "behavior": "orbit",
+            "reverse": true,
+            "phase": 2.8830611363930387,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "cat",
+            "color": "purple",
+            "hex": "#8355ad",
+            "behavior": "stationary",
+            "reverse": true,
+            "phase": 0.8270048238087596,
+            "visible_frames": [
+              3,
+              11
+            ]
+          }
+        ],
+        "scale": 0.7,
+        "star_count": 8,
+        "reference_index": 1
+      },
+      "capture_ms": 1755.32,
+      "truth": {
+        "objects": {
+          "red": {
+            "kind": "turtle",
+            "behavior": "jump"
+          },
+          "green": {
+            "kind": "rabbit",
+            "behavior": "flashing"
+          },
+          "blue": {
+            "kind": "bird",
+            "behavior": "orbit"
+          },
+          "purple": {
+            "kind": "cat",
+            "behavior": "stationary"
+          }
+        },
+        "background_count": 8
+      },
+      "estimated_alignment": [
+        {
+          "dx": 15.89,
+          "dy": 15.76,
+          "response": 0.579,
+          "accepted": false
+        },
+        {
+          "dx": 0.0,
+          "dy": 0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": -16.5,
+          "dy": -14.87,
+          "response": 0.501,
+          "accepted": false
+        },
+        {
+          "dx": 0.04,
+          "dy": -0.06,
+          "response": 0.321,
+          "accepted": false
+        },
+        {
+          "dx": -0.05,
+          "dy": -0.02,
+          "response": 0.436,
+          "accepted": false
+        },
+        {
+          "dx": -0.08,
+          "dy": -0.11,
+          "response": 0.48,
+          "accepted": false
+        },
+        {
+          "dx": 0.04,
+          "dy": 0.04,
+          "response": 0.444,
+          "accepted": false
+        },
+        {
+          "dx": -0.11,
+          "dy": -0.03,
+          "response": 0.437,
+          "accepted": false
+        },
+        {
+          "dx": -0.08,
+          "dy": 0.09,
+          "response": 0.388,
+          "accepted": false
+        },
+        {
+          "dx": -0.07,
+          "dy": -0.01,
+          "response": 0.4,
+          "accepted": false
+        },
+        {
+          "dx": -0.16,
+          "dy": -0.02,
+          "response": 0.418,
+          "accepted": false
+        },
+        {
+          "dx": -163.77,
+          "dy": -38.58,
+          "response": 0.183,
+          "accepted": false
+        },
+        {
+          "dx": -180.34,
+          "dy": -27.81,
+          "response": 0.249,
+          "accepted": false
+        },
+        {
+          "dx": -0.05,
+          "dy": 0.07,
+          "response": 0.455,
+          "accepted": false
+        },
+        {
+          "dx": -0.05,
+          "dy": 0.12,
+          "response": 0.463,
+          "accepted": false
+        },
+        {
+          "dx": 0.01,
+          "dy": -0.07,
+          "response": 0.47,
+          "accepted": false
+        }
+      ]
+    },
+    {
+      "id": "occlusion-3",
+      "family": "occlusion",
+      "config": {
+        "case": "occlusion-3",
+        "family": "occlusion",
+        "variant": 2,
+        "objects": [
+          {
+            "kind": "turtle",
+            "color": "purple",
+            "hex": "#8355ad",
+            "behavior": "vertical",
+            "reverse": false,
+            "phase": 4.763509858318821,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "red",
+            "hex": "#d65c36",
+            "behavior": "orbit",
+            "reverse": true,
+            "phase": 0.3247344553574852,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "cat",
+            "color": "green",
+            "hex": "#15836c",
+            "behavior": "stationary",
+            "reverse": false,
+            "phase": 3.9649009374915996,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "rabbit",
+            "color": "blue",
+            "hex": "#247bc1",
+            "behavior": "flashing",
+            "reverse": false,
+            "phase": 1.180489272447806,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          }
+        ],
+        "scale": 0.85,
+        "star_count": 6,
+        "reference_index": 5
+      },
+      "capture_ms": 2132.99,
+      "truth": {
+        "objects": {
+          "purple": {
+            "kind": "turtle",
+            "behavior": "vertical"
+          },
+          "red": {
+            "kind": "bird",
+            "behavior": "orbit"
+          },
+          "green": {
+            "kind": "cat",
+            "behavior": "stationary"
+          },
+          "blue": {
+            "kind": "rabbit",
+            "behavior": "flashing"
+          }
+        },
+        "background_count": 6
+      },
+      "estimated_alignment": [
+        {
+          "dx": 0.09,
+          "dy": -0.12,
+          "response": 0.555,
+          "accepted": false
+        },
+        {
+          "dx": 0.2,
+          "dy": -0.01,
+          "response": 0.523,
+          "accepted": false
+        },
+        {
+          "dx": 0.13,
+          "dy": -0.16,
+          "response": 0.51,
+          "accepted": false
+        },
+        {
+          "dx": 0.33,
+          "dy": -0.22,
+          "response": 0.622,
+          "accepted": false
+        },
+        {
+          "dx": 0.06,
+          "dy": -0.51,
+          "response": 0.606,
+          "accepted": false
+        },
+        {
+          "dx": 0.0,
+          "dy": -0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": -0.15,
+          "dy": 0.04,
+          "response": 0.498,
+          "accepted": false
+        },
+        {
+          "dx": -0.28,
+          "dy": -0.07,
+          "response": 0.464,
+          "accepted": false
+        },
+        {
+          "dx": 0.07,
+          "dy": 0.21,
+          "response": 0.376,
+          "accepted": false
+        },
+        {
+          "dx": 0.08,
+          "dy": -0.2,
+          "response": 0.33,
+          "accepted": false
+        },
+        {
+          "dx": -0.07,
+          "dy": 27.3,
+          "response": 0.12,
+          "accepted": false
+        },
+        {
+          "dx": -0.03,
+          "dy": -0.11,
+          "response": 0.443,
+          "accepted": false
+        },
+        {
+          "dx": 0.07,
+          "dy": 0.1,
+          "response": 0.392,
+          "accepted": false
+        },
+        {
+          "dx": 0.05,
+          "dy": 39.19,
+          "response": 0.155,
+          "accepted": false
+        },
+        {
+          "dx": -0.07,
+          "dy": 0.19,
+          "response": 0.462,
+          "accepted": false
+        },
+        {
+          "dx": 0.01,
+          "dy": 52.75,
+          "response": 0.185,
+          "accepted": false
+        }
+      ]
+    },
+    {
+      "id": "camera-1",
+      "family": "camera",
+      "config": {
+        "case": "camera-1",
+        "family": "camera",
+        "variant": 0,
+        "objects": [
+          {
+            "kind": "turtle",
+            "color": "purple",
+            "hex": "#8355ad",
+            "behavior": "horizontal",
+            "reverse": false,
+            "phase": 6.198257603955113,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "cat",
+            "color": "red",
+            "hex": "#d65c36",
+            "behavior": "vertical",
+            "reverse": false,
+            "phase": 6.178642138881747,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "blue",
+            "hex": "#247bc1",
+            "behavior": "flashing",
+            "reverse": false,
+            "phase": 2.9455161918870036,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "rabbit",
+            "color": "green",
+            "hex": "#15836c",
+            "behavior": "stationary",
+            "reverse": true,
+            "phase": 1.7772555284146088,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          }
+        ],
+        "scale": 1,
+        "star_count": 8,
+        "reference_index": 10
+      },
+      "capture_ms": 1533.57,
+      "truth": {
+        "objects": {
+          "purple": {
+            "kind": "turtle",
+            "behavior": "horizontal"
+          },
+          "red": {
+            "kind": "cat",
+            "behavior": "vertical"
+          },
+          "blue": {
+            "kind": "bird",
+            "behavior": "flashing"
+          },
+          "green": {
+            "kind": "rabbit",
+            "behavior": "stationary"
+          }
+        },
+        "background_count": 8
+      },
+      "estimated_alignment": [
+        {
+          "dx": -189.64,
+          "dy": 0.43,
+          "response": 0.161,
+          "accepted": false
+        },
+        {
+          "dx": -172.11,
+          "dy": -0.34,
+          "response": 0.176,
+          "accepted": false
+        },
+        {
+          "dx": -151.84,
+          "dy": 0.12,
+          "response": 0.219,
+          "accepted": false
+        },
+        {
+          "dx": -133.79,
+          "dy": 0.02,
+          "response": 0.268,
+          "accepted": false
+        },
+        {
+          "dx": -113.93,
+          "dy": 0.06,
+          "response": 0.271,
+          "accepted": false
+        },
+        {
+          "dx": -95.95,
+          "dy": 0.05,
+          "response": 0.323,
+          "accepted": false
+        },
+        {
+          "dx": -75.85,
+          "dy": 0.04,
+          "response": 0.331,
+          "accepted": false
+        },
+        {
+          "dx": -58.12,
+          "dy": -0.02,
+          "response": 0.313,
+          "accepted": false
+        },
+        {
+          "dx": -38.2,
+          "dy": 0.05,
+          "response": 0.348,
+          "accepted": false
+        },
+        {
+          "dx": -18.39,
+          "dy": -0.22,
+          "response": 0.371,
+          "accepted": false
+        },
+        {
+          "dx": 0.0,
+          "dy": 0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": 19.27,
+          "dy": 0.12,
+          "response": 0.369,
+          "accepted": false
+        },
+        {
+          "dx": 38.02,
+          "dy": 0.15,
+          "response": 0.37,
+          "accepted": false
+        },
+        {
+          "dx": 57.55,
+          "dy": 0.14,
+          "response": 0.378,
+          "accepted": false
+        },
+        {
+          "dx": 75.85,
+          "dy": -0.03,
+          "response": 0.382,
+          "accepted": false
+        },
+        {
+          "dx": 95.7,
+          "dy": 0.12,
+          "response": 0.38,
+          "accepted": false
+        }
+      ]
+    },
+    {
+      "id": "camera-2",
+      "family": "camera",
+      "config": {
+        "case": "camera-2",
+        "family": "camera",
+        "variant": 1,
+        "objects": [
+          {
+            "kind": "turtle",
+            "color": "blue",
+            "hex": "#247bc1",
+            "behavior": "stationary",
+            "reverse": false,
+            "phase": 5.082039301335759,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "purple",
+            "hex": "#8355ad",
+            "behavior": "flashing",
+            "reverse": true,
+            "phase": 4.490169542033715,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "cat",
+            "color": "red",
+            "hex": "#d65c36",
+            "behavior": "orbit",
+            "reverse": false,
+            "phase": 4.716877601773538,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "rabbit",
+            "color": "green",
+            "hex": "#15836c",
+            "behavior": "jump",
+            "reverse": false,
+            "phase": 3.120863055936992,
+            "visible_frames": [
+              3,
+              11
+            ]
+          }
+        ],
+        "scale": 0.7,
+        "star_count": 7,
+        "reference_index": 6
+      },
+      "capture_ms": 1724.21,
+      "truth": {
+        "objects": {
+          "blue": {
+            "kind": "turtle",
+            "behavior": "stationary"
+          },
+          "purple": {
+            "kind": "bird",
+            "behavior": "flashing"
+          },
+          "red": {
+            "kind": "cat",
+            "behavior": "orbit"
+          },
+          "green": {
+            "kind": "rabbit",
+            "behavior": "jump"
+          }
+        },
+        "background_count": 7
+      },
+      "estimated_alignment": [
+        {
+          "dx": -0.22,
+          "dy": -13.36,
+          "response": 0.478,
+          "accepted": true
+        },
+        {
+          "dx": -0.2,
+          "dy": -10.99,
+          "response": 0.448,
+          "accepted": true
+        },
+        {
+          "dx": -0.05,
+          "dy": -8.96,
+          "response": 0.447,
+          "accepted": false
+        },
+        {
+          "dx": -0.12,
+          "dy": -6.29,
+          "response": 0.348,
+          "accepted": false
+        },
+        {
+          "dx": 0.07,
+          "dy": -4.38,
+          "response": 0.49,
+          "accepted": false
+        },
+        {
+          "dx": 0.16,
+          "dy": -2.15,
+          "response": 0.475,
+          "accepted": false
+        },
+        {
+          "dx": 0.0,
+          "dy": 0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": -0.23,
+          "dy": 2.72,
+          "response": 0.457,
+          "accepted": false
+        },
+        {
+          "dx": -0.23,
+          "dy": 4.5,
+          "response": 0.557,
+          "accepted": false
+        },
+        {
+          "dx": -0.07,
+          "dy": 6.58,
+          "response": 0.555,
+          "accepted": false
+        },
+        {
+          "dx": 0.1,
+          "dy": 8.62,
+          "response": 0.586,
+          "accepted": true
+        },
+        {
+          "dx": 0.24,
+          "dy": 10.87,
+          "response": 0.387,
+          "accepted": true
+        },
+        {
+          "dx": 0.25,
+          "dy": 12.7,
+          "response": 0.599,
+          "accepted": true
+        },
+        {
+          "dx": -0.16,
+          "dy": 14.24,
+          "response": 0.639,
+          "accepted": true
+        },
+        {
+          "dx": -0.14,
+          "dy": 16.3,
+          "response": 0.619,
+          "accepted": true
+        },
+        {
+          "dx": -0.12,
+          "dy": 18.65,
+          "response": 0.581,
+          "accepted": true
+        }
+      ]
+    },
+    {
+      "id": "camera-3",
+      "family": "camera",
+      "config": {
+        "case": "camera-3",
+        "family": "camera",
+        "variant": 2,
+        "objects": [
+          {
+            "kind": "turtle",
+            "color": "green",
+            "hex": "#15836c",
+            "behavior": "flashing",
+            "reverse": false,
+            "phase": 3.3044913908106777,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "cat",
+            "color": "purple",
+            "hex": "#8355ad",
+            "behavior": "stationary",
+            "reverse": true,
+            "phase": 5.215167079302746,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "rabbit",
+            "color": "blue",
+            "hex": "#247bc1",
+            "behavior": "orbit",
+            "reverse": true,
+            "phase": 6.264369724259584,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "red",
+            "hex": "#d65c36",
+            "behavior": "vertical",
+            "reverse": false,
+            "phase": 6.019047042955424,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          }
+        ],
+        "scale": 0.85,
+        "star_count": 7,
+        "reference_index": 2
+      },
+      "capture_ms": 2124.27,
+      "truth": {
+        "objects": {
+          "green": {
+            "kind": "turtle",
+            "behavior": "flashing"
+          },
+          "purple": {
+            "kind": "cat",
+            "behavior": "stationary"
+          },
+          "blue": {
+            "kind": "rabbit",
+            "behavior": "orbit"
+          },
+          "red": {
+            "kind": "bird",
+            "behavior": "vertical"
+          }
+        },
+        "background_count": 7
+      },
+      "estimated_alignment": [
+        {
+          "dx": -4.11,
+          "dy": -2.53,
+          "response": 0.279,
+          "accepted": false
+        },
+        {
+          "dx": -2.07,
+          "dy": -2.3,
+          "response": 0.519,
+          "accepted": false
+        },
+        {
+          "dx": 0.0,
+          "dy": 0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": 2.2,
+          "dy": 2.89,
+          "response": 0.375,
+          "accepted": false
+        },
+        {
+          "dx": 4.21,
+          "dy": 2.83,
+          "response": 0.351,
+          "accepted": false
+        },
+        {
+          "dx": 5.38,
+          "dy": 4.49,
+          "response": 0.443,
+          "accepted": false
+        },
+        {
+          "dx": 7.52,
+          "dy": 6.21,
+          "response": 0.461,
+          "accepted": true
+        },
+        {
+          "dx": 9.51,
+          "dy": 8.0,
+          "response": 0.601,
+          "accepted": true
+        },
+        {
+          "dx": 11.32,
+          "dy": 9.36,
+          "response": 0.615,
+          "accepted": true
+        },
+        {
+          "dx": 13.33,
+          "dy": 11.43,
+          "response": 0.45,
+          "accepted": true
+        },
+        {
+          "dx": 14.86,
+          "dy": 12.46,
+          "response": 0.496,
+          "accepted": true
+        },
+        {
+          "dx": 16.89,
+          "dy": 14.26,
+          "response": 0.478,
+          "accepted": true
+        },
+        {
+          "dx": 18.81,
+          "dy": 16.03,
+          "response": 0.474,
+          "accepted": true
+        },
+        {
+          "dx": 20.29,
+          "dy": 17.34,
+          "response": 0.611,
+          "accepted": true
+        },
+        {
+          "dx": 22.72,
+          "dy": 19.47,
+          "response": 0.458,
+          "accepted": true
+        },
+        {
+          "dx": 24.13,
+          "dy": 20.48,
+          "response": 0.451,
+          "accepted": true
+        }
+      ]
+    },
+    {
+      "id": "crossing-1",
+      "family": "crossing",
+      "config": {
+        "case": "crossing-1",
+        "family": "crossing",
+        "variant": 0,
+        "objects": [
+          {
+            "kind": "cat",
+            "color": "red",
+            "hex": "#d65c36",
+            "behavior": "horizontal",
+            "reverse": true,
+            "phase": 5.258919416423581,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "green",
+            "hex": "#15836c",
+            "behavior": "vertical",
+            "reverse": false,
+            "phase": 1.0630054074379585,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "rabbit",
+            "color": "blue",
+            "hex": "#247bc1",
+            "behavior": "flashing",
+            "reverse": true,
+            "phase": 1.3973496402948542,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "turtle",
+            "color": "purple",
+            "hex": "#8355ad",
+            "behavior": "stationary",
+            "reverse": true,
+            "phase": 4.033651204489412,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          }
+        ],
+        "scale": 1,
+        "star_count": 8,
+        "reference_index": 3
+      },
+      "capture_ms": 1668.89,
+      "truth": {
+        "objects": {
+          "red": {
+            "kind": "cat",
+            "behavior": "horizontal"
+          },
+          "green": {
+            "kind": "bird",
+            "behavior": "vertical"
+          },
+          "blue": {
+            "kind": "rabbit",
+            "behavior": "flashing"
+          },
+          "purple": {
+            "kind": "turtle",
+            "behavior": "stationary"
+          }
+        },
+        "background_count": 8
+      },
+      "estimated_alignment": [
+        {
+          "dx": -0.1,
+          "dy": -41.53,
+          "response": 0.611,
+          "accepted": false
+        },
+        {
+          "dx": 0.09,
+          "dy": -27.78,
+          "response": 0.563,
+          "accepted": false
+        },
+        {
+          "dx": 0.11,
+          "dy": -13.82,
+          "response": 0.582,
+          "accepted": false
+        },
+        {
+          "dx": 0.0,
+          "dy": 0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": -0.15,
+          "dy": 13.84,
+          "response": 0.587,
+          "accepted": false
+        },
+        {
+          "dx": -0.06,
+          "dy": 27.64,
+          "response": 0.539,
+          "accepted": false
+        },
+        {
+          "dx": -0.16,
+          "dy": 41.15,
+          "response": 0.536,
+          "accepted": false
+        },
+        {
+          "dx": -0.29,
+          "dy": 55.54,
+          "response": 0.529,
+          "accepted": false
+        },
+        {
+          "dx": 0.01,
+          "dy": 69.8,
+          "response": 0.47,
+          "accepted": false
+        },
+        {
+          "dx": -0.05,
+          "dy": 83.27,
+          "response": 0.54,
+          "accepted": false
+        },
+        {
+          "dx": -0.04,
+          "dy": 97.09,
+          "response": 0.529,
+          "accepted": false
+        },
+        {
+          "dx": -0.3,
+          "dy": 111.05,
+          "response": 0.494,
+          "accepted": false
+        },
+        {
+          "dx": -0.17,
+          "dy": 124.85,
+          "response": 0.476,
+          "accepted": false
+        },
+        {
+          "dx": -0.26,
+          "dy": 138.73,
+          "response": 0.488,
+          "accepted": false
+        },
+        {
+          "dx": -0.34,
+          "dy": 152.49,
+          "response": 0.49,
+          "accepted": false
+        },
+        {
+          "dx": -0.28,
+          "dy": 166.29,
+          "response": 0.434,
+          "accepted": false
+        }
+      ]
+    },
+    {
+      "id": "crossing-2",
+      "family": "crossing",
+      "config": {
+        "case": "crossing-2",
+        "family": "crossing",
+        "variant": 1,
+        "objects": [
+          {
+            "kind": "turtle",
+            "color": "red",
+            "hex": "#d65c36",
+            "behavior": "jump",
+            "reverse": true,
+            "phase": 0.3890297798382268,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "blue",
+            "hex": "#247bc1",
+            "behavior": "flashing",
+            "reverse": true,
+            "phase": 2.564440567627082,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "cat",
+            "color": "purple",
+            "hex": "#8355ad",
+            "behavior": "stationary",
+            "reverse": false,
+            "phase": 4.137523237432789,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "rabbit",
+            "color": "green",
+            "hex": "#15836c",
+            "behavior": "orbit",
+            "reverse": true,
+            "phase": 3.716617536068983,
+            "visible_frames": [
+              3,
+              11
+            ]
+          }
+        ],
+        "scale": 0.7,
+        "star_count": 6,
+        "reference_index": 9
+      },
+      "capture_ms": 1635.04,
+      "truth": {
+        "objects": {
+          "red": {
+            "kind": "turtle",
+            "behavior": "jump"
+          },
+          "blue": {
+            "kind": "bird",
+            "behavior": "flashing"
+          },
+          "purple": {
+            "kind": "cat",
+            "behavior": "stationary"
+          },
+          "green": {
+            "kind": "rabbit",
+            "behavior": "orbit"
+          }
+        },
+        "background_count": 6
+      },
+      "estimated_alignment": [
+        {
+          "dx": 0.02,
+          "dy": 0.08,
+          "response": 0.233,
+          "accepted": false
+        },
+        {
+          "dx": 303.63,
+          "dy": 145.51,
+          "response": 0.18,
+          "accepted": false
+        },
+        {
+          "dx": 265.95,
+          "dy": 107.2,
+          "response": 0.27,
+          "accepted": false
+        },
+        {
+          "dx": 228.08,
+          "dy": 71.81,
+          "response": 0.259,
+          "accepted": false
+        },
+        {
+          "dx": 189.86,
+          "dy": 40.03,
+          "response": 0.386,
+          "accepted": false
+        },
+        {
+          "dx": 151.81,
+          "dy": 15.55,
+          "response": 0.461,
+          "accepted": false
+        },
+        {
+          "dx": 113.86,
+          "dy": -0.01,
+          "response": 0.425,
+          "accepted": false
+        },
+        {
+          "dx": 75.61,
+          "dy": -9.4,
+          "response": 0.369,
+          "accepted": false
+        },
+        {
+          "dx": 38.36,
+          "dy": -9.31,
+          "response": 0.352,
+          "accepted": false
+        },
+        {
+          "dx": 0.0,
+          "dy": 0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": -38.34,
+          "dy": 15.63,
+          "response": 0.404,
+          "accepted": false
+        },
+        {
+          "dx": -76.18,
+          "dy": 40.0,
+          "response": 0.327,
+          "accepted": false
+        },
+        {
+          "dx": -113.94,
+          "dy": 71.54,
+          "response": 0.246,
+          "accepted": false
+        },
+        {
+          "dx": -152.02,
+          "dy": 107.24,
+          "response": 0.264,
+          "accepted": false
+        },
+        {
+          "dx": -339.86,
+          "dy": -81.45,
+          "response": 0.323,
+          "accepted": false
+        },
+        {
+          "dx": -0.02,
+          "dy": 0.06,
+          "response": 0.236,
+          "accepted": false
+        }
+      ]
+    },
+    {
+      "id": "crossing-3",
+      "family": "crossing",
+      "config": {
+        "case": "crossing-3",
+        "family": "crossing",
+        "variant": 2,
+        "objects": [
+          {
+            "kind": "cat",
+            "color": "blue",
+            "hex": "#247bc1",
+            "behavior": "stationary",
+            "reverse": false,
+            "phase": 1.9090293022370162,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "red",
+            "hex": "#d65c36",
+            "behavior": "vertical",
+            "reverse": true,
+            "phase": 3.759495400653383,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "rabbit",
+            "color": "green",
+            "hex": "#15836c",
+            "behavior": "flashing",
+            "reverse": false,
+            "phase": 2.973741830706837,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "turtle",
+            "color": "purple",
+            "hex": "#8355ad",
+            "behavior": "orbit",
+            "reverse": false,
+            "phase": 0.8764127629605234,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          }
+        ],
+        "scale": 0.85,
+        "star_count": 7,
+        "reference_index": 0
+      },
+      "capture_ms": 1662.68,
+      "truth": {
+        "objects": {
+          "blue": {
+            "kind": "cat",
+            "behavior": "stationary"
+          },
+          "red": {
+            "kind": "bird",
+            "behavior": "vertical"
+          },
+          "green": {
+            "kind": "rabbit",
+            "behavior": "flashing"
+          },
+          "purple": {
+            "kind": "turtle",
+            "behavior": "orbit"
+          }
+        },
+        "background_count": 7
+      },
+      "estimated_alignment": [
+        {
+          "dx": 0.0,
+          "dy": 0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": -79.87,
+          "dy": 20.13,
+          "response": 0.186,
+          "accepted": false
+        },
+        {
+          "dx": 0.32,
+          "dy": -0.45,
+          "response": 0.349,
+          "accepted": false
+        },
+        {
+          "dx": -257.34,
+          "dy": 8.59,
+          "response": 0.205,
+          "accepted": false
+        },
+        {
+          "dx": -322.12,
+          "dy": -22.4,
+          "response": 0.223,
+          "accepted": false
+        },
+        {
+          "dx": -356.15,
+          "dy": -62.5,
+          "response": 0.168,
+          "accepted": false
+        },
+        {
+          "dx": -352.91,
+          "dy": -105.06,
+          "response": 0.223,
+          "accepted": false
+        },
+        {
+          "dx": -311.97,
+          "dy": -144.9,
+          "response": 0.264,
+          "accepted": false
+        },
+        {
+          "dx": -241.76,
+          "dy": -172.45,
+          "response": 0.229,
+          "accepted": false
+        },
+        {
+          "dx": -154.86,
+          "dy": 175.28,
+          "response": 0.21,
+          "accepted": false
+        },
+        {
+          "dx": -64.42,
+          "dy": -178.15,
+          "response": 0.296,
+          "accepted": false
+        },
+        {
+          "dx": 12.02,
+          "dy": -156.62,
+          "response": 0.219,
+          "accepted": false
+        },
+        {
+          "dx": 63.78,
+          "dy": -119.82,
+          "response": 0.213,
+          "accepted": false
+        },
+        {
+          "dx": 78.44,
+          "dy": -75.55,
+          "response": 0.143,
+          "accepted": false
+        },
+        {
+          "dx": 56.41,
+          "dy": -34.09,
+          "response": 0.191,
+          "accepted": false
+        },
+        {
+          "dx": 0.03,
+          "dy": 0.02,
+          "response": 0.556,
+          "accepted": false
+        }
+      ]
+    },
+    {
+      "id": "particles-1",
+      "family": "particles",
+      "config": {
+        "case": "particles-1",
+        "family": "particles",
+        "variant": 0,
+        "objects": [
+          {
+            "kind": "bird",
+            "color": "blue",
+            "hex": "#247bc1",
+            "behavior": "flashing",
+            "reverse": true,
+            "phase": 0.9851607885494977,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "cat",
+            "color": "purple",
+            "hex": "#8355ad",
+            "behavior": "vertical",
+            "reverse": true,
+            "phase": 0.9925196397509647,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "rabbit",
+            "color": "green",
+            "hex": "#15836c",
+            "behavior": "horizontal",
+            "reverse": false,
+            "phase": 4.577870929847761,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "turtle",
+            "color": "red",
+            "hex": "#d65c36",
+            "behavior": "stationary",
+            "reverse": true,
+            "phase": 1.5112484717544115,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          }
+        ],
+        "scale": 1,
+        "star_count": 5,
+        "reference_index": 15
+      },
+      "capture_ms": 1820.98,
+      "truth": {
+        "objects": {
+          "blue": {
+            "kind": "bird",
+            "behavior": "flashing"
+          },
+          "purple": {
+            "kind": "cat",
+            "behavior": "vertical"
+          },
+          "green": {
+            "kind": "rabbit",
+            "behavior": "horizontal"
+          },
+          "red": {
+            "kind": "turtle",
+            "behavior": "stationary"
+          }
+        },
+        "background_count": 5
+      },
+      "estimated_alignment": [
+        {
+          "dx": -0.18,
+          "dy": 77.77,
+          "response": 0.444,
+          "accepted": false
+        },
+        {
+          "dx": 0.25,
+          "dy": -0.03,
+          "response": 0.286,
+          "accepted": false
+        },
+        {
+          "dx": -0.16,
+          "dy": 67.65,
+          "response": 0.307,
+          "accepted": false
+        },
+        {
+          "dx": 0.22,
+          "dy": 0.05,
+          "response": 0.314,
+          "accepted": false
+        },
+        {
+          "dx": 0.24,
+          "dy": -0.07,
+          "response": 0.32,
+          "accepted": false
+        },
+        {
+          "dx": 0.0,
+          "dy": 51.9,
+          "response": 0.455,
+          "accepted": false
+        },
+        {
+          "dx": 0.22,
+          "dy": -0.07,
+          "response": 0.324,
+          "accepted": false
+        },
+        {
+          "dx": 0.26,
+          "dy": 0.12,
+          "response": 0.271,
+          "accepted": false
+        },
+        {
+          "dx": 0.1,
+          "dy": -0.12,
+          "response": 0.289,
+          "accepted": false
+        },
+        {
+          "dx": -0.17,
+          "dy": 0.0,
+          "response": 0.334,
+          "accepted": false
+        },
+        {
+          "dx": -0.15,
+          "dy": -0.49,
+          "response": 0.295,
+          "accepted": false
+        },
+        {
+          "dx": 0.09,
+          "dy": -0.21,
+          "response": 0.255,
+          "accepted": false
+        },
+        {
+          "dx": 0.53,
+          "dy": 0.16,
+          "response": 0.275,
+          "accepted": false
+        },
+        {
+          "dx": 0.09,
+          "dy": -0.08,
+          "response": 0.246,
+          "accepted": false
+        },
+        {
+          "dx": -0.91,
+          "dy": 0.77,
+          "response": 0.548,
+          "accepted": false
+        },
+        {
+          "dx": -0.0,
+          "dy": -0.0,
+          "response": 1.0,
+          "accepted": false
+        }
+      ]
+    },
+    {
+      "id": "particles-2",
+      "family": "particles",
+      "config": {
+        "case": "particles-2",
+        "family": "particles",
+        "variant": 1,
+        "objects": [
+          {
+            "kind": "cat",
+            "color": "blue",
+            "hex": "#247bc1",
+            "behavior": "stationary",
+            "reverse": true,
+            "phase": 4.44362771766438,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "green",
+            "hex": "#15836c",
+            "behavior": "jump",
+            "reverse": false,
+            "phase": 3.1973832090660776,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "rabbit",
+            "color": "red",
+            "hex": "#d65c36",
+            "behavior": "flashing",
+            "reverse": true,
+            "phase": 2.8564024150433385,
+            "visible_frames": [
+              3,
+              11
+            ]
+          },
+          {
+            "kind": "turtle",
+            "color": "purple",
+            "hex": "#8355ad",
+            "behavior": "orbit",
+            "reverse": false,
+            "phase": 1.416995222290268,
+            "visible_frames": [
+              3,
+              11
+            ]
+          }
+        ],
+        "scale": 0.7,
+        "star_count": 8,
+        "reference_index": 12
+      },
+      "capture_ms": 1750.65,
+      "truth": {
+        "objects": {
+          "blue": {
+            "kind": "cat",
+            "behavior": "stationary"
+          },
+          "green": {
+            "kind": "bird",
+            "behavior": "jump"
+          },
+          "red": {
+            "kind": "rabbit",
+            "behavior": "flashing"
+          },
+          "purple": {
+            "kind": "turtle",
+            "behavior": "orbit"
+          }
+        },
+        "background_count": 8
+      },
+      "estimated_alignment": [
+        {
+          "dx": -0.08,
+          "dy": 0.08,
+          "response": 0.575,
+          "accepted": false
+        },
+        {
+          "dx": -0.04,
+          "dy": -0.01,
+          "response": 0.556,
+          "accepted": false
+        },
+        {
+          "dx": -0.06,
+          "dy": -0.07,
+          "response": 0.529,
+          "accepted": false
+        },
+        {
+          "dx": 0.1,
+          "dy": -0.01,
+          "response": 0.56,
+          "accepted": false
+        },
+        {
+          "dx": -0.06,
+          "dy": -0.03,
+          "response": 0.639,
+          "accepted": false
+        },
+        {
+          "dx": -0.06,
+          "dy": 0.03,
+          "response": 0.687,
+          "accepted": false
+        },
+        {
+          "dx": -0.07,
+          "dy": 0.01,
+          "response": 0.658,
+          "accepted": false
+        },
+        {
+          "dx": -0.05,
+          "dy": 0.01,
+          "response": 0.694,
+          "accepted": false
+        },
+        {
+          "dx": -0.04,
+          "dy": 0.06,
+          "response": 0.686,
+          "accepted": false
+        },
+        {
+          "dx": -0.07,
+          "dy": 0.04,
+          "response": 0.725,
+          "accepted": false
+        },
+        {
+          "dx": -0.07,
+          "dy": 0.02,
+          "response": 0.736,
+          "accepted": false
+        },
+        {
+          "dx": -0.33,
+          "dy": -0.38,
+          "response": 0.791,
+          "accepted": false
+        },
+        {
+          "dx": -0.0,
+          "dy": -0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": 0.17,
+          "dy": 0.4,
+          "response": 0.793,
+          "accepted": false
+        },
+        {
+          "dx": -0.04,
+          "dy": 0.18,
+          "response": 0.774,
+          "accepted": false
+        },
+        {
+          "dx": -0.07,
+          "dy": 0.02,
+          "response": 0.774,
+          "accepted": false
+        }
+      ]
+    },
+    {
+      "id": "particles-3",
+      "family": "particles",
+      "config": {
+        "case": "particles-3",
+        "family": "particles",
+        "variant": 2,
+        "objects": [
+          {
+            "kind": "cat",
+            "color": "purple",
+            "hex": "#8355ad",
+            "behavior": "orbit",
+            "reverse": false,
+            "phase": 2.152637721455031,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "turtle",
+            "color": "green",
+            "hex": "#15836c",
+            "behavior": "stationary",
+            "reverse": false,
+            "phase": 4.789300055664682,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "rabbit",
+            "color": "blue",
+            "hex": "#247bc1",
+            "behavior": "flashing",
+            "reverse": true,
+            "phase": 2.27465906844353,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          },
+          {
+            "kind": "bird",
+            "color": "red",
+            "hex": "#d65c36",
+            "behavior": "vertical",
+            "reverse": false,
+            "phase": 5.482217966081182,
+            "visible_frames": [
+              1,
+              2,
+              7,
+              8,
+              13
+            ]
+          }
+        ],
+        "scale": 0.85,
+        "star_count": 5,
+        "reference_index": 0
+      },
+      "capture_ms": 1725.3,
+      "truth": {
+        "objects": {
+          "purple": {
+            "kind": "cat",
+            "behavior": "orbit"
+          },
+          "green": {
+            "kind": "turtle",
+            "behavior": "stationary"
+          },
+          "blue": {
+            "kind": "rabbit",
+            "behavior": "flashing"
+          },
+          "red": {
+            "kind": "bird",
+            "behavior": "vertical"
+          }
+        },
+        "background_count": 5
+      },
+      "estimated_alignment": [
+        {
+          "dx": 0.0,
+          "dy": 0.0,
+          "response": 1.0,
+          "accepted": false
+        },
+        {
+          "dx": 0.1,
+          "dy": 0.41,
+          "response": 0.508,
+          "accepted": false
+        },
+        {
+          "dx": 0.11,
+          "dy": -0.19,
+          "response": 0.542,
+          "accepted": false
+        },
+        {
+          "dx": 0.07,
+          "dy": 0.07,
+          "response": 0.623,
+          "accepted": false
+        },
+        {
+          "dx": 0.02,
+          "dy": -0.1,
+          "response": 0.569,
+          "accepted": false
+        },
+        {
+          "dx": 0.13,
+          "dy": -0.0,
+          "response": 0.581,
+          "accepted": false
+        },
+        {
+          "dx": 0.06,
+          "dy": 0.02,
+          "response": 0.575,
+          "accepted": false
+        },
+        {
+          "dx": 0.05,
+          "dy": -0.1,
+          "response": 0.53,
+          "accepted": false
+        },
+        {
+          "dx": -0.04,
+          "dy": -0.06,
+          "response": 0.489,
+          "accepted": false
+        },
+        {
+          "dx": 0.07,
+          "dy": 0.07,
+          "response": 0.485,
+          "accepted": false
+        },
+        {
+          "dx": 0.03,
+          "dy": -0.08,
+          "response": 0.457,
+          "accepted": false
+        },
+        {
+          "dx": 0.03,
+          "dy": -0.05,
+          "response": 0.445,
+          "accepted": false
+        },
+        {
+          "dx": -0.04,
+          "dy": 0.04,
+          "response": 0.461,
+          "accepted": false
+        },
+        {
+          "dx": 0.01,
+          "dy": -0.02,
+          "response": 0.461,
+          "accepted": false
+        },
+        {
+          "dx": 0.14,
+          "dy": -0.17,
+          "response": 0.53,
+          "accepted": false
+        },
+        {
+          "dx": 0.02,
+          "dy": -0.02,
+          "response": 0.851,
+          "accepted": false
+        }
+      ]
+    }
+  ],
+  "stimuli": [
+    {
+      "sample": "0a03b3a0bd5d",
+      "case": "neon-1",
+      "family": "neon",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0a03b3a0bd5d\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0a03b3a0bd5d\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0a03b3a0bd5d\\prompt.txt",
+      "processing_ms": 0.57,
+      "two_png_bytes": 127261,
+      "hashes": {
+        "a.png": "992aa19cdda4e17aa1574252bee969919f04b4626b01578b2a4c9c4f3ffd2ae1",
+        "b.png": "0f878327cc4a1f64c11a09e94d43b887a94553306f69436c1a316a11d6859641"
+      }
+    },
+    {
+      "sample": "de78b305f651",
+      "case": "neon-1",
+      "family": "neon",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\de78b305f651\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\de78b305f651\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\de78b305f651\\prompt.txt",
+      "processing_ms": 1001.54,
+      "two_png_bytes": 127412,
+      "hashes": {
+        "a.png": "992aa19cdda4e17aa1574252bee969919f04b4626b01578b2a4c9c4f3ffd2ae1",
+        "b.png": "7d1b3d25c0f9765d03276f646c95969981260029e6ba87cb1264b01ce20bb4b8"
+      }
+    },
+    {
+      "sample": "4f8e8e6ce44d",
+      "case": "neon-1",
+      "family": "neon",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4f8e8e6ce44d\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4f8e8e6ce44d\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4f8e8e6ce44d\\prompt.txt",
+      "processing_ms": 1344.04,
+      "two_png_bytes": 127417,
+      "hashes": {
+        "a.png": "992aa19cdda4e17aa1574252bee969919f04b4626b01578b2a4c9c4f3ffd2ae1",
+        "b.png": "95864884306627890bab8f3c88f64aa66cc7aeab898eb88c906314714ae85ecc"
+      }
+    },
+    {
+      "sample": "950eb60f3761",
+      "case": "neon-1",
+      "family": "neon",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\950eb60f3761\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\950eb60f3761\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\950eb60f3761\\prompt.txt",
+      "processing_ms": 1572.44,
+      "two_png_bytes": 130135,
+      "hashes": {
+        "a.png": "992aa19cdda4e17aa1574252bee969919f04b4626b01578b2a4c9c4f3ffd2ae1",
+        "b.png": "1d881693c38b72afc2f12ca25e794e2dc5447cbf39cdcf53d3d223c6667227b1"
+      }
+    },
+    {
+      "sample": "681a2c91321e",
+      "case": "neon-1",
+      "family": "neon",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\681a2c91321e\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\681a2c91321e\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\681a2c91321e\\prompt.txt",
+      "processing_ms": 53.04,
+      "two_png_bytes": 116401,
+      "hashes": {
+        "a.png": "992aa19cdda4e17aa1574252bee969919f04b4626b01578b2a4c9c4f3ffd2ae1",
+        "b.png": "19aa04858e889ef3ca810ac264e21377fa5f43854feef2167d8812fcff754b6f"
+      }
+    },
+    {
+      "sample": "b33e09c09fea",
+      "case": "neon-1",
+      "family": "neon",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\b33e09c09fea\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\b33e09c09fea\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\b33e09c09fea\\prompt.txt",
+      "processing_ms": 1703.87,
+      "two_png_bytes": 153826,
+      "hashes": {
+        "a.png": "992aa19cdda4e17aa1574252bee969919f04b4626b01578b2a4c9c4f3ffd2ae1",
+        "b.png": "e46e54ef5d2e0c14992073cadf27510b49d9ceccd101167ef49baa1c315fa93c"
+      }
+    },
+    {
+      "sample": "894e2ce55c6e",
+      "case": "neon-1",
+      "family": "neon",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\894e2ce55c6e\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\894e2ce55c6e\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\894e2ce55c6e\\prompt.txt",
+      "processing_ms": 2267.47,
+      "two_png_bytes": 153826,
+      "hashes": {
+        "a.png": "992aa19cdda4e17aa1574252bee969919f04b4626b01578b2a4c9c4f3ffd2ae1",
+        "b.png": "e46e54ef5d2e0c14992073cadf27510b49d9ceccd101167ef49baa1c315fa93c"
+      }
+    },
+    {
+      "sample": "f4e2ea161005",
+      "case": "neon-2",
+      "family": "neon",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f4e2ea161005\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f4e2ea161005\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f4e2ea161005\\prompt.txt",
+      "processing_ms": 0.42,
+      "two_png_bytes": 110326,
+      "hashes": {
+        "a.png": "3f0079014f3ff9d3c731243eabd46aacfd32196c18cd272c04240d47c7f8cf0e",
+        "b.png": "5db48bd697efcc25a7683928fa6cbaba65bf95425c2b6820d6185d8ab78b2886"
+      }
+    },
+    {
+      "sample": "5babab311291",
+      "case": "neon-2",
+      "family": "neon",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\5babab311291\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\5babab311291\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\5babab311291\\prompt.txt",
+      "processing_ms": 1196.14,
+      "two_png_bytes": 112029,
+      "hashes": {
+        "a.png": "3f0079014f3ff9d3c731243eabd46aacfd32196c18cd272c04240d47c7f8cf0e",
+        "b.png": "061aedee83082820df41a9818e94c282996e392b756c2068321c1aae8b755af3"
+      }
+    },
+    {
+      "sample": "e7c1f3ca5956",
+      "case": "neon-2",
+      "family": "neon",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e7c1f3ca5956\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e7c1f3ca5956\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e7c1f3ca5956\\prompt.txt",
+      "processing_ms": 1465.44,
+      "two_png_bytes": 113480,
+      "hashes": {
+        "a.png": "3f0079014f3ff9d3c731243eabd46aacfd32196c18cd272c04240d47c7f8cf0e",
+        "b.png": "a8ed71e5990d77f5ef71e913e01f7a2bcd7a99146c02423e4e01463f96b51e95"
+      }
+    },
+    {
+      "sample": "b20f736eb678",
+      "case": "neon-2",
+      "family": "neon",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\b20f736eb678\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\b20f736eb678\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\b20f736eb678\\prompt.txt",
+      "processing_ms": 1672.59,
+      "two_png_bytes": 113981,
+      "hashes": {
+        "a.png": "3f0079014f3ff9d3c731243eabd46aacfd32196c18cd272c04240d47c7f8cf0e",
+        "b.png": "6628dca22e9600a74cdd476e462b085968276c5f9f0f06ca5be58571f89ed715"
+      }
+    },
+    {
+      "sample": "4779bc9c5343",
+      "case": "neon-2",
+      "family": "neon",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4779bc9c5343\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4779bc9c5343\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4779bc9c5343\\prompt.txt",
+      "processing_ms": 62.75,
+      "two_png_bytes": 109707,
+      "hashes": {
+        "a.png": "3f0079014f3ff9d3c731243eabd46aacfd32196c18cd272c04240d47c7f8cf0e",
+        "b.png": "227c9540651160c805aa10c5a367162e0850abf1cad346a163db6c0421ba4e29"
+      }
+    },
+    {
+      "sample": "074cdf0c34c3",
+      "case": "neon-2",
+      "family": "neon",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\074cdf0c34c3\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\074cdf0c34c3\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\074cdf0c34c3\\prompt.txt",
+      "processing_ms": 1847.84,
+      "two_png_bytes": 130423,
+      "hashes": {
+        "a.png": "3f0079014f3ff9d3c731243eabd46aacfd32196c18cd272c04240d47c7f8cf0e",
+        "b.png": "da8cc0f371d6fa4899017c4988a590530ad18bd87d34eb19632ef20028efd022"
+      }
+    },
+    {
+      "sample": "9dab65932521",
+      "case": "neon-2",
+      "family": "neon",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\9dab65932521\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\9dab65932521\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\9dab65932521\\prompt.txt",
+      "processing_ms": 2180.14,
+      "two_png_bytes": 130423,
+      "hashes": {
+        "a.png": "3f0079014f3ff9d3c731243eabd46aacfd32196c18cd272c04240d47c7f8cf0e",
+        "b.png": "da8cc0f371d6fa4899017c4988a590530ad18bd87d34eb19632ef20028efd022"
+      }
+    },
+    {
+      "sample": "6fcda5bd1cab",
+      "case": "neon-3",
+      "family": "neon",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6fcda5bd1cab\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6fcda5bd1cab\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6fcda5bd1cab\\prompt.txt",
+      "processing_ms": 0.93,
+      "two_png_bytes": 140356,
+      "hashes": {
+        "a.png": "3058c6b6e031901f2216c08a6f70bb019ba2e1b693d17339d4f806cc8cb837f6",
+        "b.png": "1b85e8df16671269747da0c697c48451838c6f4e16a83c82298c0f74a4dfbc8c"
+      }
+    },
+    {
+      "sample": "881fc1161ba5",
+      "case": "neon-3",
+      "family": "neon",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\881fc1161ba5\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\881fc1161ba5\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\881fc1161ba5\\prompt.txt",
+      "processing_ms": 1117.8,
+      "two_png_bytes": 141562,
+      "hashes": {
+        "a.png": "3058c6b6e031901f2216c08a6f70bb019ba2e1b693d17339d4f806cc8cb837f6",
+        "b.png": "be5b083a5580e6cf9d7f53390c80bf1a20b190875a5ee45a2f581e00e07b0776"
+      }
+    },
+    {
+      "sample": "71ce3de70717",
+      "case": "neon-3",
+      "family": "neon",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\71ce3de70717\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\71ce3de70717\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\71ce3de70717\\prompt.txt",
+      "processing_ms": 1451.97,
+      "two_png_bytes": 142388,
+      "hashes": {
+        "a.png": "3058c6b6e031901f2216c08a6f70bb019ba2e1b693d17339d4f806cc8cb837f6",
+        "b.png": "92e4c8349bb0fa49d149207392e6e40c69334e328eff83d991663611c1237e81"
+      }
+    },
+    {
+      "sample": "5b43f6688b67",
+      "case": "neon-3",
+      "family": "neon",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\5b43f6688b67\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\5b43f6688b67\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\5b43f6688b67\\prompt.txt",
+      "processing_ms": 1692.83,
+      "two_png_bytes": 143153,
+      "hashes": {
+        "a.png": "3058c6b6e031901f2216c08a6f70bb019ba2e1b693d17339d4f806cc8cb837f6",
+        "b.png": "3bbb3d521d9b64a41e5875c356ca47fcc9dddbca53364ef8c6fbac3480c0d88b"
+      }
+    },
+    {
+      "sample": "b5898bd71b6e",
+      "case": "neon-3",
+      "family": "neon",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\b5898bd71b6e\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\b5898bd71b6e\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\b5898bd71b6e\\prompt.txt",
+      "processing_ms": 36.53,
+      "two_png_bytes": 151707,
+      "hashes": {
+        "a.png": "3058c6b6e031901f2216c08a6f70bb019ba2e1b693d17339d4f806cc8cb837f6",
+        "b.png": "fd9653ec5dc1c162684a590a5fc886c03e22c69e7f004742266608f605eae87d"
+      }
+    },
+    {
+      "sample": "0402f1ca4bdd",
+      "case": "neon-3",
+      "family": "neon",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0402f1ca4bdd\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0402f1ca4bdd\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0402f1ca4bdd\\prompt.txt",
+      "processing_ms": 1848.94,
+      "two_png_bytes": 159523,
+      "hashes": {
+        "a.png": "3058c6b6e031901f2216c08a6f70bb019ba2e1b693d17339d4f806cc8cb837f6",
+        "b.png": "458126f617a6792cf4da3f593b155b926b72457fe93f2c992cdfbd2c83cfd997"
+      }
+    },
+    {
+      "sample": "f5e178970291",
+      "case": "neon-3",
+      "family": "neon",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f5e178970291\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f5e178970291\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f5e178970291\\prompt.txt",
+      "processing_ms": 2237.85,
+      "two_png_bytes": 159523,
+      "hashes": {
+        "a.png": "3058c6b6e031901f2216c08a6f70bb019ba2e1b693d17339d4f806cc8cb837f6",
+        "b.png": "458126f617a6792cf4da3f593b155b926b72457fe93f2c992cdfbd2c83cfd997"
+      }
+    },
+    {
+      "sample": "7521a720c296",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\7521a720c296\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\7521a720c296\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\7521a720c296\\prompt.txt",
+      "processing_ms": 0.74,
+      "two_png_bytes": 21384,
+      "hashes": {
+        "a.png": "d975e7958c3d286ef65a9a43896821003915ea54d7037c388048a59fe01e5c31",
+        "b.png": "351f58ed46361c8cda91c8ea86cb0e8c61e45430ce3bef9ead2ad85a75c0d76f"
+      }
+    },
+    {
+      "sample": "00d362c2bbdf",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\00d362c2bbdf\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\00d362c2bbdf\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\00d362c2bbdf\\prompt.txt",
+      "processing_ms": 1120.75,
+      "two_png_bytes": 30565,
+      "hashes": {
+        "a.png": "d975e7958c3d286ef65a9a43896821003915ea54d7037c388048a59fe01e5c31",
+        "b.png": "9f2471bd954135e751b14d1a084250a57a0852770fa5bfcb4db1c43d8c3bb127"
+      }
+    },
+    {
+      "sample": "9e07d3ce73ed",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\9e07d3ce73ed\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\9e07d3ce73ed\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\9e07d3ce73ed\\prompt.txt",
+      "processing_ms": 1463.55,
+      "two_png_bytes": 31153,
+      "hashes": {
+        "a.png": "d975e7958c3d286ef65a9a43896821003915ea54d7037c388048a59fe01e5c31",
+        "b.png": "1fdbfb3a044bab79eb8038ea46c3d5aa0bac821c006f610af0a4247769e9ba98"
+      }
+    },
+    {
+      "sample": "4c5386292e90",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4c5386292e90\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4c5386292e90\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4c5386292e90\\prompt.txt",
+      "processing_ms": 1552.0,
+      "two_png_bytes": 35000,
+      "hashes": {
+        "a.png": "d975e7958c3d286ef65a9a43896821003915ea54d7037c388048a59fe01e5c31",
+        "b.png": "dfdc51a2a97d317fe483a5d541ba36f8f62aa59761d9c88078ea77d55ee31550"
+      }
+    },
+    {
+      "sample": "0e726ad32feb",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0e726ad32feb\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0e726ad32feb\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0e726ad32feb\\prompt.txt",
+      "processing_ms": 46.4,
+      "two_png_bytes": 39118,
+      "hashes": {
+        "a.png": "d975e7958c3d286ef65a9a43896821003915ea54d7037c388048a59fe01e5c31",
+        "b.png": "f2a60ae4127ab4f9629b48d92130e7d422b9f63ea7d14cd58085713cecaa94db"
+      }
+    },
+    {
+      "sample": "b6f0356a18d0",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\b6f0356a18d0\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\b6f0356a18d0\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\b6f0356a18d0\\prompt.txt",
+      "processing_ms": 1853.68,
+      "two_png_bytes": 36368,
+      "hashes": {
+        "a.png": "d975e7958c3d286ef65a9a43896821003915ea54d7037c388048a59fe01e5c31",
+        "b.png": "0845534e6e4f68e05734927ce3372eacc7764aa5a70bb4fe452a26f52a8c25bf"
+      }
+    },
+    {
+      "sample": "29e46c8a0279",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\29e46c8a0279\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\29e46c8a0279\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\29e46c8a0279\\prompt.txt",
+      "processing_ms": 2256.34,
+      "two_png_bytes": 36368,
+      "hashes": {
+        "a.png": "d975e7958c3d286ef65a9a43896821003915ea54d7037c388048a59fe01e5c31",
+        "b.png": "0845534e6e4f68e05734927ce3372eacc7764aa5a70bb4fe452a26f52a8c25bf"
+      }
+    },
+    {
+      "sample": "0dacebfcc14b",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0dacebfcc14b\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0dacebfcc14b\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0dacebfcc14b\\prompt.txt",
+      "processing_ms": 0.51,
+      "two_png_bytes": 19735,
+      "hashes": {
+        "a.png": "2f9e77dd8b0c353e855263a6bd7b2a59ac7d9b06817552f4e84bb576c9b994d1",
+        "b.png": "2421045461595e8147ed7f815eabe7b15b3eb41ffbd7a7a22d9abc18d2e71c8a"
+      }
+    },
+    {
+      "sample": "16daae8db367",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\16daae8db367\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\16daae8db367\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\16daae8db367\\prompt.txt",
+      "processing_ms": 1173.96,
+      "two_png_bytes": 43466,
+      "hashes": {
+        "a.png": "2f9e77dd8b0c353e855263a6bd7b2a59ac7d9b06817552f4e84bb576c9b994d1",
+        "b.png": "33b34199e3756231ff61bffaabb7d15fafcdf1239f9b41a2ca1a36710161a4ea"
+      }
+    },
+    {
+      "sample": "e84f51fd3b31",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e84f51fd3b31\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e84f51fd3b31\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e84f51fd3b31\\prompt.txt",
+      "processing_ms": 1519.14,
+      "two_png_bytes": 40999,
+      "hashes": {
+        "a.png": "2f9e77dd8b0c353e855263a6bd7b2a59ac7d9b06817552f4e84bb576c9b994d1",
+        "b.png": "71d0e99504ec15a1320e2c819d160414fe54eb1fdd608b80de66b616ec4cb964"
+      }
+    },
+    {
+      "sample": "3ec454e5837d",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\3ec454e5837d\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\3ec454e5837d\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\3ec454e5837d\\prompt.txt",
+      "processing_ms": 1740.67,
+      "two_png_bytes": 42412,
+      "hashes": {
+        "a.png": "2f9e77dd8b0c353e855263a6bd7b2a59ac7d9b06817552f4e84bb576c9b994d1",
+        "b.png": "585f8f880fd52ad3e1ea226e0126266beefb2683d1095c513a4e220507fa5ea4"
+      }
+    },
+    {
+      "sample": "8f3ac4a3847c",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\8f3ac4a3847c\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\8f3ac4a3847c\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\8f3ac4a3847c\\prompt.txt",
+      "processing_ms": 57.55,
+      "two_png_bytes": 36320,
+      "hashes": {
+        "a.png": "2f9e77dd8b0c353e855263a6bd7b2a59ac7d9b06817552f4e84bb576c9b994d1",
+        "b.png": "06bbc4eba5bb04a8b85de8eba7793e68bb88e4010032ca17e5d2c59dfc2cd8d9"
+      }
+    },
+    {
+      "sample": "ac2f50237313",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\ac2f50237313\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\ac2f50237313\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\ac2f50237313\\prompt.txt",
+      "processing_ms": 1637.8,
+      "two_png_bytes": 40495,
+      "hashes": {
+        "a.png": "2f9e77dd8b0c353e855263a6bd7b2a59ac7d9b06817552f4e84bb576c9b994d1",
+        "b.png": "e9da8c7cccf5ab210afdb5fbaee3ac58b66d34a380fa8bc1126a22176ee858a0"
+      }
+    },
+    {
+      "sample": "abcf78d99f6c",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\abcf78d99f6c\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\abcf78d99f6c\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\abcf78d99f6c\\prompt.txt",
+      "processing_ms": 2099.36,
+      "two_png_bytes": 40495,
+      "hashes": {
+        "a.png": "2f9e77dd8b0c353e855263a6bd7b2a59ac7d9b06817552f4e84bb576c9b994d1",
+        "b.png": "e9da8c7cccf5ab210afdb5fbaee3ac58b66d34a380fa8bc1126a22176ee858a0"
+      }
+    },
+    {
+      "sample": "52e5a78f2e51",
+      "case": "occlusion-3",
+      "family": "occlusion",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\52e5a78f2e51\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\52e5a78f2e51\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\52e5a78f2e51\\prompt.txt",
+      "processing_ms": 0.62,
+      "two_png_bytes": 18667,
+      "hashes": {
+        "a.png": "17b05833d884c63e579b078bcae77893ab38d0c9e2efff3aae10c6d2480ff716",
+        "b.png": "85677646a2114da64e8e7cb9fb451c889c1b3361f424347b1c79714e4d1c18eb"
+      }
+    },
+    {
+      "sample": "97c12c6965af",
+      "case": "occlusion-3",
+      "family": "occlusion",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\97c12c6965af\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\97c12c6965af\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\97c12c6965af\\prompt.txt",
+      "processing_ms": 1047.82,
+      "two_png_bytes": 35123,
+      "hashes": {
+        "a.png": "17b05833d884c63e579b078bcae77893ab38d0c9e2efff3aae10c6d2480ff716",
+        "b.png": "2587214aa38e41289f5648ba28f3070804ea0daec4afa85ea570abb0d0fdf9c8"
+      }
+    },
+    {
+      "sample": "6627f925bf64",
+      "case": "occlusion-3",
+      "family": "occlusion",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6627f925bf64\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6627f925bf64\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6627f925bf64\\prompt.txt",
+      "processing_ms": 1379.97,
+      "two_png_bytes": 32526,
+      "hashes": {
+        "a.png": "17b05833d884c63e579b078bcae77893ab38d0c9e2efff3aae10c6d2480ff716",
+        "b.png": "d1d57bec32e66bae5c77a12c9645494cc14ff5b5a9e0cbcd144188ec79e5738d"
+      }
+    },
+    {
+      "sample": "f96ae4cc33d2",
+      "case": "occlusion-3",
+      "family": "occlusion",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f96ae4cc33d2\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f96ae4cc33d2\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f96ae4cc33d2\\prompt.txt",
+      "processing_ms": 1551.76,
+      "two_png_bytes": 34335,
+      "hashes": {
+        "a.png": "17b05833d884c63e579b078bcae77893ab38d0c9e2efff3aae10c6d2480ff716",
+        "b.png": "e656fb19fc92646a8504317fa39acbeac01b65ffde9ccc187e9e36adf4f13a64"
+      }
+    },
+    {
+      "sample": "8c774b45845b",
+      "case": "occlusion-3",
+      "family": "occlusion",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\8c774b45845b\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\8c774b45845b\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\8c774b45845b\\prompt.txt",
+      "processing_ms": 42.95,
+      "two_png_bytes": 35783,
+      "hashes": {
+        "a.png": "17b05833d884c63e579b078bcae77893ab38d0c9e2efff3aae10c6d2480ff716",
+        "b.png": "f279407070c9328e51de543236f8fbeb1c6b66e95294715e3edb771e9ce3a2cd"
+      }
+    },
+    {
+      "sample": "46e971ac9850",
+      "case": "occlusion-3",
+      "family": "occlusion",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\46e971ac9850\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\46e971ac9850\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\46e971ac9850\\prompt.txt",
+      "processing_ms": 2049.43,
+      "two_png_bytes": 33748,
+      "hashes": {
+        "a.png": "17b05833d884c63e579b078bcae77893ab38d0c9e2efff3aae10c6d2480ff716",
+        "b.png": "1b2d9b9c7a7891f92aba4f4bd4c5e903ed1baa89d2c35a748b685767255280a8"
+      }
+    },
+    {
+      "sample": "bc4ef52fbbce",
+      "case": "occlusion-3",
+      "family": "occlusion",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\bc4ef52fbbce\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\bc4ef52fbbce\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\bc4ef52fbbce\\prompt.txt",
+      "processing_ms": 2719.65,
+      "two_png_bytes": 33748,
+      "hashes": {
+        "a.png": "17b05833d884c63e579b078bcae77893ab38d0c9e2efff3aae10c6d2480ff716",
+        "b.png": "1b2d9b9c7a7891f92aba4f4bd4c5e903ed1baa89d2c35a748b685767255280a8"
+      }
+    },
+    {
+      "sample": "18f2b3acd7ae",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\18f2b3acd7ae\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\18f2b3acd7ae\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\18f2b3acd7ae\\prompt.txt",
+      "processing_ms": 0.68,
+      "two_png_bytes": 18701,
+      "hashes": {
+        "a.png": "21fa9915e9bda925f65d405720fb9d2afaa27d3787742274af6063941f9bef3a",
+        "b.png": "f740b9b59a7e4adbdb275af07742dba24dbf2a725dbcaa16764a506c1fd19737"
+      }
+    },
+    {
+      "sample": "37d486d62d49",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\37d486d62d49\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\37d486d62d49\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\37d486d62d49\\prompt.txt",
+      "processing_ms": 1060.83,
+      "two_png_bytes": 39098,
+      "hashes": {
+        "a.png": "21fa9915e9bda925f65d405720fb9d2afaa27d3787742274af6063941f9bef3a",
+        "b.png": "fa081fbae47a05462a7666673110713b5ac7a98da587fc7f98a886df4da6271d"
+      }
+    },
+    {
+      "sample": "76a19e902349",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\76a19e902349\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\76a19e902349\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\76a19e902349\\prompt.txt",
+      "processing_ms": 1600.01,
+      "two_png_bytes": 37803,
+      "hashes": {
+        "a.png": "21fa9915e9bda925f65d405720fb9d2afaa27d3787742274af6063941f9bef3a",
+        "b.png": "f4b6dfc26a644802ebec1fd9f8f45e1adfb96408ad0102737dccaaaec0c9849a"
+      }
+    },
+    {
+      "sample": "2d263bb85b24",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\2d263bb85b24\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\2d263bb85b24\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\2d263bb85b24\\prompt.txt",
+      "processing_ms": 1774.26,
+      "two_png_bytes": 48464,
+      "hashes": {
+        "a.png": "21fa9915e9bda925f65d405720fb9d2afaa27d3787742274af6063941f9bef3a",
+        "b.png": "b82154e14e0eb1128b8f660cab09f3629d6ea67ad158e9ba429e7ae055d5ce16"
+      }
+    },
+    {
+      "sample": "fe92dfc93df5",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\fe92dfc93df5\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\fe92dfc93df5\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\fe92dfc93df5\\prompt.txt",
+      "processing_ms": 40.01,
+      "two_png_bytes": 47290,
+      "hashes": {
+        "a.png": "21fa9915e9bda925f65d405720fb9d2afaa27d3787742274af6063941f9bef3a",
+        "b.png": "cc9c9529c2f2ef07ad97e0d98a61a04f52f48939a7274bcef34abc298b3ca2c6"
+      }
+    },
+    {
+      "sample": "f5368abd3aaa",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f5368abd3aaa\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f5368abd3aaa\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f5368abd3aaa\\prompt.txt",
+      "processing_ms": 1766.93,
+      "two_png_bytes": 49419,
+      "hashes": {
+        "a.png": "21fa9915e9bda925f65d405720fb9d2afaa27d3787742274af6063941f9bef3a",
+        "b.png": "559c68263ef2cf431e56060af43fc182d89c602be9714281576836dc4e70ccf7"
+      }
+    },
+    {
+      "sample": "52a3344236bb",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\52a3344236bb\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\52a3344236bb\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\52a3344236bb\\prompt.txt",
+      "processing_ms": 2236.94,
+      "two_png_bytes": 49419,
+      "hashes": {
+        "a.png": "21fa9915e9bda925f65d405720fb9d2afaa27d3787742274af6063941f9bef3a",
+        "b.png": "559c68263ef2cf431e56060af43fc182d89c602be9714281576836dc4e70ccf7"
+      }
+    },
+    {
+      "sample": "c9406aedc707",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\c9406aedc707\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\c9406aedc707\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\c9406aedc707\\prompt.txt",
+      "processing_ms": 0.41,
+      "two_png_bytes": 15924,
+      "hashes": {
+        "a.png": "882b43cc1254873372b77348f1db1ce7683cbeab39cdb7720936c76aec82432c",
+        "b.png": "555e5ad7206b6774eef26b6725761cd4db226ac240aa6a046d384936d4c4482d"
+      }
+    },
+    {
+      "sample": "e8e410a04bc6",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e8e410a04bc6\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e8e410a04bc6\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e8e410a04bc6\\prompt.txt",
+      "processing_ms": 1273.28,
+      "two_png_bytes": 44093,
+      "hashes": {
+        "a.png": "882b43cc1254873372b77348f1db1ce7683cbeab39cdb7720936c76aec82432c",
+        "b.png": "984975d2181bbf0007cdf7d11ee38b992e525d4694b10f1c1457797662585ab9"
+      }
+    },
+    {
+      "sample": "5c8908d84880",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\5c8908d84880\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\5c8908d84880\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\5c8908d84880\\prompt.txt",
+      "processing_ms": 1680.16,
+      "two_png_bytes": 46066,
+      "hashes": {
+        "a.png": "882b43cc1254873372b77348f1db1ce7683cbeab39cdb7720936c76aec82432c",
+        "b.png": "215ad37d20bcdb6498a4fa939a20f52a60fb2701e59738763f00cfd575d4c35c"
+      }
+    },
+    {
+      "sample": "a950dd56e049",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\a950dd56e049\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\a950dd56e049\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\a950dd56e049\\prompt.txt",
+      "processing_ms": 1793.74,
+      "two_png_bytes": 47750,
+      "hashes": {
+        "a.png": "882b43cc1254873372b77348f1db1ce7683cbeab39cdb7720936c76aec82432c",
+        "b.png": "4ec249b7d996b262a673840467d676bdc749e92fb588532d05fdf5614d7b6a98"
+      }
+    },
+    {
+      "sample": "0fa4b6ff0447",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0fa4b6ff0447\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0fa4b6ff0447\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0fa4b6ff0447\\prompt.txt",
+      "processing_ms": 63.23,
+      "two_png_bytes": 40615,
+      "hashes": {
+        "a.png": "882b43cc1254873372b77348f1db1ce7683cbeab39cdb7720936c76aec82432c",
+        "b.png": "38bb3396cb2ec3024f5db63165164700ddcb4ad1d1a32c5180c6a1f3575edde2"
+      }
+    },
+    {
+      "sample": "f0c5a9bd3734",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f0c5a9bd3734\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f0c5a9bd3734\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f0c5a9bd3734\\prompt.txt",
+      "processing_ms": 2096.09,
+      "two_png_bytes": 46798,
+      "hashes": {
+        "a.png": "882b43cc1254873372b77348f1db1ce7683cbeab39cdb7720936c76aec82432c",
+        "b.png": "132d3f5dc17f224277f61e55979107e22abc9ca8d5dab7c9808df4bc276932f7"
+      }
+    },
+    {
+      "sample": "cf1a4ed10ab4",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\cf1a4ed10ab4\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\cf1a4ed10ab4\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\cf1a4ed10ab4\\prompt.txt",
+      "processing_ms": 2278.59,
+      "two_png_bytes": 49792,
+      "hashes": {
+        "a.png": "882b43cc1254873372b77348f1db1ce7683cbeab39cdb7720936c76aec82432c",
+        "b.png": "c087d069b0f8d885a4fce7a2c3ef6c7c8c19199692c468bd5ebadbbaeb8e03de"
+      }
+    },
+    {
+      "sample": "66aeb82deaa2",
+      "case": "camera-3",
+      "family": "camera",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\66aeb82deaa2\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\66aeb82deaa2\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\66aeb82deaa2\\prompt.txt",
+      "processing_ms": 0.74,
+      "two_png_bytes": 20140,
+      "hashes": {
+        "a.png": "24e1fee17c0766f1c9c14bf06500494cc6036fd51ede7b7cc763ef7b9ef3d8a0",
+        "b.png": "b130b693ea0d029d52145b6443ce695ce4a39be66dab64a349b761fb6d6f9bb9"
+      }
+    },
+    {
+      "sample": "fa7d45274748",
+      "case": "camera-3",
+      "family": "camera",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\fa7d45274748\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\fa7d45274748\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\fa7d45274748\\prompt.txt",
+      "processing_ms": 963.77,
+      "two_png_bytes": 51078,
+      "hashes": {
+        "a.png": "24e1fee17c0766f1c9c14bf06500494cc6036fd51ede7b7cc763ef7b9ef3d8a0",
+        "b.png": "6201a1384b3dbee24cd976c1b54f3c757467ff03475d63e1b1fda740f1121dc1"
+      }
+    },
+    {
+      "sample": "bce72e0f0936",
+      "case": "camera-3",
+      "family": "camera",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\bce72e0f0936\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\bce72e0f0936\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\bce72e0f0936\\prompt.txt",
+      "processing_ms": 1418.62,
+      "two_png_bytes": 59469,
+      "hashes": {
+        "a.png": "24e1fee17c0766f1c9c14bf06500494cc6036fd51ede7b7cc763ef7b9ef3d8a0",
+        "b.png": "15e812d7e393dfb611851f224a9fd55759ab1444832b1b04e63a4050d1800968"
+      }
+    },
+    {
+      "sample": "ee5f8125a1b2",
+      "case": "camera-3",
+      "family": "camera",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\ee5f8125a1b2\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\ee5f8125a1b2\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\ee5f8125a1b2\\prompt.txt",
+      "processing_ms": 1615.41,
+      "two_png_bytes": 64075,
+      "hashes": {
+        "a.png": "24e1fee17c0766f1c9c14bf06500494cc6036fd51ede7b7cc763ef7b9ef3d8a0",
+        "b.png": "ceeb7e0fa4317e0d3842aaf2ee60f65ef0b80b3c8a35add1340dec4184b89a7e"
+      }
+    },
+    {
+      "sample": "f7fe0902ffa4",
+      "case": "camera-3",
+      "family": "camera",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f7fe0902ffa4\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f7fe0902ffa4\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\f7fe0902ffa4\\prompt.txt",
+      "processing_ms": 138.05,
+      "two_png_bytes": 48038,
+      "hashes": {
+        "a.png": "24e1fee17c0766f1c9c14bf06500494cc6036fd51ede7b7cc763ef7b9ef3d8a0",
+        "b.png": "ad6512b39268a97111d4003a9901528e7eedb8e5ed0e0647bb3be31b02389742"
+      }
+    },
+    {
+      "sample": "4adef89e1696",
+      "case": "camera-3",
+      "family": "camera",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4adef89e1696\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4adef89e1696\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4adef89e1696\\prompt.txt",
+      "processing_ms": 1784.48,
+      "two_png_bytes": 60440,
+      "hashes": {
+        "a.png": "24e1fee17c0766f1c9c14bf06500494cc6036fd51ede7b7cc763ef7b9ef3d8a0",
+        "b.png": "95dc3cfa774e5b9ebdaad99cb65f7f7b7725b35953402a22a19a6a0b672d4f5b"
+      }
+    },
+    {
+      "sample": "3c443fabecbb",
+      "case": "camera-3",
+      "family": "camera",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\3c443fabecbb\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\3c443fabecbb\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\3c443fabecbb\\prompt.txt",
+      "processing_ms": 2147.38,
+      "two_png_bytes": 61521,
+      "hashes": {
+        "a.png": "24e1fee17c0766f1c9c14bf06500494cc6036fd51ede7b7cc763ef7b9ef3d8a0",
+        "b.png": "af7f6fda50c63b3084a095d596c6e321571008e6adce683457decae8e1f349b9"
+      }
+    },
+    {
+      "sample": "0627cd646523",
+      "case": "crossing-1",
+      "family": "crossing",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0627cd646523\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0627cd646523\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0627cd646523\\prompt.txt",
+      "processing_ms": 0.55,
+      "two_png_bytes": 18820,
+      "hashes": {
+        "a.png": "1cdcee33920920f3349d1b34746b92c7bc9abab4e299cd48163685211f2b8550",
+        "b.png": "03bb37a3e956896b340c318e8cb6ea11ce10df8d47b8c192d1258ce0c309b16b"
+      }
+    },
+    {
+      "sample": "7e8f64e8354e",
+      "case": "crossing-1",
+      "family": "crossing",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\7e8f64e8354e\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\7e8f64e8354e\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\7e8f64e8354e\\prompt.txt",
+      "processing_ms": 907.94,
+      "two_png_bytes": 34866,
+      "hashes": {
+        "a.png": "1cdcee33920920f3349d1b34746b92c7bc9abab4e299cd48163685211f2b8550",
+        "b.png": "f7beb3471148fd156546e5b1133423c666414eda87149d220783298783df6bed"
+      }
+    },
+    {
+      "sample": "0906e768a218",
+      "case": "crossing-1",
+      "family": "crossing",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0906e768a218\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0906e768a218\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0906e768a218\\prompt.txt",
+      "processing_ms": 1281.25,
+      "two_png_bytes": 36239,
+      "hashes": {
+        "a.png": "1cdcee33920920f3349d1b34746b92c7bc9abab4e299cd48163685211f2b8550",
+        "b.png": "9c2f4081e7b918633d4f9422b37819cf9612e0d214b9dfad1fa1ff01d799cb87"
+      }
+    },
+    {
+      "sample": "8b099ee49b22",
+      "case": "crossing-1",
+      "family": "crossing",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\8b099ee49b22\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\8b099ee49b22\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\8b099ee49b22\\prompt.txt",
+      "processing_ms": 1374.2,
+      "two_png_bytes": 39135,
+      "hashes": {
+        "a.png": "1cdcee33920920f3349d1b34746b92c7bc9abab4e299cd48163685211f2b8550",
+        "b.png": "e360c3e9f7f20c9a051b38ec9c264af0142a21aa78a945786921d295d00a61b6"
+      }
+    },
+    {
+      "sample": "04e5171f7c22",
+      "case": "crossing-1",
+      "family": "crossing",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\04e5171f7c22\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\04e5171f7c22\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\04e5171f7c22\\prompt.txt",
+      "processing_ms": 120.14,
+      "two_png_bytes": 36411,
+      "hashes": {
+        "a.png": "1cdcee33920920f3349d1b34746b92c7bc9abab4e299cd48163685211f2b8550",
+        "b.png": "9fd721f34c255895fd7b4433ecdaf8de814c5e8474a68b5a4d0a51c672b62b9d"
+      }
+    },
+    {
+      "sample": "478dbf18b025",
+      "case": "crossing-1",
+      "family": "crossing",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\478dbf18b025\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\478dbf18b025\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\478dbf18b025\\prompt.txt",
+      "processing_ms": 1910.31,
+      "two_png_bytes": 41065,
+      "hashes": {
+        "a.png": "1cdcee33920920f3349d1b34746b92c7bc9abab4e299cd48163685211f2b8550",
+        "b.png": "8071e387f09e2db7fda82decffab89493986ad8fbeb77e47b0a84fc39cfca334"
+      }
+    },
+    {
+      "sample": "000cae651104",
+      "case": "crossing-1",
+      "family": "crossing",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\000cae651104\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\000cae651104\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\000cae651104\\prompt.txt",
+      "processing_ms": 1898.95,
+      "two_png_bytes": 41065,
+      "hashes": {
+        "a.png": "1cdcee33920920f3349d1b34746b92c7bc9abab4e299cd48163685211f2b8550",
+        "b.png": "8071e387f09e2db7fda82decffab89493986ad8fbeb77e47b0a84fc39cfca334"
+      }
+    },
+    {
+      "sample": "edf8dbab2c75",
+      "case": "crossing-2",
+      "family": "crossing",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\edf8dbab2c75\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\edf8dbab2c75\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\edf8dbab2c75\\prompt.txt",
+      "processing_ms": 1.11,
+      "two_png_bytes": 15368,
+      "hashes": {
+        "a.png": "cc18eef6baf05a23b6461c6fb9cdf5fcc5121cd3e8a45104dc2eb495417ef8f1",
+        "b.png": "0077f587a4ae97c82749f446e8a08e2b829b7ecf7897a46985292f5547aed2ce"
+      }
+    },
+    {
+      "sample": "22a05a3e4281",
+      "case": "crossing-2",
+      "family": "crossing",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\22a05a3e4281\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\22a05a3e4281\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\22a05a3e4281\\prompt.txt",
+      "processing_ms": 1017.03,
+      "two_png_bytes": 40300,
+      "hashes": {
+        "a.png": "cc18eef6baf05a23b6461c6fb9cdf5fcc5121cd3e8a45104dc2eb495417ef8f1",
+        "b.png": "4fea5faae509852aec6cf7964bbe7cc8fa0783fbbd8e26b22faf7ea62c59775c"
+      }
+    },
+    {
+      "sample": "75a6ebfb722f",
+      "case": "crossing-2",
+      "family": "crossing",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\75a6ebfb722f\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\75a6ebfb722f\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\75a6ebfb722f\\prompt.txt",
+      "processing_ms": 1374.25,
+      "two_png_bytes": 38296,
+      "hashes": {
+        "a.png": "cc18eef6baf05a23b6461c6fb9cdf5fcc5121cd3e8a45104dc2eb495417ef8f1",
+        "b.png": "8ea65a7841438a7c116dc14aec0a3dea6de74cfea8db432b843c3e24e57e3a60"
+      }
+    },
+    {
+      "sample": "a0d563cfbca8",
+      "case": "crossing-2",
+      "family": "crossing",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\a0d563cfbca8\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\a0d563cfbca8\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\a0d563cfbca8\\prompt.txt",
+      "processing_ms": 1508.01,
+      "two_png_bytes": 38956,
+      "hashes": {
+        "a.png": "cc18eef6baf05a23b6461c6fb9cdf5fcc5121cd3e8a45104dc2eb495417ef8f1",
+        "b.png": "ac29b6e64719c0dfa1979e4263d00099456a7cd17955fefbf751c65ff1daf8a6"
+      }
+    },
+    {
+      "sample": "6b1a95cb1a47",
+      "case": "crossing-2",
+      "family": "crossing",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6b1a95cb1a47\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6b1a95cb1a47\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6b1a95cb1a47\\prompt.txt",
+      "processing_ms": 62.19,
+      "two_png_bytes": 30768,
+      "hashes": {
+        "a.png": "cc18eef6baf05a23b6461c6fb9cdf5fcc5121cd3e8a45104dc2eb495417ef8f1",
+        "b.png": "617581aab766740cdca29df17f7696bfb2a822a6daf1911fa56b22dcfaaf3a5b"
+      }
+    },
+    {
+      "sample": "4bb00fe0ea48",
+      "case": "crossing-2",
+      "family": "crossing",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4bb00fe0ea48\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4bb00fe0ea48\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4bb00fe0ea48\\prompt.txt",
+      "processing_ms": 1751.65,
+      "two_png_bytes": 38512,
+      "hashes": {
+        "a.png": "cc18eef6baf05a23b6461c6fb9cdf5fcc5121cd3e8a45104dc2eb495417ef8f1",
+        "b.png": "2bead3573c7b69c0926c8885199c4ff4f72540bf16a1b7c37a90dbd7911df237"
+      }
+    },
+    {
+      "sample": "9ea01e7c98cf",
+      "case": "crossing-2",
+      "family": "crossing",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\9ea01e7c98cf\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\9ea01e7c98cf\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\9ea01e7c98cf\\prompt.txt",
+      "processing_ms": 2225.19,
+      "two_png_bytes": 38512,
+      "hashes": {
+        "a.png": "cc18eef6baf05a23b6461c6fb9cdf5fcc5121cd3e8a45104dc2eb495417ef8f1",
+        "b.png": "2bead3573c7b69c0926c8885199c4ff4f72540bf16a1b7c37a90dbd7911df237"
+      }
+    },
+    {
+      "sample": "4844de4237eb",
+      "case": "crossing-3",
+      "family": "crossing",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4844de4237eb\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4844de4237eb\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\4844de4237eb\\prompt.txt",
+      "processing_ms": 0.75,
+      "two_png_bytes": 17585,
+      "hashes": {
+        "a.png": "df37158436136d4c64b86c6894578b12f0af844074293fdc52b12718445ccb8d",
+        "b.png": "d4f165c32131a64f0e67f6925cc0a08aeb5248613ac03d233358b6e334c50812"
+      }
+    },
+    {
+      "sample": "05825e5b1a8b",
+      "case": "crossing-3",
+      "family": "crossing",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\05825e5b1a8b\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\05825e5b1a8b\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\05825e5b1a8b\\prompt.txt",
+      "processing_ms": 1015.01,
+      "two_png_bytes": 51440,
+      "hashes": {
+        "a.png": "df37158436136d4c64b86c6894578b12f0af844074293fdc52b12718445ccb8d",
+        "b.png": "a14123ccd8a420df84cedbd09775f492f391bdc764fd36878ce08b1b4b65d0bf"
+      }
+    },
+    {
+      "sample": "7169b9fd30f1",
+      "case": "crossing-3",
+      "family": "crossing",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\7169b9fd30f1\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\7169b9fd30f1\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\7169b9fd30f1\\prompt.txt",
+      "processing_ms": 1280.81,
+      "two_png_bytes": 46115,
+      "hashes": {
+        "a.png": "df37158436136d4c64b86c6894578b12f0af844074293fdc52b12718445ccb8d",
+        "b.png": "21e92f3cc95a7a72801b0a228e5ea88041f51111e1d54328df6b91aafd326509"
+      }
+    },
+    {
+      "sample": "c398d3b460d0",
+      "case": "crossing-3",
+      "family": "crossing",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\c398d3b460d0\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\c398d3b460d0\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\c398d3b460d0\\prompt.txt",
+      "processing_ms": 1472.67,
+      "two_png_bytes": 48529,
+      "hashes": {
+        "a.png": "df37158436136d4c64b86c6894578b12f0af844074293fdc52b12718445ccb8d",
+        "b.png": "7451eb9eeb9aed965c401660151b83f1e91687e55899c383b9ca13c76e22c962"
+      }
+    },
+    {
+      "sample": "e8dd28eacbf9",
+      "case": "crossing-3",
+      "family": "crossing",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e8dd28eacbf9\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e8dd28eacbf9\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e8dd28eacbf9\\prompt.txt",
+      "processing_ms": 61.04,
+      "two_png_bytes": 34225,
+      "hashes": {
+        "a.png": "df37158436136d4c64b86c6894578b12f0af844074293fdc52b12718445ccb8d",
+        "b.png": "35e97c13574b24c4add5fe721ae0c810f9a980f03f38999c3a5be691925acc1c"
+      }
+    },
+    {
+      "sample": "6b7efc2bb8ea",
+      "case": "crossing-3",
+      "family": "crossing",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6b7efc2bb8ea\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6b7efc2bb8ea\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6b7efc2bb8ea\\prompt.txt",
+      "processing_ms": 1641.75,
+      "two_png_bytes": 48021,
+      "hashes": {
+        "a.png": "df37158436136d4c64b86c6894578b12f0af844074293fdc52b12718445ccb8d",
+        "b.png": "1e3fa5c6ab284a5ca1c952f26faae4e09a82554b3fdef29a515e93ad1bd6e6f5"
+      }
+    },
+    {
+      "sample": "eb0becdb7819",
+      "case": "crossing-3",
+      "family": "crossing",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\eb0becdb7819\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\eb0becdb7819\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\eb0becdb7819\\prompt.txt",
+      "processing_ms": 1947.02,
+      "two_png_bytes": 48021,
+      "hashes": {
+        "a.png": "df37158436136d4c64b86c6894578b12f0af844074293fdc52b12718445ccb8d",
+        "b.png": "1e3fa5c6ab284a5ca1c952f26faae4e09a82554b3fdef29a515e93ad1bd6e6f5"
+      }
+    },
+    {
+      "sample": "50be138c0cbe",
+      "case": "particles-1",
+      "family": "particles",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\50be138c0cbe\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\50be138c0cbe\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\50be138c0cbe\\prompt.txt",
+      "processing_ms": 1.95,
+      "two_png_bytes": 24352,
+      "hashes": {
+        "a.png": "d60bdcc8cf1cd100d06e4f9933fc75d2c7f6a3f4576f60ee79e2728ec76428db",
+        "b.png": "d60bdcc8cf1cd100d06e4f9933fc75d2c7f6a3f4576f60ee79e2728ec76428db"
+      }
+    },
+    {
+      "sample": "665c2d7e46df",
+      "case": "particles-1",
+      "family": "particles",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\665c2d7e46df\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\665c2d7e46df\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\665c2d7e46df\\prompt.txt",
+      "processing_ms": 1030.38,
+      "two_png_bytes": 41519,
+      "hashes": {
+        "a.png": "d60bdcc8cf1cd100d06e4f9933fc75d2c7f6a3f4576f60ee79e2728ec76428db",
+        "b.png": "0a703a05f8a31e06e6490d8a00ee347fb412963b70c6c04abd7214aa190fedea"
+      }
+    },
+    {
+      "sample": "afb795af3103",
+      "case": "particles-1",
+      "family": "particles",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\afb795af3103\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\afb795af3103\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\afb795af3103\\prompt.txt",
+      "processing_ms": 1375.85,
+      "two_png_bytes": 43971,
+      "hashes": {
+        "a.png": "d60bdcc8cf1cd100d06e4f9933fc75d2c7f6a3f4576f60ee79e2728ec76428db",
+        "b.png": "deb9c837091a512e33f1993cd84d4ae9c295d0ec570633be2728b2a7e04343f3"
+      }
+    },
+    {
+      "sample": "96542ce34cef",
+      "case": "particles-1",
+      "family": "particles",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\96542ce34cef\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\96542ce34cef\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\96542ce34cef\\prompt.txt",
+      "processing_ms": 1572.46,
+      "two_png_bytes": 49306,
+      "hashes": {
+        "a.png": "d60bdcc8cf1cd100d06e4f9933fc75d2c7f6a3f4576f60ee79e2728ec76428db",
+        "b.png": "b7147051c3d23e42b2374058d250fa40203e0ec4ac1aa5a3e9eef6fe78565263"
+      }
+    },
+    {
+      "sample": "bc46c7fac2e2",
+      "case": "particles-1",
+      "family": "particles",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\bc46c7fac2e2\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\bc46c7fac2e2\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\bc46c7fac2e2\\prompt.txt",
+      "processing_ms": 54.6,
+      "two_png_bytes": 41472,
+      "hashes": {
+        "a.png": "d60bdcc8cf1cd100d06e4f9933fc75d2c7f6a3f4576f60ee79e2728ec76428db",
+        "b.png": "9d63e95a584c9776a2df2d0647d4e88c395cfd7f39181564d4e906a717cce766"
+      }
+    },
+    {
+      "sample": "9f9efccccdcb",
+      "case": "particles-1",
+      "family": "particles",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\9f9efccccdcb\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\9f9efccccdcb\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\9f9efccccdcb\\prompt.txt",
+      "processing_ms": 1729.48,
+      "two_png_bytes": 50873,
+      "hashes": {
+        "a.png": "d60bdcc8cf1cd100d06e4f9933fc75d2c7f6a3f4576f60ee79e2728ec76428db",
+        "b.png": "f9f8405533dddcee71ce88e6e485aed7fd23d3ef1b22a3483f4c5ea115019fe4"
+      }
+    },
+    {
+      "sample": "49dfed8ce5c0",
+      "case": "particles-1",
+      "family": "particles",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\49dfed8ce5c0\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\49dfed8ce5c0\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\49dfed8ce5c0\\prompt.txt",
+      "processing_ms": 2242.56,
+      "two_png_bytes": 50873,
+      "hashes": {
+        "a.png": "d60bdcc8cf1cd100d06e4f9933fc75d2c7f6a3f4576f60ee79e2728ec76428db",
+        "b.png": "f9f8405533dddcee71ce88e6e485aed7fd23d3ef1b22a3483f4c5ea115019fe4"
+      }
+    },
+    {
+      "sample": "ecd925988402",
+      "case": "particles-2",
+      "family": "particles",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\ecd925988402\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\ecd925988402\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\ecd925988402\\prompt.txt",
+      "processing_ms": 0.54,
+      "two_png_bytes": 22120,
+      "hashes": {
+        "a.png": "6938663398b7ffa28a14a2d1b7b30ac4e2840fb2297197bce0959a4bdccfdde1",
+        "b.png": "4f264afb37d8f7b929fe1c56ff1850958f1b303cc89fa8e3a6ce9fda9d83d713"
+      }
+    },
+    {
+      "sample": "6fcb5068d824",
+      "case": "particles-2",
+      "family": "particles",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6fcb5068d824\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6fcb5068d824\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6fcb5068d824\\prompt.txt",
+      "processing_ms": 980.86,
+      "two_png_bytes": 54918,
+      "hashes": {
+        "a.png": "6938663398b7ffa28a14a2d1b7b30ac4e2840fb2297197bce0959a4bdccfdde1",
+        "b.png": "57d0f6f109f16f24174d8d2173c60444292db1b22ac9035578eed55fae816b84"
+      }
+    },
+    {
+      "sample": "a25df66fe410",
+      "case": "particles-2",
+      "family": "particles",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\a25df66fe410\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\a25df66fe410\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\a25df66fe410\\prompt.txt",
+      "processing_ms": 1428.1,
+      "two_png_bytes": 53133,
+      "hashes": {
+        "a.png": "6938663398b7ffa28a14a2d1b7b30ac4e2840fb2297197bce0959a4bdccfdde1",
+        "b.png": "69357e861611582940353e4459ce0862c0a80da6cf6bea3e1202eaadbb7d9f1e"
+      }
+    },
+    {
+      "sample": "e1b6a09e1e28",
+      "case": "particles-2",
+      "family": "particles",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e1b6a09e1e28\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e1b6a09e1e28\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\e1b6a09e1e28\\prompt.txt",
+      "processing_ms": 1515.39,
+      "two_png_bytes": 52789,
+      "hashes": {
+        "a.png": "6938663398b7ffa28a14a2d1b7b30ac4e2840fb2297197bce0959a4bdccfdde1",
+        "b.png": "8103d0627d13aeea4c39c1f994f81bc0085b8e619b9cabb66eec6dc6dbd14d02"
+      }
+    },
+    {
+      "sample": "fbac6521c43d",
+      "case": "particles-2",
+      "family": "particles",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\fbac6521c43d\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\fbac6521c43d\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\fbac6521c43d\\prompt.txt",
+      "processing_ms": 54.02,
+      "two_png_bytes": 38084,
+      "hashes": {
+        "a.png": "6938663398b7ffa28a14a2d1b7b30ac4e2840fb2297197bce0959a4bdccfdde1",
+        "b.png": "8dc44b9507e5a2e48dbb445d30a579712797ea4fbe66e0e37f4fb8aedf3c4eca"
+      }
+    },
+    {
+      "sample": "0431271640e4",
+      "case": "particles-2",
+      "family": "particles",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0431271640e4\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0431271640e4\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\0431271640e4\\prompt.txt",
+      "processing_ms": 1756.32,
+      "two_png_bytes": 51881,
+      "hashes": {
+        "a.png": "6938663398b7ffa28a14a2d1b7b30ac4e2840fb2297197bce0959a4bdccfdde1",
+        "b.png": "8a97ef352d10c7dc43bdab53c1a853965ee553e80d2fb31e72c666bf39263e0e"
+      }
+    },
+    {
+      "sample": "31ed308a129a",
+      "case": "particles-2",
+      "family": "particles",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\31ed308a129a\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\31ed308a129a\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\31ed308a129a\\prompt.txt",
+      "processing_ms": 1902.4,
+      "two_png_bytes": 51881,
+      "hashes": {
+        "a.png": "6938663398b7ffa28a14a2d1b7b30ac4e2840fb2297197bce0959a4bdccfdde1",
+        "b.png": "8a97ef352d10c7dc43bdab53c1a853965ee553e80d2fb31e72c666bf39263e0e"
+      }
+    },
+    {
+      "sample": "6059934ebbf4",
+      "case": "particles-3",
+      "family": "particles",
+      "method": "endpoints",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6059934ebbf4\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6059934ebbf4\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\6059934ebbf4\\prompt.txt",
+      "processing_ms": 0.67,
+      "two_png_bytes": 23480,
+      "hashes": {
+        "a.png": "2264321ad2cbb8b131b7aebbe0c2948b19ec207d41bc0f28cedc516776f1aae0",
+        "b.png": "69487da520ffeaaf97c13e14b4a111f53cc030248a217c3ec94d21e0b88ad384"
+      }
+    },
+    {
+      "sample": "810c08deb23e",
+      "case": "particles-3",
+      "family": "particles",
+      "method": "dense",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\810c08deb23e\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\810c08deb23e\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\810c08deb23e\\prompt.txt",
+      "processing_ms": 1037.57,
+      "two_png_bytes": 48664,
+      "hashes": {
+        "a.png": "2264321ad2cbb8b131b7aebbe0c2948b19ec207d41bc0f28cedc516776f1aae0",
+        "b.png": "3ec725d49c47d0320dc09d632a72cb2a40df06048c3b163568c94d1945d8d1ee"
+      }
+    },
+    {
+      "sample": "3b04e31073f1",
+      "case": "particles-3",
+      "family": "particles",
+      "method": "sparse",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\3b04e31073f1\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\3b04e31073f1\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\3b04e31073f1\\prompt.txt",
+      "processing_ms": 1490.59,
+      "two_png_bytes": 48057,
+      "hashes": {
+        "a.png": "2264321ad2cbb8b131b7aebbe0c2948b19ec207d41bc0f28cedc516776f1aae0",
+        "b.png": "fa26f6eb428c6d3ce1454612083814a6664bad290b8b0af253a71636cd97b66a"
+      }
+    },
+    {
+      "sample": "382b152c1446",
+      "case": "particles-3",
+      "family": "particles",
+      "method": "outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\382b152c1446\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\382b152c1446\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\382b152c1446\\prompt.txt",
+      "processing_ms": 1559.72,
+      "two_png_bytes": 51661,
+      "hashes": {
+        "a.png": "2264321ad2cbb8b131b7aebbe0c2948b19ec207d41bc0f28cedc516776f1aae0",
+        "b.png": "8a0e794bf2322b33da8e037d0430d424f57de28c6c2d4de280cbd67269a99301"
+      }
+    },
+    {
+      "sample": "170585559933",
+      "case": "particles-3",
+      "family": "particles",
+      "method": "montage",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\170585559933\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\170585559933\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\170585559933\\prompt.txt",
+      "processing_ms": 46.38,
+      "two_png_bytes": 40669,
+      "hashes": {
+        "a.png": "2264321ad2cbb8b131b7aebbe0c2948b19ec207d41bc0f28cedc516776f1aae0",
+        "b.png": "4f3fb4fd8dffebe1fb78e386ad629a9f42830a6ae349bf23bd8becaecceda93e"
+      }
+    },
+    {
+      "sample": "cc0ad1881038",
+      "case": "particles-3",
+      "family": "particles",
+      "method": "adaptive_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\cc0ad1881038\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\cc0ad1881038\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\cc0ad1881038\\prompt.txt",
+      "processing_ms": 1621.85,
+      "two_png_bytes": 51493,
+      "hashes": {
+        "a.png": "2264321ad2cbb8b131b7aebbe0c2948b19ec207d41bc0f28cedc516776f1aae0",
+        "b.png": "969aa14fd055b40ec870d0c23df1198d3a2fc24f0c3c1575194b3edf32c45339"
+      }
+    },
+    {
+      "sample": "1bd69286c868",
+      "case": "particles-3",
+      "family": "particles",
+      "method": "stabilized_outline",
+      "image_a": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\1bd69286c868\\a.png",
+      "image_b": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\1bd69286c868\\b.png",
+      "prompt": "tools\\interaction-sandbox\\results\\robust-benchmark\\inputs\\1bd69286c868\\prompt.txt",
+      "processing_ms": 2395.0,
+      "two_png_bytes": 51493,
+      "hashes": {
+        "a.png": "2264321ad2cbb8b131b7aebbe0c2948b19ec207d41bc0f28cedc516776f1aae0",
+        "b.png": "969aa14fd055b40ec870d0c23df1198d3a2fc24f0c3c1575194b3edf32c45339"
+      }
+    }
+  ],
+  "frozen_rules": "3 variants per family; fixed seed; all methods; two images; fresh judge per sample; medium reasoning; unknown counts wrong; report each family",
+  "judge_order_seed": 2519,
+  "score": "4 kind + 4 behavior + 1 fixed-overlay count per scene"
+}

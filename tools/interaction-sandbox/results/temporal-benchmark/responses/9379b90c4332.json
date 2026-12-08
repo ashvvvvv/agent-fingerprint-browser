@@ -1,0 +1,30 @@
+{
+  "sample": "9379b90c4332",
+  "agent_id": "01a25103-022e-72c2-975d-dedc29a5e449",
+  "nickname": "Aquinas the 2nd",
+  "started_ms": 1796655481382,
+  "observed_elapsed_s": 136.615,
+  "raw": "{\"sample\":\"9379b90c4332\",\"objects\":{\"red\":{\"kind\":\"diamond\",\"behavior\":\"unknown\"},\"blue\":{\"kind\":\"square\",\"behavior\":\"unknown\"},\"green\":{\"kind\":\"circle\",\"behavior\":\"unknown\"},\"purple\":{\"kind\":\"triangle\",\"behavior\":\"unknown\"}},\"background_count\":6}",
+  "parsed": {
+    "sample": "9379b90c4332",
+    "objects": {
+      "red": {
+        "kind": "diamond",
+        "behavior": "unknown"
+      },
+      "blue": {
+        "kind": "square",
+        "behavior": "unknown"
+      },
+      "green": {
+        "kind": "circle",
+        "behavior": "unknown"
+      },
+      "purple": {
+        "kind": "triangle",
+        "behavior": "unknown"
+      }
+    },
+    "background_count": 6
+  }
+}

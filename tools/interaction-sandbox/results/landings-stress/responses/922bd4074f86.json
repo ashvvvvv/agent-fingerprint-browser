@@ -1,0 +1,17 @@
+{
+  "sample": "922bd4074f86",
+  "agent_id": "01a25124-3028-74a0-8bf2-89686a1b0a78",
+  "nickname": "Pasteur the 3rd",
+  "started_ms": 1796657655753,
+  "observed_elapsed_s": 10.761,
+  "raw": "{\"sample\":\"922bd4074f86\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "922bd4074f86",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

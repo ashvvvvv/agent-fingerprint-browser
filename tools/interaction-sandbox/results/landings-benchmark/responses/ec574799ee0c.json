@@ -1,0 +1,13 @@
+{
+  "sample": "ec574799ee0c",
+  "agent_id": "01a25111-d829-72b2-9a42-b3c7281571a8",
+  "nickname": "Euclid the 2nd",
+  "started_ms": 1796656453366,
+  "observed_elapsed_s": 30.004,
+  "raw": "{\"sample\":\"ec574799ee0c\",\"highest_animal\":\"blue\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "ec574799ee0c",
+    "highest_animal": "blue",
+    "unvisited_islands": "unknown"
+  }
+}

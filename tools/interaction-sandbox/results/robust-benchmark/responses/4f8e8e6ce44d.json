@@ -1,0 +1,30 @@
+{
+  "sample": "4f8e8e6ce44d",
+  "agent_id": "01a250fd-d5d9-7411-b036-302c51c12bd1",
+  "nickname": "Erdos the 2nd",
+  "started_ms": 1796655142354,
+  "observed_elapsed_s": 11.378,
+  "raw": "{\"sample\":\"4f8e8e6ce44d\",\"objects\":{\"red\":{\"kind\":\"turtle\",\"behavior\":\"stationary\"},\"blue\":{\"kind\":\"bird\",\"behavior\":\"vertical\"},\"green\":{\"kind\":\"cat\",\"behavior\":\"horizontal\"},\"purple\":{\"kind\":\"rabbit\",\"behavior\":\"flashing\"}},\"background_count\":9}",
+  "parsed": {
+    "sample": "4f8e8e6ce44d",
+    "objects": {
+      "red": {
+        "kind": "turtle",
+        "behavior": "stationary"
+      },
+      "blue": {
+        "kind": "bird",
+        "behavior": "vertical"
+      },
+      "green": {
+        "kind": "cat",
+        "behavior": "horizontal"
+      },
+      "purple": {
+        "kind": "rabbit",
+        "behavior": "flashing"
+      }
+    },
+    "background_count": 9
+  }
+}

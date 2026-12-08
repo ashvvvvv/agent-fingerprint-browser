@@ -1,0 +1,13 @@
+{
+  "sample": "a9deca78843c",
+  "agent_id": "01a25129-7d3e-7e51-980f-ae1dc1b58da1",
+  "nickname": "Linnaeus the 4th",
+  "started_ms": 1796658002860,
+  "observed_elapsed_s": 42.256,
+  "raw": "{\"sample\":\"a9deca78843c\",\"highest_animal\":\"purple\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "a9deca78843c",
+    "highest_animal": "purple",
+    "unvisited_islands": "unknown"
+  }
+}

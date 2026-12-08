@@ -1,0 +1,16 @@
+{
+  "sample": "3ec8b79c6aa8",
+  "agent_id": "01a25118-99af-7ed3-a866-d9a58f195cde",
+  "nickname": "Noether the 3rd",
+  "started_ms": 1796656896396,
+  "observed_elapsed_s": 14.497,
+  "raw": "{\"sample\":\"3ec8b79c6aa8\",\"highest_animal\":\"purple\",\"unvisited_islands\":[3,9]}",
+  "parsed": {
+    "sample": "3ec8b79c6aa8",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      3,
+      9
+    ]
+  }
+}

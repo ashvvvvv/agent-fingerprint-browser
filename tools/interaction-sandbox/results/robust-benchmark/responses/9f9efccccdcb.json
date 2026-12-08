@@ -1,0 +1,30 @@
+{
+  "sample": "9f9efccccdcb",
+  "agent_id": "01a250fe-8cb3-7280-96b5-834239037990",
+  "nickname": "Volta the 2nd",
+  "started_ms": 1796655189165,
+  "observed_elapsed_s": 13.16,
+  "raw": "{\"sample\":\"9f9efccccdcb\",\"objects\":{\"red\":{\"kind\":\"turtle\",\"behavior\":\"stationary\"},\"blue\":{\"kind\":\"bird\",\"behavior\":\"flashing\"},\"green\":{\"kind\":\"rabbit\",\"behavior\":\"horizontal\"},\"purple\":{\"kind\":\"cat\",\"behavior\":\"vertical\"}},\"background_count\":5}",
+  "parsed": {
+    "sample": "9f9efccccdcb",
+    "objects": {
+      "red": {
+        "kind": "turtle",
+        "behavior": "stationary"
+      },
+      "blue": {
+        "kind": "bird",
+        "behavior": "flashing"
+      },
+      "green": {
+        "kind": "rabbit",
+        "behavior": "horizontal"
+      },
+      "purple": {
+        "kind": "cat",
+        "behavior": "vertical"
+      }
+    },
+    "background_count": 5
+  }
+}

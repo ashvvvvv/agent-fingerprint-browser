@@ -1,0 +1,17 @@
+{
+  "sample": "ca54eb16ed9f",
+  "agent_id": "01a2512f-5f7c-7e21-823c-bcc3db0dcfc9",
+  "nickname": "Arendt the 4th",
+  "started_ms": 1796658388851,
+  "observed_elapsed_s": 19.999,
+  "raw": "{\"sample\":\"ca54eb16ed9f\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,5,6]}",
+  "parsed": {
+    "sample": "ca54eb16ed9f",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      5,
+      6
+    ]
+  }
+}

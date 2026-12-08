@@ -1,0 +1,17 @@
+{
+  "sample": "84e1d9b9a86c",
+  "agent_id": "01a25124-cf7f-7240-8155-77e0f043280f",
+  "nickname": "Heisenberg the 4th",
+  "started_ms": 1796657696446,
+  "observed_elapsed_s": 49.382,
+  "raw": "{\"sample\":\"84e1d9b9a86c\",\"highest_animal\":\"purple\",\"unvisited_islands\":[6,7,8]}",
+  "parsed": {
+    "sample": "84e1d9b9a86c",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      6,
+      7,
+      8
+    ]
+  }
+}

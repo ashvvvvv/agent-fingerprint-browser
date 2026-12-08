@@ -1,0 +1,16 @@
+{
+  "sample": "962d4e7fbf5e",
+  "agent_id": "01a25112-85ee-7922-8225-7810e333d7db",
+  "nickname": "Hegel the 2nd",
+  "started_ms": 1796656498150,
+  "observed_elapsed_s": 23.217,
+  "raw": "{\"sample\":\"962d4e7fbf5e\",\"highest_animal\":\"purple\",\"unvisited_islands\":[3,4]}",
+  "parsed": {
+    "sample": "962d4e7fbf5e",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      3,
+      4
+    ]
+  }
+}

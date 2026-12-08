@@ -1,0 +1,16 @@
+{
+  "sample": "0447289f77fb",
+  "agent_id": "01a25118-afbb-7ab1-b6d2-e8171dea71f5",
+  "nickname": "Kuhn the 3rd",
+  "started_ms": 1796656902064,
+  "observed_elapsed_s": 28.146,
+  "raw": "{\"sample\":\"0447289f77fb\",\"highest_animal\":\"purple\",\"unvisited_islands\":[3,7]}",
+  "parsed": {
+    "sample": "0447289f77fb",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      3,
+      7
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "sample": "ec1b8f74663a",
+  "agent_id": "01a25117-49f0-7853-9817-575879e5896f",
+  "nickname": "Plato the 3rd",
+  "started_ms": 1796656810473,
+  "observed_elapsed_s": 16.36,
+  "raw": "{\"sample\":\"ec1b8f74663a\",\"highest_animal\":\"green\",\"unvisited_islands\":[5,6,9]}",
+  "parsed": {
+    "sample": "ec1b8f74663a",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      5,
+      6,
+      9
+    ]
+  }
+}

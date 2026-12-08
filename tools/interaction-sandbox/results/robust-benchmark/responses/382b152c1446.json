@@ -1,0 +1,30 @@
+{
+  "sample": "382b152c1446",
+  "agent_id": "01a250fe-189a-75f1-b956-f520ce9e6556",
+  "nickname": "Plato the 2nd",
+  "started_ms": 1796655159441,
+  "observed_elapsed_s": 9.085,
+  "raw": "{\"sample\":\"382b152c1446\",\"objects\":{\"red\":{\"kind\":\"bird\",\"behavior\":\"vertical\"},\"blue\":{\"kind\":\"rabbit\",\"behavior\":\"flashing\"},\"green\":{\"kind\":\"turtle\",\"behavior\":\"stationary\"},\"purple\":{\"kind\":\"cat\",\"behavior\":\"orbit\"}},\"background_count\":5}",
+  "parsed": {
+    "sample": "382b152c1446",
+    "objects": {
+      "red": {
+        "kind": "bird",
+        "behavior": "vertical"
+      },
+      "blue": {
+        "kind": "rabbit",
+        "behavior": "flashing"
+      },
+      "green": {
+        "kind": "turtle",
+        "behavior": "stationary"
+      },
+      "purple": {
+        "kind": "cat",
+        "behavior": "orbit"
+      }
+    },
+    "background_count": 5
+  }
+}

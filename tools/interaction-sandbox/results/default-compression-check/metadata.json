@@ -1,0 +1,33 @@
+{
+  "method": "registered_sensitive_outline",
+  "reference_index": 14,
+  "frame_count": 16,
+  "dimensions": [
+    800,
+    400
+  ],
+  "preprocess_and_read_ms": 4586.14,
+  "llm_calls_during_processing": 0,
+  "source_files": [
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\00.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\01.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\02.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\03.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\04.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\05.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\06.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\07.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\08.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\09.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\10.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\11.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\12.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\13.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\14.png",
+    "tools\\interaction-sandbox\\results\\landings-stress\\frames\\camera_crowded-1\\15.png"
+  ],
+  "output_images": [
+    "reference.png",
+    "composite.png"
+  ]
+}

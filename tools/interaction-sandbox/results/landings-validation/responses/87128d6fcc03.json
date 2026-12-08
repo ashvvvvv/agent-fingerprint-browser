@@ -1,0 +1,17 @@
+{
+  "sample": "87128d6fcc03",
+  "agent_id": "01a25117-cc7c-7c01-80c5-cbab0c67fb34",
+  "nickname": "Lovelace the 3rd",
+  "started_ms": 1796656843894,
+  "observed_elapsed_s": 19.981,
+  "raw": "{\"sample\":\"87128d6fcc03\",\"highest_animal\":\"purple\",\"unvisited_islands\":[5,7,9]}",
+  "parsed": {
+    "sample": "87128d6fcc03",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      5,
+      7,
+      9
+    ]
+  }
+}

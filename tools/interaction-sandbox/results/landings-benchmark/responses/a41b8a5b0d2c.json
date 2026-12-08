@@ -1,0 +1,13 @@
+{
+  "sample": "a41b8a5b0d2c",
+  "agent_id": "01a25112-2c17-7912-8bc2-1adf1f5d04db",
+  "nickname": "Linnaeus the 2nd",
+  "started_ms": 1796656475143,
+  "observed_elapsed_s": 11.045,
+  "raw": "{\"sample\":\"a41b8a5b0d2c\",\"highest_animal\":\"unknown\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "a41b8a5b0d2c",
+    "highest_animal": "unknown",
+    "unvisited_islands": "unknown"
+  }
+}

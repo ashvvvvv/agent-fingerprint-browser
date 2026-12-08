@@ -1,0 +1,13 @@
+{
+  "sample": "8e451d71a4c0",
+  "agent_id": "01a2512c-e009-7e13-a84c-211d00ea5e49",
+  "nickname": "Ramanujan the 4th",
+  "started_ms": 1796658224977,
+  "observed_elapsed_s": 23.481,
+  "raw": "{\"sample\":\"8e451d71a4c0\",\"highest_animal\":\"blue\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "8e451d71a4c0",
+    "highest_animal": "blue",
+    "unvisited_islands": "unknown"
+  }
+}

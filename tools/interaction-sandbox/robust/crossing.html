@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>Local crossing animation</title>
+<style>html,body{margin:0}canvas{display:block}</style>
+<canvas width="800" height="400"></canvas><script src="common.js"></script>
+<script>
+window.renderScene=(cfg,i)=>{
+  g.fillStyle=['#e9f3f9','#ecf1df','#ebebf3'][cfg.variant];g.fillRect(0,0,800,400);
+  g.strokeStyle='#bac9d5';g.lineWidth=1;
+  for(let x=20;x<800;x+=40){g.beginPath();g.moveTo(x,15);g.lineTo(x,352);g.stroke()}
+  for(let y=20;y<355;y+=40){g.beginPath();g.moveTo(15,y);g.lineTo(785,y);g.stroke()}
+  g.strokeStyle='#bcc3bd';g.lineWidth=24;g.beginPath();g.moveTo(60,205);g.lineTo(740,205);g.moveTo(400,55);g.lineTo(400,350);g.stroke();
+  g.strokeStyle='#f8faf7';g.lineWidth=1;g.setLineDash([12,9]);g.beginPath();g.moveTo(60,205);g.lineTo(740,205);g.moveTo(400,55);g.lineTo(400,350);g.stroke();g.setLineDash([]);
+  Bench.actors(cfg,i,{shared:true});Bench.stars(cfg);
+};
+</script>

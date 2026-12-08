@@ -1,0 +1,30 @@
+{
+  "sample": "4bb00fe0ea48",
+  "agent_id": "01a250fe-626b-7f12-a066-81c09bb680f1",
+  "nickname": "Singer the 2nd",
+  "started_ms": 1796655178340,
+  "observed_elapsed_s": 10.744,
+  "raw": "{\"sample\":\"4bb00fe0ea48\",\"objects\":{\"red\":{\"kind\":\"turtle\",\"behavior\":\"jump\"},\"blue\":{\"kind\":\"bird\",\"behavior\":\"flashing\"},\"green\":{\"kind\":\"rabbit\",\"behavior\":\"orbit\"},\"purple\":{\"kind\":\"cat\",\"behavior\":\"stationary\"}},\"background_count\":6}",
+  "parsed": {
+    "sample": "4bb00fe0ea48",
+    "objects": {
+      "red": {
+        "kind": "turtle",
+        "behavior": "jump"
+      },
+      "blue": {
+        "kind": "bird",
+        "behavior": "flashing"
+      },
+      "green": {
+        "kind": "rabbit",
+        "behavior": "orbit"
+      },
+      "purple": {
+        "kind": "cat",
+        "behavior": "stationary"
+      }
+    },
+    "background_count": 6
+  }
+}

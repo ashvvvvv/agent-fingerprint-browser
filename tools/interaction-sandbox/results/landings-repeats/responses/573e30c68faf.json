@@ -1,0 +1,17 @@
+{
+  "sample": "573e30c68faf",
+  "agent_id": "01a2512c-2051-7d70-8272-00c008e9b815",
+  "nickname": "Nietzsche the 4th",
+  "started_ms": 1796658176074,
+  "observed_elapsed_s": 26.992,
+  "raw": "{\"sample\":\"573e30c68faf\",\"highest_animal\":\"purple\",\"unvisited_islands\":[6,7,8]}",
+  "parsed": {
+    "sample": "573e30c68faf",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      6,
+      7,
+      8
+    ]
+  }
+}

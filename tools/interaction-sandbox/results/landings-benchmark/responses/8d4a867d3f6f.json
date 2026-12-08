@@ -1,0 +1,17 @@
+{
+  "sample": "8d4a867d3f6f",
+  "agent_id": "01a25113-de98-7ec1-bdae-05f4c1fcb77f",
+  "nickname": "Pascal the 2nd",
+  "started_ms": 1796656586377,
+  "observed_elapsed_s": 29.077,
+  "raw": "{\"sample\":\"8d4a867d3f6f\",\"highest_animal\":\"blue\",\"unvisited_islands\":[2,4,6]}",
+  "parsed": {
+    "sample": "8d4a867d3f6f",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      2,
+      4,
+      6
+    ]
+  }
+}

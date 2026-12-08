@@ -1,0 +1,17 @@
+{
+  "sample": "20c8dd0b8200",
+  "agent_id": "01a25125-5854-7b32-9fbf-54c9a9c15402",
+  "nickname": "Maxwell the 4th",
+  "started_ms": 1796657731662,
+  "observed_elapsed_s": 12.012,
+  "raw": "{\"sample\":\"20c8dd0b8200\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "20c8dd0b8200",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

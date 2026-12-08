@@ -1,0 +1,17 @@
+{
+  "sample": "927a28456f9a",
+  "agent_id": "01a25115-077e-7411-8794-2d6cfd53965c",
+  "nickname": "Bacon the 3rd",
+  "started_ms": 1796656662385,
+  "observed_elapsed_s": 15.387,
+  "raw": "{\"sample\":\"927a28456f9a\",\"highest_animal\":\"purple\",\"unvisited_islands\":[1,2,3]}",
+  "parsed": {
+    "sample": "927a28456f9a",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      1,
+      2,
+      3
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "sample": "39ce9eb6debb",
+  "agent_id": "01a2512a-9b38-7d53-a3b3-d09c0f233ce1",
+  "nickname": "Euler the 4th",
+  "started_ms": 1796658076465,
+  "observed_elapsed_s": 9.61,
+  "raw": "{\"sample\":\"39ce9eb6debb\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "39ce9eb6debb",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

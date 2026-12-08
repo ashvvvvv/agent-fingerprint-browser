@@ -1,0 +1,17 @@
+{
+  "sample": "2839a6ed2604",
+  "agent_id": "01a25123-1515-7c12-9150-2011f9a61a30",
+  "nickname": "Ptolemy the 3rd",
+  "started_ms": 1796657583374,
+  "observed_elapsed_s": 16.197,
+  "raw": "{\"sample\":\"2839a6ed2604\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,5,6]}",
+  "parsed": {
+    "sample": "2839a6ed2604",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      5,
+      6
+    ]
+  }
+}

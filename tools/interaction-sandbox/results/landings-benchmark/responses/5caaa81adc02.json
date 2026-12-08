@@ -1,0 +1,13 @@
+{
+  "sample": "5caaa81adc02",
+  "agent_id": "01a25114-44af-7c20-8db7-b41192e42232",
+  "nickname": "Hume the 2nd",
+  "started_ms": 1796656612519,
+  "observed_elapsed_s": 29.139,
+  "raw": "{\"sample\":\"5caaa81adc02\",\"highest_animal\":\"green\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "5caaa81adc02",
+    "highest_animal": "green",
+    "unvisited_islands": "unknown"
+  }
+}

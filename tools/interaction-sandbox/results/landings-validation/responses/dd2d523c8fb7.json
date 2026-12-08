@@ -1,0 +1,17 @@
+{
+  "sample": "dd2d523c8fb7",
+  "agent_id": "01a25118-8624-7003-b761-6fba507bcadc",
+  "nickname": "Peirce the 3rd",
+  "started_ms": 1796656891421,
+  "observed_elapsed_s": 20.099,
+  "raw": "{\"sample\":\"dd2d523c8fb7\",\"highest_animal\":\"green\",\"unvisited_islands\":[2,5,7]}",
+  "parsed": {
+    "sample": "dd2d523c8fb7",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      2,
+      5,
+      7
+    ]
+  }
+}

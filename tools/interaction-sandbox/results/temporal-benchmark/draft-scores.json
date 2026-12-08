@@ -1,0 +1,3602 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-12-07T15:00:20.419571+00:00",
+  "scope": "local synthetic animations only",
+  "diagnostic_mode": true,
+  "status": "DRAFT_DIAGNOSTIC",
+  "is_partial": true,
+  "manifest_sha256": "e71ecd88c0c1a53968b3a78c5fd94c850423ec5ff803a334079997cd5b345ce0",
+  "integrity": {
+    "manifest_hash_verified": true,
+    "all_image_hashes_verified": true,
+    "png_sizes_verified": true,
+    "unique_agent_ids": true
+  },
+  "completed_samples": 9,
+  "expected_samples": 42,
+  "scene_count": 6,
+  "family_scene_counts": {
+    "rotation": 2,
+    "reversal": 2,
+    "sequence": 2
+  },
+  "missing_samples": [
+    "80a181f15920",
+    "94b3ddac2614",
+    "47b23f2fd8f8",
+    "d8c37d95e268",
+    "f212143baa51",
+    "c67434a78c3f",
+    "2affa2baf751",
+    "0494fae28432",
+    "38268674eca0",
+    "cb95f6d4aabc",
+    "80263e3898a8",
+    "cecc7effe60f",
+    "ee99fb28fbd7",
+    "6453831ea431",
+    "bc0bb49d1c96",
+    "409a88544bb3",
+    "1306e635fc41",
+    "895f460a5ab8",
+    "549e7fd40d87",
+    "b1c67b81db2c",
+    "3c30b9f28408",
+    "4d5593c2947c",
+    "ae9ee87ee674",
+    "d29185c6ce72",
+    "c4dc514c1a61",
+    "528138436d1a",
+    "14ae312cb5cd",
+    "6a718f31b3ee",
+    "3317da00d17a",
+    "85fd929ca908",
+    "5e0a6caa9ae2",
+    "61bcb998b479",
+    "a25886e4b8cb"
+  ],
+  "invalid_responses": [],
+  "overall": {
+    "completed_samples": 9,
+    "counts": {
+      "overall": {
+        "correct": 64,
+        "total": 81,
+        "percent": 79.01234567901234
+      },
+      "whole_scene": {
+        "correct": 4,
+        "total": 9,
+        "percent": 44.44444444444444
+      },
+      "unknown": {
+        "correct": 16,
+        "total": 81,
+        "percent": 19.753086419753085
+      },
+      "kind": {
+        "correct": 36,
+        "total": 36,
+        "percent": 100.0
+      },
+      "behavior": {
+        "correct": 19,
+        "total": 36,
+        "percent": 52.77777777777778
+      },
+      "background_count": {
+        "correct": 9,
+        "total": 9,
+        "percent": 100.0
+      }
+    },
+    "unknown_by_question": {
+      "kind": {
+        "correct": 0,
+        "total": 36,
+        "percent": 0.0
+      },
+      "behavior": {
+        "correct": 16,
+        "total": 36,
+        "percent": 44.44444444444444
+      },
+      "background_count": {
+        "correct": 0,
+        "total": 9,
+        "percent": 0.0
+      }
+    }
+  },
+  "methods": [
+    {
+      "method": "endpoints",
+      "label": "两原图",
+      "completed_samples": 2,
+      "counts": {
+        "overall": {
+          "correct": 10,
+          "total": 18,
+          "percent": 55.55555555555556
+        },
+        "whole_scene": {
+          "correct": 0,
+          "total": 2,
+          "percent": 0.0
+        },
+        "unknown": {
+          "correct": 8,
+          "total": 18,
+          "percent": 44.44444444444444
+        },
+        "kind": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "behavior": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "background_count": {
+          "correct": 2,
+          "total": 2,
+          "percent": 100.0
+        }
+      },
+      "unknown_by_question": {
+        "kind": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "behavior": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "background_count": {
+          "correct": 0,
+          "total": 2,
+          "percent": 0.0
+        }
+      },
+      "by_family": {
+        "rotation": {
+          "completed_samples": 1,
+          "counts": {
+            "overall": {
+              "correct": 5,
+              "total": 9,
+              "percent": 55.55555555555556
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 1,
+              "percent": 0.0
+            },
+            "unknown": {
+              "correct": 4,
+              "total": 9,
+              "percent": 44.44444444444444
+            },
+            "kind": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "background_count": {
+              "correct": 1,
+              "total": 1,
+              "percent": 100.0
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "behavior": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 1,
+              "percent": 0.0
+            }
+          }
+        },
+        "reversal": {
+          "completed_samples": 0,
+          "counts": {
+            "overall": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          }
+        },
+        "sequence": {
+          "completed_samples": 1,
+          "counts": {
+            "overall": {
+              "correct": 5,
+              "total": 9,
+              "percent": 55.55555555555556
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 1,
+              "percent": 0.0
+            },
+            "unknown": {
+              "correct": 4,
+              "total": 9,
+              "percent": 44.44444444444444
+            },
+            "kind": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "background_count": {
+              "correct": 1,
+              "total": 1,
+              "percent": 100.0
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "behavior": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 1,
+              "percent": 0.0
+            }
+          }
+        }
+      },
+      "min_family_behavior_accuracy": {
+        "correct": null,
+        "total": null,
+        "percent": null,
+        "families": [],
+        "covered_families": 2,
+        "expected_families": 3,
+        "ties": []
+      },
+      "behavior_detail": {
+        "clockwise": {
+          "correct": 0,
+          "total": 1,
+          "percent": 0.0
+        },
+        "counterclockwise": {
+          "correct": 0,
+          "total": 3,
+          "percent": 0.0
+        },
+        "steady_right": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "steady_left": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triple_right": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triple_left": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-diamond-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-triangle": {
+          "correct": 0,
+          "total": 1,
+          "percent": 0.0
+        },
+        "circle-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-triangle": {
+          "correct": 0,
+          "total": 1,
+          "percent": 0.0
+        },
+        "square-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-diamond-triangle": {
+          "correct": 0,
+          "total": 2,
+          "percent": 0.0
+        },
+        "square-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        }
+      },
+      "planned_samples": 6,
+      "median_processing_ms": 0.705,
+      "median_two_png_bytes": 8894.0
+    },
+    {
+      "method": "dense",
+      "label": "全量实心",
+      "completed_samples": 2,
+      "counts": {
+        "overall": {
+          "correct": 17,
+          "total": 18,
+          "percent": 94.44444444444444
+        },
+        "whole_scene": {
+          "correct": 1,
+          "total": 2,
+          "percent": 50.0
+        },
+        "unknown": {
+          "correct": 0,
+          "total": 18,
+          "percent": 0.0
+        },
+        "kind": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "behavior": {
+          "correct": 7,
+          "total": 8,
+          "percent": 87.5
+        },
+        "background_count": {
+          "correct": 2,
+          "total": 2,
+          "percent": 100.0
+        }
+      },
+      "unknown_by_question": {
+        "kind": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "behavior": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "background_count": {
+          "correct": 0,
+          "total": 2,
+          "percent": 0.0
+        }
+      },
+      "by_family": {
+        "rotation": {
+          "completed_samples": 2,
+          "counts": {
+            "overall": {
+              "correct": 17,
+              "total": 18,
+              "percent": 94.44444444444444
+            },
+            "whole_scene": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 18,
+              "percent": 0.0
+            },
+            "kind": {
+              "correct": 8,
+              "total": 8,
+              "percent": 100.0
+            },
+            "behavior": {
+              "correct": 7,
+              "total": 8,
+              "percent": 87.5
+            },
+            "background_count": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 8,
+              "percent": 0.0
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 8,
+              "percent": 0.0
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          }
+        },
+        "reversal": {
+          "completed_samples": 0,
+          "counts": {
+            "overall": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          }
+        },
+        "sequence": {
+          "completed_samples": 0,
+          "counts": {
+            "overall": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          }
+        }
+      },
+      "min_family_behavior_accuracy": {
+        "correct": null,
+        "total": null,
+        "percent": null,
+        "families": [],
+        "covered_families": 1,
+        "expected_families": 3,
+        "ties": []
+      },
+      "behavior_detail": {
+        "clockwise": {
+          "correct": 2,
+          "total": 2,
+          "percent": 100.0
+        },
+        "counterclockwise": {
+          "correct": 5,
+          "total": 6,
+          "percent": 83.33333333333333
+        },
+        "steady_right": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "steady_left": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triple_right": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triple_left": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-diamond-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-diamond-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        }
+      },
+      "planned_samples": 6,
+      "median_processing_ms": 1074.2150000000001,
+      "median_two_png_bytes": 10390.0
+    },
+    {
+      "method": "sparse",
+      "label": "稀疏半透明",
+      "completed_samples": 1,
+      "counts": {
+        "overall": {
+          "correct": 5,
+          "total": 9,
+          "percent": 55.55555555555556
+        },
+        "whole_scene": {
+          "correct": 0,
+          "total": 1,
+          "percent": 0.0
+        },
+        "unknown": {
+          "correct": 4,
+          "total": 9,
+          "percent": 44.44444444444444
+        },
+        "kind": {
+          "correct": 4,
+          "total": 4,
+          "percent": 100.0
+        },
+        "behavior": {
+          "correct": 0,
+          "total": 4,
+          "percent": 0.0
+        },
+        "background_count": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        }
+      },
+      "unknown_by_question": {
+        "kind": {
+          "correct": 0,
+          "total": 4,
+          "percent": 0.0
+        },
+        "behavior": {
+          "correct": 4,
+          "total": 4,
+          "percent": 100.0
+        },
+        "background_count": {
+          "correct": 0,
+          "total": 1,
+          "percent": 0.0
+        }
+      },
+      "by_family": {
+        "rotation": {
+          "completed_samples": 1,
+          "counts": {
+            "overall": {
+              "correct": 5,
+              "total": 9,
+              "percent": 55.55555555555556
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 1,
+              "percent": 0.0
+            },
+            "unknown": {
+              "correct": 4,
+              "total": 9,
+              "percent": 44.44444444444444
+            },
+            "kind": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "background_count": {
+              "correct": 1,
+              "total": 1,
+              "percent": 100.0
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "behavior": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 1,
+              "percent": 0.0
+            }
+          }
+        },
+        "reversal": {
+          "completed_samples": 0,
+          "counts": {
+            "overall": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          }
+        },
+        "sequence": {
+          "completed_samples": 0,
+          "counts": {
+            "overall": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          }
+        }
+      },
+      "min_family_behavior_accuracy": {
+        "correct": null,
+        "total": null,
+        "percent": null,
+        "families": [],
+        "covered_families": 1,
+        "expected_families": 3,
+        "ties": []
+      },
+      "behavior_detail": {
+        "clockwise": {
+          "correct": 0,
+          "total": 1,
+          "percent": 0.0
+        },
+        "counterclockwise": {
+          "correct": 0,
+          "total": 3,
+          "percent": 0.0
+        },
+        "steady_right": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "steady_left": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triple_right": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triple_left": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-diamond-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-diamond-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        }
+      },
+      "planned_samples": 6,
+      "median_processing_ms": 1409.9850000000001,
+      "median_two_png_bytes": 11878.0
+    },
+    {
+      "method": "outline",
+      "label": "原版轮廓",
+      "completed_samples": 1,
+      "counts": {
+        "overall": {
+          "correct": 9,
+          "total": 9,
+          "percent": 100.0
+        },
+        "whole_scene": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "unknown": {
+          "correct": 0,
+          "total": 9,
+          "percent": 0.0
+        },
+        "kind": {
+          "correct": 4,
+          "total": 4,
+          "percent": 100.0
+        },
+        "behavior": {
+          "correct": 4,
+          "total": 4,
+          "percent": 100.0
+        },
+        "background_count": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        }
+      },
+      "unknown_by_question": {
+        "kind": {
+          "correct": 0,
+          "total": 4,
+          "percent": 0.0
+        },
+        "behavior": {
+          "correct": 0,
+          "total": 4,
+          "percent": 0.0
+        },
+        "background_count": {
+          "correct": 0,
+          "total": 1,
+          "percent": 0.0
+        }
+      },
+      "by_family": {
+        "rotation": {
+          "completed_samples": 0,
+          "counts": {
+            "overall": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          }
+        },
+        "reversal": {
+          "completed_samples": 1,
+          "counts": {
+            "overall": {
+              "correct": 9,
+              "total": 9,
+              "percent": 100.0
+            },
+            "whole_scene": {
+              "correct": 1,
+              "total": 1,
+              "percent": 100.0
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 9,
+              "percent": 0.0
+            },
+            "kind": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "behavior": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "background_count": {
+              "correct": 1,
+              "total": 1,
+              "percent": 100.0
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 1,
+              "percent": 0.0
+            }
+          }
+        },
+        "sequence": {
+          "completed_samples": 0,
+          "counts": {
+            "overall": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          }
+        }
+      },
+      "min_family_behavior_accuracy": {
+        "correct": null,
+        "total": null,
+        "percent": null,
+        "families": [],
+        "covered_families": 1,
+        "expected_families": 3,
+        "ties": []
+      },
+      "behavior_detail": {
+        "clockwise": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "counterclockwise": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "steady_right": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "steady_left": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "triple_right": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "triple_left": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "circle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-diamond-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-diamond-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        }
+      },
+      "planned_samples": 6,
+      "median_processing_ms": 1609.475,
+      "median_two_png_bytes": 13637.0
+    },
+    {
+      "method": "montage",
+      "label": "四格拼图",
+      "completed_samples": 0,
+      "counts": {
+        "overall": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "whole_scene": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "unknown": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "kind": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "behavior": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "background_count": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        }
+      },
+      "unknown_by_question": {
+        "kind": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "behavior": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "background_count": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        }
+      },
+      "by_family": {
+        "rotation": {
+          "completed_samples": 0,
+          "counts": {
+            "overall": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          }
+        },
+        "reversal": {
+          "completed_samples": 0,
+          "counts": {
+            "overall": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          }
+        },
+        "sequence": {
+          "completed_samples": 0,
+          "counts": {
+            "overall": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          }
+        }
+      },
+      "min_family_behavior_accuracy": {
+        "correct": null,
+        "total": null,
+        "percent": null,
+        "families": [],
+        "covered_families": 0,
+        "expected_families": 3,
+        "ties": []
+      },
+      "behavior_detail": {
+        "clockwise": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "counterclockwise": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "steady_right": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "steady_left": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triple_right": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triple_left": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-diamond-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-diamond-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        }
+      },
+      "planned_samples": 6,
+      "median_processing_ms": 43.115,
+      "median_two_png_bytes": 15991.5
+    },
+    {
+      "method": "adaptive_outline",
+      "label": "背景自适应轮廓",
+      "completed_samples": 1,
+      "counts": {
+        "overall": {
+          "correct": 9,
+          "total": 9,
+          "percent": 100.0
+        },
+        "whole_scene": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "unknown": {
+          "correct": 0,
+          "total": 9,
+          "percent": 0.0
+        },
+        "kind": {
+          "correct": 4,
+          "total": 4,
+          "percent": 100.0
+        },
+        "behavior": {
+          "correct": 4,
+          "total": 4,
+          "percent": 100.0
+        },
+        "background_count": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        }
+      },
+      "unknown_by_question": {
+        "kind": {
+          "correct": 0,
+          "total": 4,
+          "percent": 0.0
+        },
+        "behavior": {
+          "correct": 0,
+          "total": 4,
+          "percent": 0.0
+        },
+        "background_count": {
+          "correct": 0,
+          "total": 1,
+          "percent": 0.0
+        }
+      },
+      "by_family": {
+        "rotation": {
+          "completed_samples": 0,
+          "counts": {
+            "overall": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          }
+        },
+        "reversal": {
+          "completed_samples": 1,
+          "counts": {
+            "overall": {
+              "correct": 9,
+              "total": 9,
+              "percent": 100.0
+            },
+            "whole_scene": {
+              "correct": 1,
+              "total": 1,
+              "percent": 100.0
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 9,
+              "percent": 0.0
+            },
+            "kind": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "behavior": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "background_count": {
+              "correct": 1,
+              "total": 1,
+              "percent": 100.0
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 1,
+              "percent": 0.0
+            }
+          }
+        },
+        "sequence": {
+          "completed_samples": 0,
+          "counts": {
+            "overall": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          }
+        }
+      },
+      "min_family_behavior_accuracy": {
+        "correct": null,
+        "total": null,
+        "percent": null,
+        "families": [],
+        "covered_families": 1,
+        "expected_families": 3,
+        "ties": []
+      },
+      "behavior_detail": {
+        "clockwise": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "counterclockwise": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "steady_right": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "steady_left": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "triple_right": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "triple_left": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "circle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-diamond-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-diamond-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        }
+      },
+      "planned_samples": 6,
+      "median_processing_ms": 1853.6399999999999,
+      "median_two_png_bytes": 13656.5
+    },
+    {
+      "method": "stabilized_outline",
+      "label": "稳像自适应轮廓",
+      "completed_samples": 2,
+      "counts": {
+        "overall": {
+          "correct": 14,
+          "total": 18,
+          "percent": 77.77777777777777
+        },
+        "whole_scene": {
+          "correct": 1,
+          "total": 2,
+          "percent": 50.0
+        },
+        "unknown": {
+          "correct": 4,
+          "total": 18,
+          "percent": 22.22222222222222
+        },
+        "kind": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "behavior": {
+          "correct": 4,
+          "total": 8,
+          "percent": 50.0
+        },
+        "background_count": {
+          "correct": 2,
+          "total": 2,
+          "percent": 100.0
+        }
+      },
+      "unknown_by_question": {
+        "kind": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "behavior": {
+          "correct": 4,
+          "total": 8,
+          "percent": 50.0
+        },
+        "background_count": {
+          "correct": 0,
+          "total": 2,
+          "percent": 0.0
+        }
+      },
+      "by_family": {
+        "rotation": {
+          "completed_samples": 0,
+          "counts": {
+            "overall": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 0,
+              "percent": null
+            }
+          }
+        },
+        "reversal": {
+          "completed_samples": 1,
+          "counts": {
+            "overall": {
+              "correct": 9,
+              "total": 9,
+              "percent": 100.0
+            },
+            "whole_scene": {
+              "correct": 1,
+              "total": 1,
+              "percent": 100.0
+            },
+            "unknown": {
+              "correct": 0,
+              "total": 9,
+              "percent": 0.0
+            },
+            "kind": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "behavior": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "background_count": {
+              "correct": 1,
+              "total": 1,
+              "percent": 100.0
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 1,
+              "percent": 0.0
+            }
+          }
+        },
+        "sequence": {
+          "completed_samples": 1,
+          "counts": {
+            "overall": {
+              "correct": 5,
+              "total": 9,
+              "percent": 55.55555555555556
+            },
+            "whole_scene": {
+              "correct": 0,
+              "total": 1,
+              "percent": 0.0
+            },
+            "unknown": {
+              "correct": 4,
+              "total": 9,
+              "percent": 44.44444444444444
+            },
+            "kind": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "behavior": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "background_count": {
+              "correct": 1,
+              "total": 1,
+              "percent": 100.0
+            }
+          },
+          "unknown_by_question": {
+            "kind": {
+              "correct": 0,
+              "total": 4,
+              "percent": 0.0
+            },
+            "behavior": {
+              "correct": 4,
+              "total": 4,
+              "percent": 100.0
+            },
+            "background_count": {
+              "correct": 0,
+              "total": 1,
+              "percent": 0.0
+            }
+          }
+        }
+      },
+      "min_family_behavior_accuracy": {
+        "correct": null,
+        "total": null,
+        "percent": null,
+        "families": [],
+        "covered_families": 2,
+        "expected_families": 3,
+        "ties": []
+      },
+      "behavior_detail": {
+        "clockwise": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "counterclockwise": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "steady_right": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "steady_left": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "triple_right": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "triple_left": {
+          "correct": 1,
+          "total": 1,
+          "percent": 100.0
+        },
+        "circle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-diamond-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-square-triangle": {
+          "correct": 0,
+          "total": 1,
+          "percent": 0.0
+        },
+        "circle-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "circle-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-circle-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-square-triangle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "diamond-triangle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-circle-triangle": {
+          "correct": 0,
+          "total": 1,
+          "percent": 0.0
+        },
+        "square-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-diamond-triangle": {
+          "correct": 0,
+          "total": 2,
+          "percent": 0.0
+        },
+        "square-triangle-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "square-triangle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-circle-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-diamond-square": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-circle": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        },
+        "triangle-square-diamond": {
+          "correct": 0,
+          "total": 0,
+          "percent": null
+        }
+      },
+      "planned_samples": 6,
+      "median_processing_ms": 2170.835,
+      "median_two_png_bytes": 13656.5
+    }
+  ],
+  "cases": [
+    {
+      "sample": "137421940151",
+      "case": "rotation-1",
+      "family": "rotation",
+      "method": "dense",
+      "agent_id": "01a25102-bddc-7c03-8745-629951952003",
+      "observed_elapsed_s": 154.222,
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "diamond",
+          "actual": "diamond",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "counterclockwise",
+          "actual": "counterclockwise",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "square",
+          "actual": "square",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "counterclockwise",
+          "actual": "counterclockwise",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "circle",
+          "actual": "circle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "clockwise",
+          "actual": "clockwise",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "counterclockwise",
+          "actual": "clockwise",
+          "missing": false,
+          "unknown": false,
+          "correct": false
+        },
+        {
+          "question": "background_count",
+          "color": null,
+          "expected": 6,
+          "actual": 6,
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        }
+      ],
+      "correct": 8,
+      "total": 9,
+      "unknown": 0
+    },
+    {
+      "sample": "9379b90c4332",
+      "case": "rotation-1",
+      "family": "rotation",
+      "method": "sparse",
+      "agent_id": "01a25103-022e-72c2-975d-dedc29a5e449",
+      "observed_elapsed_s": 136.615,
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "diamond",
+          "actual": "diamond",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "counterclockwise",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "square",
+          "actual": "square",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "counterclockwise",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "circle",
+          "actual": "circle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "clockwise",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "counterclockwise",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "background_count",
+          "color": null,
+          "expected": 6,
+          "actual": 6,
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        }
+      ],
+      "correct": 5,
+      "total": 9,
+      "unknown": 4
+    },
+    {
+      "sample": "d8c741cb2c68",
+      "case": "rotation-2",
+      "family": "rotation",
+      "method": "endpoints",
+      "agent_id": "01a25102-be45-7921-b17c-0961f388dcc1",
+      "observed_elapsed_s": 17.45,
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "circle",
+          "actual": "circle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "counterclockwise",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "square",
+          "actual": "square",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "counterclockwise",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "counterclockwise",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "diamond",
+          "actual": "diamond",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "clockwise",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "background_count",
+          "color": null,
+          "expected": 5,
+          "actual": 5,
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        }
+      ],
+      "correct": 5,
+      "total": 9,
+      "unknown": 4
+    },
+    {
+      "sample": "a83e3035509b",
+      "case": "rotation-2",
+      "family": "rotation",
+      "method": "dense",
+      "agent_id": "01a25102-bd68-7f00-b87e-053a33f75784",
+      "observed_elapsed_s": 154.223,
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "circle",
+          "actual": "circle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "counterclockwise",
+          "actual": "counterclockwise",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "square",
+          "actual": "square",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "counterclockwise",
+          "actual": "counterclockwise",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "counterclockwise",
+          "actual": "counterclockwise",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "diamond",
+          "actual": "diamond",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "clockwise",
+          "actual": "clockwise",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "background_count",
+          "color": null,
+          "expected": 5,
+          "actual": 5,
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0
+    },
+    {
+      "sample": "d44299db3530",
+      "case": "reversal-1",
+      "family": "reversal",
+      "method": "outline",
+      "agent_id": "01a25103-02ad-7030-b78a-e9106e4c441d",
+      "observed_elapsed_s": 136.614,
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "diamond",
+          "actual": "diamond",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "steady_right",
+          "actual": "steady_right",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "square",
+          "actual": "square",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "steady_left",
+          "actual": "steady_left",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "circle",
+          "actual": "circle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "triple_right",
+          "actual": "triple_right",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "triple_left",
+          "actual": "triple_left",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "background_count",
+          "color": null,
+          "expected": 5,
+          "actual": 5,
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0
+    },
+    {
+      "sample": "a55628d1d642",
+      "case": "reversal-1",
+      "family": "reversal",
+      "method": "adaptive_outline",
+      "agent_id": "01a25102-bf7c-7b71-ba32-8d0d92c2caea",
+      "observed_elapsed_s": 17.451,
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "diamond",
+          "actual": "diamond",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "steady_right",
+          "actual": "steady_right",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "square",
+          "actual": "square",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "steady_left",
+          "actual": "steady_left",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "circle",
+          "actual": "circle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "triple_right",
+          "actual": "triple_right",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "triple_left",
+          "actual": "triple_left",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "background_count",
+          "color": null,
+          "expected": 5,
+          "actual": 5,
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0
+    },
+    {
+      "sample": "e611f2ddfe58",
+      "case": "reversal-1",
+      "family": "reversal",
+      "method": "stabilized_outline",
+      "agent_id": "01a25103-03a8-7330-9625-510f7fecc809",
+      "observed_elapsed_s": 136.614,
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "diamond",
+          "actual": "diamond",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "steady_right",
+          "actual": "steady_right",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "square",
+          "actual": "square",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "steady_left",
+          "actual": "steady_left",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "circle",
+          "actual": "circle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "triple_right",
+          "actual": "triple_right",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "triple_left",
+          "actual": "triple_left",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "background_count",
+          "color": null,
+          "expected": 5,
+          "actual": 5,
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        }
+      ],
+      "correct": 9,
+      "total": 9,
+      "unknown": 0
+    },
+    {
+      "sample": "4479cfac6817",
+      "case": "sequence-2",
+      "family": "sequence",
+      "method": "endpoints",
+      "agent_id": "01a25103-030b-7652-8aed-944d77af8aa6",
+      "observed_elapsed_s": 136.614,
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "square-diamond-triangle",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "circle-square-triangle",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "square-diamond-triangle",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "square-circle-triangle",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "background_count",
+          "color": null,
+          "expected": 9,
+          "actual": 9,
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        }
+      ],
+      "correct": 5,
+      "total": 9,
+      "unknown": 4
+    },
+    {
+      "sample": "371b5e582826",
+      "case": "sequence-2",
+      "family": "sequence",
+      "method": "stabilized_outline",
+      "agent_id": "01a25102-bee9-7772-841e-d5011360d0cf",
+      "observed_elapsed_s": 17.451,
+      "details": [
+        {
+          "question": "kind",
+          "color": "red",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "red",
+          "expected": "square-diamond-triangle",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "blue",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "blue",
+          "expected": "circle-square-triangle",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "green",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "green",
+          "expected": "square-diamond-triangle",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "kind",
+          "color": "purple",
+          "expected": "triangle",
+          "actual": "triangle",
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        },
+        {
+          "question": "behavior",
+          "color": "purple",
+          "expected": "square-circle-triangle",
+          "actual": "unknown",
+          "missing": false,
+          "unknown": true,
+          "correct": false
+        },
+        {
+          "question": "background_count",
+          "color": null,
+          "expected": 9,
+          "actual": 9,
+          "missing": false,
+          "unknown": false,
+          "correct": true
+        }
+      ],
+      "correct": 5,
+      "total": 9,
+      "unknown": 4
+    }
+  ],
+  "scoring_policy": "9 questions per sample; exact value and type equality; unknown/missing score zero",
+  "cost_note": "预处理时间使用 manifest.processing_ms，不含截图、保存 PNG 和模型推理；两张 PNG 的文件字节数不是模型 token，不能据此推算 token 成本。耗时与大小统计覆盖全部计划输入，不随已完成响应子集改变。observed_elapsed_s 仅保留供审计，包含编排等待等因素，不作为 API 推理延迟。",
+  "limitations": [
+    "六个程序生成场景，旋转、折返、图形顺序各两例，同一模型每条件一次；仅为时间信息损失的探索性压力测试。",
+    "两张图均为800×400，第一张为相同随机原图；顺序拼图只有第二张内四个缩略图。预处理无LLM、不读取生成器真值。",
+    "题目可能因表示方式丢失时间信息而不可判定；unknown计未识别，不等同于模型给出错误事实。",
+    "每场内题目有关联，不能以逐题数宣称大样本显著性，也不能推断真实网站、任意动画或较弱模型表现。",
+    "本轮专门加入时间顺序问题，不能与前一轮纯空间轨迹题混成一个通用准确率。"
+  ]
+}

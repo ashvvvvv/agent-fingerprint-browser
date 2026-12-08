@@ -1,0 +1,17 @@
+{
+  "sample": "5d4f2e4aa659",
+  "agent_id": "01a2512d-3eb2-70d0-ab20-f202cef2dee3",
+  "nickname": "Peirce the 4th",
+  "started_ms": 1796658249387,
+  "observed_elapsed_s": 15.857,
+  "raw": "{\"sample\":\"5d4f2e4aa659\",\"highest_animal\":\"blue\",\"unvisited_islands\":[2,4,7]}",
+  "parsed": {
+    "sample": "5d4f2e4aa659",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      2,
+      4,
+      7
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "sample": "249706740273",
+  "agent_id": "01a25114-b769-79f0-9a7b-87f0ccc53449",
+  "nickname": "Kant the 2nd",
+  "started_ms": 1796656641867,
+  "observed_elapsed_s": 15.634,
+  "raw": "{\"sample\":\"249706740273\",\"highest_animal\":\"green\",\"unvisited_islands\":[4,7,8]}",
+  "parsed": {
+    "sample": "249706740273",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      4,
+      7,
+      8
+    ]
+  }
+}

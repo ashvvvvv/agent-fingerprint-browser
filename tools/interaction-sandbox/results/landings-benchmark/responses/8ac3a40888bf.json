@@ -1,0 +1,13 @@
+{
+  "sample": "8ac3a40888bf",
+  "agent_id": "01a25114-dc5f-7db0-9082-08c996ea2f96",
+  "nickname": "Curie the 3rd",
+  "started_ms": 1796656651336,
+  "observed_elapsed_s": 8.598,
+  "raw": "{\"sample\":\"8ac3a40888bf\",\"highest_animal\":\"unknown\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "8ac3a40888bf",
+    "highest_animal": "unknown",
+    "unvisited_islands": "unknown"
+  }
+}

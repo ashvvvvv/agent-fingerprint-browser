@@ -1,0 +1,17 @@
+{
+  "sample": "eced903b54a6",
+  "agent_id": "01a25119-0d19-73e3-8882-d9ff80acceae",
+  "nickname": "Mill the 3rd",
+  "started_ms": 1796656925941,
+  "observed_elapsed_s": 14.083,
+  "raw": "{\"sample\":\"eced903b54a6\",\"highest_animal\":\"purple\",\"unvisited_islands\":[5,7,9]}",
+  "parsed": {
+    "sample": "eced903b54a6",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      5,
+      7,
+      9
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "sample": "d381bb899b6b",
+  "agent_id": "01a25112-2562-7712-9983-3f343af1c9c4",
+  "nickname": "Arendt the 2nd",
+  "started_ms": 1796656473429,
+  "observed_elapsed_s": 9.623,
+  "raw": "{\"sample\":\"d381bb899b6b\",\"highest_animal\":\"unknown\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "d381bb899b6b",
+    "highest_animal": "unknown",
+    "unvisited_islands": "unknown"
+  }
+}

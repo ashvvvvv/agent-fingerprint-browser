@@ -1,0 +1,5641 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-12-07T15:19:30.698266+00:00",
+  "scope": "small local synthetic animation benchmark; single model only",
+  "diagnostic_mode": false,
+  "status": "FINAL",
+  "is_partial": false,
+  "manifest_sha256": "dae4d01e711c4134c26f55601a4412b2bf69220a19e079ac2a18cf8b726fa64d",
+  "integrity": {
+    "manifest_hash_verified": true,
+    "all_image_hashes_verified": true,
+    "png_dimensions": [
+      800,
+      400
+    ],
+    "png_dimensions_verified": true,
+    "png_byte_counts_verified": true,
+    "same_image_a_per_case": true,
+    "unique_agent_ids": true
+  },
+  "completed_samples": 56,
+  "expected_samples": 56,
+  "scene_count": 8,
+  "family_scene_counts": {
+    "bright": 2,
+    "dark": 2,
+    "occlusion": 2,
+    "camera": 2
+  },
+  "missing_samples": [],
+  "invalid_responses": [],
+  "methods": [
+    {
+      "method": "endpoints",
+      "label": "两原图",
+      "planned_samples": 8,
+      "valid_responses": 8,
+      "missing_responses": 0,
+      "invalid_responses": 0,
+      "counts": {
+        "highest_animal_exact": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "unvisited_set_exact": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "both_exact": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        }
+      },
+      "per_island_accuracy": {
+        "correct": 0,
+        "total": 68,
+        "percent": 0.0
+      },
+      "unknown": {
+        "highest_animal": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "unvisited_islands": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "any": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        }
+      },
+      "macro_unvisited": {
+        "precision": {
+          "sum": 0.0,
+          "total": 8,
+          "value": 0.0
+        },
+        "recall": {
+          "sum": 0.0,
+          "total": 8,
+          "value": 0.0
+        },
+        "f1": {
+          "sum": 0.0,
+          "total": 8,
+          "value": 0.0
+        }
+      },
+      "by_family": {
+        "bright": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_set_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "both_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 0,
+            "total": 17,
+            "percent": 0.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_islands": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "any": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "recall": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "f1": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            }
+          }
+        },
+        "dark": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_set_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "both_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 0,
+            "total": 17,
+            "percent": 0.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_islands": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "any": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "recall": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "f1": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            }
+          }
+        },
+        "occlusion": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_set_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "both_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 0,
+            "total": 17,
+            "percent": 0.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_islands": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "any": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "recall": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "f1": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            }
+          }
+        },
+        "camera": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_set_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "both_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 0,
+            "total": 17,
+            "percent": 0.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_islands": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "any": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "recall": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "f1": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            }
+          }
+        }
+      },
+      "mean_processing_ms": 0.77,
+      "median_two_png_bytes": 58186.0
+    },
+    {
+      "method": "adaptive_dense",
+      "label": "自适应全量实心",
+      "planned_samples": 8,
+      "valid_responses": 8,
+      "missing_responses": 0,
+      "invalid_responses": 0,
+      "counts": {
+        "highest_animal_exact": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "unvisited_set_exact": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "both_exact": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        }
+      },
+      "per_island_accuracy": {
+        "correct": 68,
+        "total": 68,
+        "percent": 100.0
+      },
+      "unknown": {
+        "highest_animal": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "unvisited_islands": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "any": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        }
+      },
+      "macro_unvisited": {
+        "precision": {
+          "sum": 8.0,
+          "total": 8,
+          "value": 1.0
+        },
+        "recall": {
+          "sum": 8.0,
+          "total": 8,
+          "value": 1.0
+        },
+        "f1": {
+          "sum": 8.0,
+          "total": 8,
+          "value": 1.0
+        }
+      },
+      "by_family": {
+        "bright": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        },
+        "dark": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        },
+        "occlusion": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        },
+        "camera": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        }
+      },
+      "mean_processing_ms": 1706.45875,
+      "median_two_png_bytes": 101130.5
+    },
+    {
+      "method": "adaptive_sparse",
+      "label": "自适应稀疏半透明",
+      "planned_samples": 8,
+      "valid_responses": 8,
+      "missing_responses": 0,
+      "invalid_responses": 0,
+      "counts": {
+        "highest_animal_exact": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "unvisited_set_exact": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "both_exact": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        }
+      },
+      "per_island_accuracy": {
+        "correct": 68,
+        "total": 68,
+        "percent": 100.0
+      },
+      "unknown": {
+        "highest_animal": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "unvisited_islands": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "any": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        }
+      },
+      "macro_unvisited": {
+        "precision": {
+          "sum": 8.0,
+          "total": 8,
+          "value": 1.0
+        },
+        "recall": {
+          "sum": 8.0,
+          "total": 8,
+          "value": 1.0
+        },
+        "f1": {
+          "sum": 8.0,
+          "total": 8,
+          "value": 1.0
+        }
+      },
+      "by_family": {
+        "bright": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        },
+        "dark": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        },
+        "occlusion": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        },
+        "camera": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        }
+      },
+      "mean_processing_ms": 2102.54625,
+      "median_two_png_bytes": 98791.5
+    },
+    {
+      "method": "adaptive_outline",
+      "label": "自适应轮廓",
+      "planned_samples": 8,
+      "valid_responses": 8,
+      "missing_responses": 0,
+      "invalid_responses": 0,
+      "counts": {
+        "highest_animal_exact": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "unvisited_set_exact": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "both_exact": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        }
+      },
+      "per_island_accuracy": {
+        "correct": 68,
+        "total": 68,
+        "percent": 100.0
+      },
+      "unknown": {
+        "highest_animal": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "unvisited_islands": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "any": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        }
+      },
+      "macro_unvisited": {
+        "precision": {
+          "sum": 8.0,
+          "total": 8,
+          "value": 1.0
+        },
+        "recall": {
+          "sum": 8.0,
+          "total": 8,
+          "value": 1.0
+        },
+        "f1": {
+          "sum": 8.0,
+          "total": 8,
+          "value": 1.0
+        }
+      },
+      "by_family": {
+        "bright": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        },
+        "dark": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        },
+        "occlusion": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        },
+        "camera": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        }
+      },
+      "mean_processing_ms": 2287.23875,
+      "median_two_png_bytes": 103854.0
+    },
+    {
+      "method": "montage",
+      "label": "四格拼图（2×2）",
+      "planned_samples": 8,
+      "valid_responses": 8,
+      "missing_responses": 0,
+      "invalid_responses": 0,
+      "counts": {
+        "highest_animal_exact": {
+          "correct": 5,
+          "total": 8,
+          "percent": 62.5
+        },
+        "unvisited_set_exact": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "both_exact": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        }
+      },
+      "per_island_accuracy": {
+        "correct": 0,
+        "total": 68,
+        "percent": 0.0
+      },
+      "unknown": {
+        "highest_animal": {
+          "correct": 3,
+          "total": 8,
+          "percent": 37.5
+        },
+        "unvisited_islands": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "any": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        }
+      },
+      "macro_unvisited": {
+        "precision": {
+          "sum": 0.0,
+          "total": 8,
+          "value": 0.0
+        },
+        "recall": {
+          "sum": 0.0,
+          "total": 8,
+          "value": 0.0
+        },
+        "f1": {
+          "sum": 0.0,
+          "total": 8,
+          "value": 0.0
+        }
+      },
+      "by_family": {
+        "bright": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "unvisited_set_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "both_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 0,
+            "total": 17,
+            "percent": 0.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "unvisited_islands": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "any": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "recall": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "f1": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            }
+          }
+        },
+        "dark": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "unvisited_set_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "both_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 0,
+            "total": 17,
+            "percent": 0.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "unvisited_islands": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "any": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "recall": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "f1": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            }
+          }
+        },
+        "occlusion": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "both_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 0,
+            "total": 17,
+            "percent": 0.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "any": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "recall": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "f1": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            }
+          }
+        },
+        "camera": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "unvisited_set_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "both_exact": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 0,
+            "total": 17,
+            "percent": 0.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "unvisited_islands": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "any": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "recall": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            },
+            "f1": {
+              "sum": 0.0,
+              "total": 2,
+              "value": 0.0
+            }
+          }
+        }
+      },
+      "mean_processing_ms": 45.0625,
+      "median_two_png_bytes": 85109.0
+    },
+    {
+      "method": "montage8",
+      "label": "八格拼图（4×2）",
+      "planned_samples": 8,
+      "valid_responses": 8,
+      "missing_responses": 0,
+      "invalid_responses": 0,
+      "counts": {
+        "highest_animal_exact": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "unvisited_set_exact": {
+          "correct": 4,
+          "total": 8,
+          "percent": 50.0
+        },
+        "both_exact": {
+          "correct": 4,
+          "total": 8,
+          "percent": 50.0
+        }
+      },
+      "per_island_accuracy": {
+        "correct": 40,
+        "total": 68,
+        "percent": 58.8235294117647
+      },
+      "unknown": {
+        "highest_animal": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "unvisited_islands": {
+          "correct": 3,
+          "total": 8,
+          "percent": 37.5
+        },
+        "any": {
+          "correct": 3,
+          "total": 8,
+          "percent": 37.5
+        }
+      },
+      "macro_unvisited": {
+        "precision": {
+          "sum": 4.666666666666667,
+          "total": 8,
+          "value": 0.5833333333333334
+        },
+        "recall": {
+          "sum": 4.666666666666667,
+          "total": 8,
+          "value": 0.5833333333333334
+        },
+        "f1": {
+          "sum": 4.666666666666667,
+          "total": 8,
+          "value": 0.5833333333333334
+        }
+      },
+      "by_family": {
+        "bright": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "both_exact": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 8,
+            "total": 17,
+            "percent": 47.05882352941177
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "any": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 1.0,
+              "total": 2,
+              "value": 0.5
+            },
+            "recall": {
+              "sum": 1.0,
+              "total": 2,
+              "value": 0.5
+            },
+            "f1": {
+              "sum": 1.0,
+              "total": 2,
+              "value": 0.5
+            }
+          }
+        },
+        "dark": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "both_exact": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 8,
+            "total": 17,
+            "percent": 47.05882352941177
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "any": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 1.0,
+              "total": 2,
+              "value": 0.5
+            },
+            "recall": {
+              "sum": 1.0,
+              "total": 2,
+              "value": 0.5
+            },
+            "f1": {
+              "sum": 1.0,
+              "total": 2,
+              "value": 0.5
+            }
+          }
+        },
+        "occlusion": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "both_exact": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 9,
+            "total": 17,
+            "percent": 52.94117647058823
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "any": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 1.0,
+              "total": 2,
+              "value": 0.5
+            },
+            "recall": {
+              "sum": 1.0,
+              "total": 2,
+              "value": 0.5
+            },
+            "f1": {
+              "sum": 1.0,
+              "total": 2,
+              "value": 0.5
+            }
+          }
+        },
+        "camera": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            },
+            "both_exact": {
+              "correct": 1,
+              "total": 2,
+              "percent": 50.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 15,
+            "total": 17,
+            "percent": 88.23529411764706
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 1.6666666666666665,
+              "total": 2,
+              "value": 0.8333333333333333
+            },
+            "recall": {
+              "sum": 1.6666666666666665,
+              "total": 2,
+              "value": 0.8333333333333333
+            },
+            "f1": {
+              "sum": 1.6666666666666665,
+              "total": 2,
+              "value": 0.8333333333333333
+            }
+          }
+        }
+      },
+      "mean_processing_ms": 72.41875,
+      "median_two_png_bytes": 64585.0
+    },
+    {
+      "method": "stabilized_outline",
+      "label": "稳像自适应轮廓",
+      "planned_samples": 8,
+      "valid_responses": 8,
+      "missing_responses": 0,
+      "invalid_responses": 0,
+      "counts": {
+        "highest_animal_exact": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "unvisited_set_exact": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        },
+        "both_exact": {
+          "correct": 8,
+          "total": 8,
+          "percent": 100.0
+        }
+      },
+      "per_island_accuracy": {
+        "correct": 68,
+        "total": 68,
+        "percent": 100.0
+      },
+      "unknown": {
+        "highest_animal": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "unvisited_islands": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        },
+        "any": {
+          "correct": 0,
+          "total": 8,
+          "percent": 0.0
+        }
+      },
+      "macro_unvisited": {
+        "precision": {
+          "sum": 8.0,
+          "total": 8,
+          "value": 1.0
+        },
+        "recall": {
+          "sum": 8.0,
+          "total": 8,
+          "value": 1.0
+        },
+        "f1": {
+          "sum": 8.0,
+          "total": 8,
+          "value": 1.0
+        }
+      },
+      "by_family": {
+        "bright": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        },
+        "dark": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        },
+        "occlusion": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        },
+        "camera": {
+          "planned_samples": 2,
+          "valid_responses": 2,
+          "missing_responses": 0,
+          "invalid_responses": 0,
+          "counts": {
+            "highest_animal_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "unvisited_set_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            },
+            "both_exact": {
+              "correct": 2,
+              "total": 2,
+              "percent": 100.0
+            }
+          },
+          "per_island_accuracy": {
+            "correct": 17,
+            "total": 17,
+            "percent": 100.0
+          },
+          "unknown": {
+            "highest_animal": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "unvisited_islands": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            },
+            "any": {
+              "correct": 0,
+              "total": 2,
+              "percent": 0.0
+            }
+          },
+          "macro_unvisited": {
+            "precision": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "recall": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            },
+            "f1": {
+              "sum": 2.0,
+              "total": 2,
+              "value": 1.0
+            }
+          }
+        }
+      },
+      "mean_processing_ms": 2182.055,
+      "median_two_png_bytes": 103854.0
+    }
+  ],
+  "cases": [
+    {
+      "sample": "d381bb899b6b",
+      "case": "bright-1",
+      "family": "bright",
+      "method": "endpoints",
+      "response_status": "valid",
+      "agent_id": "01a25112-2562-7712-9983-3f343af1c9c4",
+      "observed_elapsed_s": 9.623,
+      "highest_animal_exact": false,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": true,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "b84b0974304e",
+      "case": "bright-1",
+      "family": "bright",
+      "method": "adaptive_dense",
+      "response_status": "valid",
+      "agent_id": "01a25112-b7d4-73c3-a53b-2de5647071f4",
+      "observed_elapsed_s": 14.734,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "8fd70e6b161e",
+      "case": "bright-1",
+      "family": "bright",
+      "method": "adaptive_sparse",
+      "response_status": "valid",
+      "agent_id": "01a25113-6361-7f13-81ce-03dab3cc8a0b",
+      "observed_elapsed_s": 22.484,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "f2462bb55afa",
+      "case": "bright-1",
+      "family": "bright",
+      "method": "adaptive_outline",
+      "response_status": "valid",
+      "agent_id": "01a25115-45a2-7100-ae6b-cdd29198e056",
+      "observed_elapsed_s": 13.807,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "b6d4f7f83578",
+      "case": "bright-1",
+      "family": "bright",
+      "method": "montage",
+      "response_status": "valid",
+      "agent_id": "01a25111-d928-7cb0-9ac8-59ce90bb64af",
+      "observed_elapsed_s": 18.975,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "8d4a867d3f6f",
+      "case": "bright-1",
+      "family": "bright",
+      "method": "montage8",
+      "response_status": "valid",
+      "agent_id": "01a25113-de98-7ec1-bdae-05f4c1fcb77f",
+      "observed_elapsed_s": 29.077,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "1f4c747c2dde",
+      "case": "bright-1",
+      "family": "bright",
+      "method": "stabilized_outline",
+      "response_status": "valid",
+      "agent_id": "01a25113-c1b6-7f70-a792-991e562930f1",
+      "observed_elapsed_s": 14.288,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "ba0c423aa68d",
+      "case": "bright-2",
+      "family": "bright",
+      "method": "endpoints",
+      "response_status": "valid",
+      "agent_id": "01a25112-8b0a-76f3-ad8c-0d618d8d793d",
+      "observed_elapsed_s": 6.882,
+      "highest_animal_exact": false,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": true,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        },
+        {
+          "island": 9,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "e0200d7bd2e6",
+      "case": "bright-2",
+      "family": "bright",
+      "method": "adaptive_dense",
+      "response_status": "valid",
+      "agent_id": "01a25113-ecff-7e23-9c3d-8c09fa4c34f0",
+      "observed_elapsed_s": 14.52,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "c97c3ac3021b",
+      "case": "bright-2",
+      "family": "bright",
+      "method": "adaptive_sparse",
+      "response_status": "valid",
+      "agent_id": "01a25111-d703-7ff1-a044-11eb237614d1",
+      "observed_elapsed_s": 21.613,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "f92ffd6d7b6b",
+      "case": "bright-2",
+      "family": "bright",
+      "method": "adaptive_outline",
+      "response_status": "valid",
+      "agent_id": "01a25112-9501-7ef3-9163-e060a730fa4b",
+      "observed_elapsed_s": 14.777,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "3f2ff752a140",
+      "case": "bright-2",
+      "family": "bright",
+      "method": "montage",
+      "response_status": "valid",
+      "agent_id": "01a25112-a665-7cd1-bc95-f3a9f3c24d2d",
+      "observed_elapsed_s": 18.807,
+      "highest_animal_exact": false,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": true,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        },
+        {
+          "island": 9,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "b0a62d2b61e2",
+      "case": "bright-2",
+      "family": "bright",
+      "method": "montage8",
+      "response_status": "valid",
+      "agent_id": "01a25112-21cb-7830-9212-fbde0a1ca838",
+      "observed_elapsed_s": 32.358,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        },
+        {
+          "island": 9,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "c7fe34c0dc20",
+      "case": "bright-2",
+      "family": "bright",
+      "method": "stabilized_outline",
+      "response_status": "valid",
+      "agent_id": "01a25113-f099-7741-bdc5-14eaa3590b44",
+      "observed_elapsed_s": 15.922,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "2d6bd367e132",
+      "case": "dark-1",
+      "family": "dark",
+      "method": "endpoints",
+      "response_status": "valid",
+      "agent_id": "01a25114-3ed7-7c40-abae-24892f0ba8f0",
+      "observed_elapsed_s": 8.562,
+      "highest_animal_exact": false,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": true,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "bccda38724a7",
+      "case": "dark-1",
+      "family": "dark",
+      "method": "adaptive_dense",
+      "response_status": "valid",
+      "agent_id": "01a25113-bc55-7671-a4e2-e3aeccfea154",
+      "observed_elapsed_s": 13.395,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "234a65acfedc",
+      "case": "dark-1",
+      "family": "dark",
+      "method": "adaptive_sparse",
+      "response_status": "valid",
+      "agent_id": "01a25113-f9fa-7021-bb76-bcdf08e785d6",
+      "observed_elapsed_s": 19.003,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "bbb9261290bc",
+      "case": "dark-1",
+      "family": "dark",
+      "method": "adaptive_outline",
+      "response_status": "valid",
+      "agent_id": "01a25112-4b59-78d2-a2f5-c60ca7a22494",
+      "observed_elapsed_s": 14.896,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "4bd71388a766",
+      "case": "dark-1",
+      "family": "dark",
+      "method": "montage",
+      "response_status": "valid",
+      "agent_id": "01a25114-5564-7663-a9e3-bb6cbd57522f",
+      "observed_elapsed_s": 24.873,
+      "highest_animal_exact": false,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": true,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "7f62b4a364f1",
+      "case": "dark-1",
+      "family": "dark",
+      "method": "montage8",
+      "response_status": "valid",
+      "agent_id": "01a25114-fe8b-7020-a44d-a42c6839cf96",
+      "observed_elapsed_s": 30.664,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "4c768ab059fe",
+      "case": "dark-1",
+      "family": "dark",
+      "method": "stabilized_outline",
+      "response_status": "valid",
+      "agent_id": "01a25112-a0a5-7342-98b9-3faf239c11ed",
+      "observed_elapsed_s": 12.879,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "8ac3a40888bf",
+      "case": "dark-2",
+      "family": "dark",
+      "method": "endpoints",
+      "response_status": "valid",
+      "agent_id": "01a25114-dc5f-7db0-9082-08c996ea2f96",
+      "observed_elapsed_s": 8.598,
+      "highest_animal_exact": false,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": true,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        },
+        {
+          "island": 9,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "d540d2e28207",
+      "case": "dark-2",
+      "family": "dark",
+      "method": "adaptive_dense",
+      "response_status": "valid",
+      "agent_id": "01a25112-f0be-7e43-8b63-5da873092ac2",
+      "observed_elapsed_s": 29.273,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "0a948f36864f",
+      "case": "dark-2",
+      "family": "dark",
+      "method": "adaptive_sparse",
+      "response_status": "valid",
+      "agent_id": "01a25114-b8a0-7771-ab97-c6ce4952d0c1",
+      "observed_elapsed_s": 17.71,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "b41d98688a67",
+      "case": "dark-2",
+      "family": "dark",
+      "method": "adaptive_outline",
+      "response_status": "valid",
+      "agent_id": "01a25111-d9c8-7c83-804a-897918c01a69",
+      "observed_elapsed_s": 21.944,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "461a03608c74",
+      "case": "dark-2",
+      "family": "dark",
+      "method": "montage",
+      "response_status": "valid",
+      "agent_id": "01a25114-b7f7-7833-a42c-a95a5135bc76",
+      "observed_elapsed_s": 20.338,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        },
+        {
+          "island": 9,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "ec574799ee0c",
+      "case": "dark-2",
+      "family": "dark",
+      "method": "montage8",
+      "response_status": "valid",
+      "agent_id": "01a25111-d829-72b2-9a42-b3c7281571a8",
+      "observed_elapsed_s": 30.004,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        },
+        {
+          "island": 9,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "2dcbbf17ce56",
+      "case": "dark-2",
+      "family": "dark",
+      "method": "stabilized_outline",
+      "response_status": "valid",
+      "agent_id": "01a25114-0bcb-7581-8929-832344d4f6b7",
+      "observed_elapsed_s": 18.625,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "a41b8a5b0d2c",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "endpoints",
+      "response_status": "valid",
+      "agent_id": "01a25112-2c17-7912-8bc2-1adf1f5d04db",
+      "observed_elapsed_s": 11.045,
+      "highest_animal_exact": false,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": true,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "ce8c6b8645c0",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "adaptive_dense",
+      "response_status": "valid",
+      "agent_id": "01a25115-44bb-7412-98d9-f1dd832d1411",
+      "observed_elapsed_s": 15.253,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "962d4e7fbf5e",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "adaptive_sparse",
+      "response_status": "valid",
+      "agent_id": "01a25112-85ee-7922-8225-7810e333d7db",
+      "observed_elapsed_s": 23.217,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "0003436d60c2",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "adaptive_outline",
+      "response_status": "valid",
+      "agent_id": "01a25112-4c97-7092-8f2d-d718ebcd36d4",
+      "observed_elapsed_s": 18.185,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "c8894241cfc2",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "montage",
+      "response_status": "valid",
+      "agent_id": "01a25112-7477-77f2-b077-3c91f3b98fa9",
+      "observed_elapsed_s": 17.152,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "bf18a2b002ae",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "montage8",
+      "response_status": "valid",
+      "agent_id": "01a25113-1169-7e73-941a-9641aff87d1d",
+      "observed_elapsed_s": 32.921,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "075ffb29dcb1",
+      "case": "occlusion-1",
+      "family": "occlusion",
+      "method": "stabilized_outline",
+      "response_status": "valid",
+      "agent_id": "01a25115-4631-79f0-b192-ac5b0b422f3f",
+      "observed_elapsed_s": 19.19,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "cfbbaf7bf043",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "endpoints",
+      "response_status": "valid",
+      "agent_id": "01a25112-5795-79a3-8e41-4bdfc9eb214d",
+      "observed_elapsed_s": 7.226,
+      "highest_animal_exact": false,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": true,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        },
+        {
+          "island": 9,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "249706740273",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "adaptive_dense",
+      "response_status": "valid",
+      "agent_id": "01a25114-b769-79f0-9a7b-87f0ccc53449",
+      "observed_elapsed_s": 15.634,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "dc08657c54bf",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "adaptive_sparse",
+      "response_status": "valid",
+      "agent_id": "01a25113-ba89-79c3-8e39-5fb0e0f0a049",
+      "observed_elapsed_s": 20.711,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "2fc8af378141",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "adaptive_outline",
+      "response_status": "valid",
+      "agent_id": "01a25112-ef2b-7840-bb40-1fb30fdf007f",
+      "observed_elapsed_s": 26.599,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "5caaa81adc02",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "montage",
+      "response_status": "valid",
+      "agent_id": "01a25114-44af-7c20-8db7-b41192e42232",
+      "observed_elapsed_s": 29.139,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        },
+        {
+          "island": 9,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "4e18ad70fddf",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "montage8",
+      "response_status": "valid",
+      "agent_id": "01a25114-b577-74d2-b6b9-f66b09c9379f",
+      "observed_elapsed_s": 44.547,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "f8a333fce459",
+      "case": "occlusion-2",
+      "family": "occlusion",
+      "method": "stabilized_outline",
+      "response_status": "valid",
+      "agent_id": "01a25114-5090-77c0-8f14-aba9cebbf83d",
+      "observed_elapsed_s": 26.097,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "cdec21edfcd1",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "endpoints",
+      "response_status": "valid",
+      "agent_id": "01a25113-bbd9-7753-aefc-763ba3004b50",
+      "observed_elapsed_s": 8.724,
+      "highest_animal_exact": false,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": true,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "927a28456f9a",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "adaptive_dense",
+      "response_status": "valid",
+      "agent_id": "01a25115-077e-7411-8794-2d6cfd53965c",
+      "observed_elapsed_s": 15.387,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "0563a1a6cf39",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "adaptive_sparse",
+      "response_status": "valid",
+      "agent_id": "01a25114-f542-78d2-bb1e-bcb17686bdfe",
+      "observed_elapsed_s": 20.054,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "84f3fc97c362",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "adaptive_outline",
+      "response_status": "valid",
+      "agent_id": "01a25114-276b-7a91-b040-4532f78eb74a",
+      "observed_elapsed_s": 21.561,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "e5ef2f982b80",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "montage",
+      "response_status": "valid",
+      "agent_id": "01a25111-d797-7eb1-b9dc-9b0f3c2e8778",
+      "observed_elapsed_s": 19.928,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "9818fe1f6b7a",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "montage8",
+      "response_status": "valid",
+      "agent_id": "01a25112-d34e-7071-a326-0bf17e28a770",
+      "observed_elapsed_s": 46.525,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "1071398bfb01",
+      "case": "camera-1",
+      "family": "camera",
+      "method": "stabilized_outline",
+      "response_status": "valid",
+      "agent_id": "01a25112-2d2d-7f21-914a-357f690e5520",
+      "observed_elapsed_s": 23.852,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "ad8615bf17b9",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "endpoints",
+      "response_status": "valid",
+      "agent_id": "01a25114-bddd-7d82-978b-681869ba774d",
+      "observed_elapsed_s": 7.576,
+      "highest_animal_exact": false,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": true,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        },
+        {
+          "island": 9,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "7a457a4e2052",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "adaptive_dense",
+      "response_status": "valid",
+      "agent_id": "01a25114-fd14-78d3-85bf-64a1eb585459",
+      "observed_elapsed_s": 18.05,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "f4a78c9ca88a",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "adaptive_sparse",
+      "response_status": "valid",
+      "agent_id": "01a25113-8970-7e83-8066-6f430193eb5a",
+      "observed_elapsed_s": 25.364,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "14241d340ead",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "adaptive_outline",
+      "response_status": "valid",
+      "agent_id": "01a25112-f1e6-7b80-81ab-673cbbcdcf7d",
+      "observed_elapsed_s": 51.552,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    },
+    {
+      "sample": "4d2c1fed619b",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "montage",
+      "response_status": "valid",
+      "agent_id": "01a25112-cf11-7a42-802d-80d2a7ee03db",
+      "observed_elapsed_s": 16.876,
+      "highest_animal_exact": false,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": true,
+        "unvisited_islands": true
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": false
+        },
+        {
+          "island": 2,
+          "correct": false
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": false
+        },
+        {
+          "island": 5,
+          "correct": false
+        },
+        {
+          "island": 6,
+          "correct": false
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": false
+        },
+        {
+          "island": 9,
+          "correct": false
+        }
+      ],
+      "unvisited_confusion": null,
+      "out_of_universe_predictions": null,
+      "unvisited_precision": 0.0,
+      "unvisited_recall": 0.0,
+      "unvisited_f1": 0.0
+    },
+    {
+      "sample": "cff9a5426946",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "montage8",
+      "response_status": "valid",
+      "agent_id": "01a25113-576a-78f0-b022-fd01c8d55c8d",
+      "observed_elapsed_s": 27.071,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": false,
+      "both_exact": false,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": false
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": false
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 2,
+        "fp": 1,
+        "fn": 1,
+        "tn": 5
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 0.6666666666666666,
+      "unvisited_recall": 0.6666666666666666,
+      "unvisited_f1": 0.6666666666666666
+    },
+    {
+      "sample": "6770b7c66a24",
+      "case": "camera-2",
+      "family": "camera",
+      "method": "stabilized_outline",
+      "response_status": "valid",
+      "agent_id": "01a25114-60f4-74d1-b5f3-2a0719519045",
+      "observed_elapsed_s": 23.634,
+      "highest_animal_exact": true,
+      "unvisited_set_exact": true,
+      "both_exact": true,
+      "unknown": {
+        "highest_animal": false,
+        "unvisited_islands": false
+      },
+      "per_island": [
+        {
+          "island": 1,
+          "correct": true
+        },
+        {
+          "island": 2,
+          "correct": true
+        },
+        {
+          "island": 3,
+          "correct": true
+        },
+        {
+          "island": 4,
+          "correct": true
+        },
+        {
+          "island": 5,
+          "correct": true
+        },
+        {
+          "island": 6,
+          "correct": true
+        },
+        {
+          "island": 7,
+          "correct": true
+        },
+        {
+          "island": 8,
+          "correct": true
+        },
+        {
+          "island": 9,
+          "correct": true
+        }
+      ],
+      "unvisited_confusion": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0,
+        "tn": 6
+      },
+      "out_of_universe_predictions": [],
+      "unvisited_precision": 1.0,
+      "unvisited_recall": 1.0,
+      "unvisited_f1": 1.0
+    }
+  ],
+  "scoring_policy": {
+    "main": "Separate highest-animal, unvisited-set, and both exact matches / planned cases per method.",
+    "sets": "Integer sets; order and repeated indices do not matter. Out-of-universe predictions are false positives and fail set exact match.",
+    "per_island": "Binary unvisited membership over truth.all_islands; unknown, missing and invalid responses get zero correct islands.",
+    "macro": "Arithmetic mean of per-case precision, recall and F1 over ALL planned cases; not a pooled micro score.",
+    "empty_sets": "Known empty prediction and empty truth: P=R=F1=1. Otherwise a zero denominator gives 0.",
+    "unknown": "Valid abstention, always wrong for its question; an unknown set gets P=R=F1=0 even for empty truth.",
+    "partial": "Missing or schema-invalid responses get zero on BOTH questions, all islands and P/R/F1, only in explicit draft mode."
+  },
+  "cost_note": "预处理耗时取全部计划输入 processing_ms 的算术平均值；图片大小取两张 PNG 合计字节数的中位数。字节数不是 token 用量，不据此估算 token。observed_elapsed_s 仅供审计，不作为模型推理延迟。",
+  "limitations": [
+    "仅描述本次小规模、本地合成动画、单一模型的观察结果；不推断通用验证码、真实网站或其他模型表现。",
+    "每个场景和方法仅一次响应；同一场景跨方法复用，两道题也相关，不能将逐岛数量当作独立样本量。",
+    "模型身份与实际盲测过程不能仅凭本地文件证明；agent_id 唯一性只检查任务标识未复用。",
+    "评分器仅离线读取真值用于比较，不修改输入图片、提示词或响应，也不将真值回填到评测输入。"
+  ]
+}

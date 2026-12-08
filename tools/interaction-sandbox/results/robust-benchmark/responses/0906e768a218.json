@@ -1,0 +1,30 @@
+{
+  "sample": "0906e768a218",
+  "agent_id": "01a250fd-976d-7122-ac6b-d8c5f6cd8b3d",
+  "nickname": "Peirce the 2nd",
+  "started_ms": 1796655126375,
+  "observed_elapsed_s": 8.615,
+  "raw": "{\"sample\":\"0906e768a218\",\"objects\":{\"red\":{\"kind\":\"cat\",\"behavior\":\"horizontal\"},\"blue\":{\"kind\":\"rabbit\",\"behavior\":\"flashing\"},\"green\":{\"kind\":\"bird\",\"behavior\":\"vertical\"},\"purple\":{\"kind\":\"turtle\",\"behavior\":\"stationary\"}},\"background_count\":8}",
+  "parsed": {
+    "sample": "0906e768a218",
+    "objects": {
+      "red": {
+        "kind": "cat",
+        "behavior": "horizontal"
+      },
+      "blue": {
+        "kind": "rabbit",
+        "behavior": "flashing"
+      },
+      "green": {
+        "kind": "bird",
+        "behavior": "vertical"
+      },
+      "purple": {
+        "kind": "turtle",
+        "behavior": "stationary"
+      }
+    },
+    "background_count": 8
+  }
+}

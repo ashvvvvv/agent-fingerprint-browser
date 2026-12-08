@@ -1,0 +1,17 @@
+{
+  "sample": "525cfd0ab638",
+  "agent_id": "01a2512f-9300-77c3-8e55-dbce572c5e68",
+  "nickname": "Carson the 4th",
+  "started_ms": 1796658402043,
+  "observed_elapsed_s": 11.1,
+  "raw": "{\"sample\":\"525cfd0ab638\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "525cfd0ab638",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

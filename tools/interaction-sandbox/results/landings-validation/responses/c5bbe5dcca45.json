@@ -1,0 +1,17 @@
+{
+  "sample": "c5bbe5dcca45",
+  "agent_id": "01a25117-3a40-7821-952a-86ccdb294234",
+  "nickname": "Dalton the 3rd",
+  "started_ms": 1796656806457,
+  "observed_elapsed_s": 14.532,
+  "raw": "{\"sample\":\"c5bbe5dcca45\",\"highest_animal\":\"purple\",\"unvisited_islands\":[5,7,9]}",
+  "parsed": {
+    "sample": "c5bbe5dcca45",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      5,
+      7,
+      9
+    ]
+  }
+}

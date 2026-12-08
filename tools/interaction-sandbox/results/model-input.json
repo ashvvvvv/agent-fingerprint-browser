@@ -1,0 +1,40 @@
+{
+  "scene": "local synthetic island animation",
+  "images": [
+    {
+      "file": "reference-frame.png",
+      "role": "unaltered appearance reference",
+      "frame_index": 12,
+      "time_ms": 1200
+    },
+    {
+      "file": "motion-composite.png",
+      "role": "persistent motion trails with original background",
+      "start_ms": 0,
+      "end_ms": 1500
+    }
+  ],
+  "geometry": {
+    "width": 802,
+    "height": 403,
+    "same_crop_and_scale": true
+  },
+  "processing": {
+    "llm_calls": 0,
+    "reference_selection": "random",
+    "silhouette_selection": "foreground pixel overlap",
+    "selected_frame_indices": [
+      0,
+      4,
+      6,
+      10,
+      12,
+      15
+    ],
+    "max_silhouette_frames": 6,
+    "all_sampled_positions_retained_as_faint_footprint": true,
+    "arrows": false
+  },
+  "interpretation": "Image 1 shows appearance at one instant. Image 2 aggregates positions; repeated silhouettes do not imply additional objects. Neither image alone proves temporal order.",
+  "limitations": "Bright-background assumption; not general object tracking. Occluded or never-uncovered background cannot be recovered reliably."
+}

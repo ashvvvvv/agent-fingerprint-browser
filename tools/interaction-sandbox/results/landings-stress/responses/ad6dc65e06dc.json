@@ -1,0 +1,13 @@
+{
+  "sample": "ad6dc65e06dc",
+  "agent_id": "01a25123-19e9-7ad0-be9f-67021f9e2b1b",
+  "nickname": "Maxwell the 3rd",
+  "started_ms": 1796657584607,
+  "observed_elapsed_s": 24.744,
+  "raw": "{\"sample\":\"ad6dc65e06dc\",\"highest_animal\":\"green\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "ad6dc65e06dc",
+    "highest_animal": "green",
+    "unvisited_islands": "unknown"
+  }
+}

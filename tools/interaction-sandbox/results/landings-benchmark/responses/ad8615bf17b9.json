@@ -1,0 +1,13 @@
+{
+  "sample": "ad8615bf17b9",
+  "agent_id": "01a25114-bddd-7d82-978b-681869ba774d",
+  "nickname": "Archimedes the 2nd",
+  "started_ms": 1796656643539,
+  "observed_elapsed_s": 7.576,
+  "raw": "{\"sample\":\"ad8615bf17b9\",\"highest_animal\":\"unknown\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "ad8615bf17b9",
+    "highest_animal": "unknown",
+    "unvisited_islands": "unknown"
+  }
+}

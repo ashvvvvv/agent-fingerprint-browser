@@ -1,0 +1,18 @@
+Independent visual judgment of a LOCAL synthetic animation, sample eb0becdb7819.
+Use ONLY the two attached images. Do not read files, inspect code, use tools or delegate.
+Image 1 is a random untouched screenshot. For image 2, frames are first globally translated toward the camera pose of image 1 when pixel-based alignment improves agreement, then median-based background and colored motion outlines are composed with opaque final foreground. Copies may be one object at different times. Unchanged world objects should have no motion outlines; fixed screen overlays may leave ghosts.
+The clip has 16 controlled samples from 0 to 1500ms. The background can be light,
+dark, textured or contain moving weather. Camera may translate; judge animal
+paths relative to the world scenery, not camera movement. Animals can overlap or
+pass behind posts. Bottom golden stars are a fixed screen overlay, not world anchors.
+For each body color red/orange-red, blue, green/teal, purple, choose the animal type
+(rabbit, cat, bird, turtle, unknown) and intrinsic behavior (stationary, flashing,
+horizontal, vertical, jump, orbit, unknown). Stationary means fixed world location
+with no intrinsic on/off changes; flashing means same world location but explicitly
+appearing and disappearing. Horizontal/vertical are straight paths, jump is one
+arched left/right path, orbit is a closed oval. Occlusion is not intrinsic flashing.
+Do not count temporal copies as different animals. Do not assume all categories occur.
+Use unknown when evidence is insufficient; a single position does not prove stationary.
+Also count the bottom gold five-pointed stars IN ONE original scene, not across panels.
+Return ONLY JSON:
+{"sample":"eb0becdb7819","objects":{"red":{"kind":"...","behavior":"..."},"blue":{"kind":"...","behavior":"..."},"green":{"kind":"...","behavior":"..."},"purple":{"kind":"...","behavior":"..."}},"background_count":0}

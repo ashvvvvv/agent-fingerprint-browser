@@ -1,0 +1,17 @@
+{
+  "sample": "7f62b4a364f1",
+  "agent_id": "01a25114-fe8b-7020-a44d-a42c6839cf96",
+  "nickname": "Godel the 3rd",
+  "started_ms": 1796656660090,
+  "observed_elapsed_s": 30.664,
+  "raw": "{\"sample\":\"7f62b4a364f1\",\"highest_animal\":\"purple\",\"unvisited_islands\":[1,4,7]}",
+  "parsed": {
+    "sample": "7f62b4a364f1",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      1,
+      4,
+      7
+    ]
+  }
+}

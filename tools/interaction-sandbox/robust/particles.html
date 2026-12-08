@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>Local weather animation</title>
+<style>html,body{margin:0}canvas{display:block}</style>
+<canvas width="800" height="400"></canvas><script src="common.js"></script>
+<script>
+window.renderScene=(cfg,i)=>{
+  g.fillStyle=['#dfecf4','#e7e6f0','#e4eedf'][cfg.variant];g.fillRect(0,0,800,400);
+  for(let k=0;k<12;k++){const x=(k*127)%800,y=35+(k*71)%290;Bench.ellipse(x,y,24,8,'#c5d8d7');g.fillStyle='#92aeb1';g.fillRect(x-3,y,6,33)}
+  // Moving scenery competes with the animal paths, without adding animal IDs.
+  for(let k=0;k<34;k++){const x=(k*131+i*(4+cfg.variant))%810-5,y=(k*67+i*3)%350;Bench.ellipse(x,y,3,2,['#9dbed3','#b3aeca','#b3cba5'][cfg.variant])}
+  Bench.actors(cfg,i);Bench.stars(cfg);
+};
+</script>

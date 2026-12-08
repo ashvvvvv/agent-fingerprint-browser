@@ -1,0 +1,17 @@
+{
+  "sample": "9694ce65c61e",
+  "agent_id": "01a2512b-fd6a-7583-af68-cf7d85dcb89a",
+  "nickname": "Erdos the 4th",
+  "started_ms": 1796658167137,
+  "observed_elapsed_s": 9.848,
+  "raw": "{\"sample\":\"9694ce65c61e\",\"highest_animal\":\"blue\",\"unvisited_islands\":[2,4,7]}",
+  "parsed": {
+    "sample": "9694ce65c61e",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      2,
+      4,
+      7
+    ]
+  }
+}

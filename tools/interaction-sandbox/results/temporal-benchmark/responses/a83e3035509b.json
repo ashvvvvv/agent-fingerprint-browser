@@ -1,0 +1,30 @@
+{
+  "sample": "a83e3035509b",
+  "agent_id": "01a25102-bd68-7f00-b87e-053a33f75784",
+  "nickname": "Godel the 2nd",
+  "started_ms": 1796655463774,
+  "observed_elapsed_s": 154.223,
+  "raw": "{\"sample\":\"a83e3035509b\",\"objects\":{\"red\":{\"kind\":\"circle\",\"behavior\":\"counterclockwise\"},\"blue\":{\"kind\":\"square\",\"behavior\":\"counterclockwise\"},\"green\":{\"kind\":\"triangle\",\"behavior\":\"counterclockwise\"},\"purple\":{\"kind\":\"diamond\",\"behavior\":\"clockwise\"}},\"background_count\":5}",
+  "parsed": {
+    "sample": "a83e3035509b",
+    "objects": {
+      "red": {
+        "kind": "circle",
+        "behavior": "counterclockwise"
+      },
+      "blue": {
+        "kind": "square",
+        "behavior": "counterclockwise"
+      },
+      "green": {
+        "kind": "triangle",
+        "behavior": "counterclockwise"
+      },
+      "purple": {
+        "kind": "diamond",
+        "behavior": "clockwise"
+      }
+    },
+    "background_count": 5
+  }
+}

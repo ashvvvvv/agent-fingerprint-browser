@@ -1,0 +1,30 @@
+{
+  "sample": "000cae651104",
+  "agent_id": "01a250fb-6e24-7761-af0c-6f2b73f43c1a",
+  "nickname": "Dirac",
+  "started_ms": 1796654984559,
+  "observed_elapsed_s": 10.702,
+  "raw": "{\"sample\":\"000cae651104\",\"objects\":{\"red\":{\"kind\":\"cat\",\"behavior\":\"horizontal\"},\"blue\":{\"kind\":\"rabbit\",\"behavior\":\"flashing\"},\"green\":{\"kind\":\"bird\",\"behavior\":\"vertical\"},\"purple\":{\"kind\":\"turtle\",\"behavior\":\"stationary\"}},\"background_count\":8}",
+  "parsed": {
+    "sample": "000cae651104",
+    "objects": {
+      "red": {
+        "kind": "cat",
+        "behavior": "horizontal"
+      },
+      "blue": {
+        "kind": "rabbit",
+        "behavior": "flashing"
+      },
+      "green": {
+        "kind": "bird",
+        "behavior": "vertical"
+      },
+      "purple": {
+        "kind": "turtle",
+        "behavior": "stationary"
+      }
+    },
+    "background_count": 8
+  }
+}

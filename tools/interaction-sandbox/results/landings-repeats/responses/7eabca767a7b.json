@@ -1,0 +1,17 @@
+{
+  "sample": "7eabca767a7b",
+  "agent_id": "01a2512d-254c-7a41-b48b-4da85db40057",
+  "nickname": "Socrates the 4th",
+  "started_ms": 1796658242875,
+  "observed_elapsed_s": 11.463,
+  "raw": "{\"sample\":\"7eabca767a7b\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "7eabca767a7b",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

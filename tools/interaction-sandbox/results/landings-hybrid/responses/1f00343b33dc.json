@@ -1,0 +1,17 @@
+{
+  "sample": "1f00343b33dc",
+  "agent_id": "01a2512f-cd1f-7db1-b4e2-9efc56dafcd8",
+  "nickname": "Russell the 4th",
+  "started_ms": 1796658416922,
+  "observed_elapsed_s": 12.663,
+  "raw": "{\"sample\":\"1f00343b33dc\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,5,6]}",
+  "parsed": {
+    "sample": "1f00343b33dc",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      5,
+      6
+    ]
+  }
+}

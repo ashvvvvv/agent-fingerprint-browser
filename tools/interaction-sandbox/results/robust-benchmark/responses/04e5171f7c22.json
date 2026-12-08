@@ -1,0 +1,30 @@
+{
+  "sample": "04e5171f7c22",
+  "agent_id": "01a250fe-8368-7931-94ce-760d289bcb61",
+  "nickname": "Kierkegaard the 2nd",
+  "started_ms": 1796655186780,
+  "observed_elapsed_s": 10.748,
+  "raw": "{\"sample\":\"04e5171f7c22\",\"objects\":{\"red\":{\"kind\":\"cat\",\"behavior\":\"horizontal\"},\"blue\":{\"kind\":\"unknown\",\"behavior\":\"unknown\"},\"green\":{\"kind\":\"bird\",\"behavior\":\"vertical\"},\"purple\":{\"kind\":\"turtle\",\"behavior\":\"stationary\"}},\"background_count\":8}",
+  "parsed": {
+    "sample": "04e5171f7c22",
+    "objects": {
+      "red": {
+        "kind": "cat",
+        "behavior": "horizontal"
+      },
+      "blue": {
+        "kind": "unknown",
+        "behavior": "unknown"
+      },
+      "green": {
+        "kind": "bird",
+        "behavior": "vertical"
+      },
+      "purple": {
+        "kind": "turtle",
+        "behavior": "stationary"
+      }
+    },
+    "background_count": 8
+  }
+}

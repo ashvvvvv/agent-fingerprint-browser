@@ -1,0 +1,16 @@
+{
+  "sample": "673634884d28",
+  "agent_id": "01a2512a-cb8d-7ab0-b1b5-51b37fc6c152",
+  "nickname": "Avicenna the 4th",
+  "started_ms": 1796658088842,
+  "observed_elapsed_s": 35.763,
+  "raw": "{\"sample\":\"673634884d28\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,3]}",
+  "parsed": {
+    "sample": "673634884d28",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      3
+    ]
+  }
+}

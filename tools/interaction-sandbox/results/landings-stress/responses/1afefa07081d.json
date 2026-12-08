@@ -1,0 +1,13 @@
+{
+  "sample": "1afefa07081d",
+  "agent_id": "01a25125-71d4-72e2-9baf-9ca43a88c254",
+  "nickname": "Turing the 4th",
+  "started_ms": 1796657738189,
+  "observed_elapsed_s": 39.444,
+  "raw": "{\"sample\":\"1afefa07081d\",\"highest_animal\":\"purple\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "1afefa07081d",
+    "highest_animal": "purple",
+    "unvisited_islands": "unknown"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "scope": "local synthetic UI; no CAPTCHA service",
+  "drag": {
+    "releases": 1,
+    "handle": 180,
+    "piece": 150
+  },
+  "frames": 16,
+  "sampling": "controlled animation times, 100ms apart; not measured live FPS",
+  "variance": {
+    "horizontal": 368.154,
+    "blink": 86.691,
+    "static": 0.0,
+    "circular": 430.414
+  },
+  "checks_passed": true,
+  "model_image_count": 2,
+  "silhouette_frames": 6,
+  "selected_frame_indices": [
+    0,
+    4,
+    6,
+    10,
+    12,
+    15
+  ],
+  "reference_frame_index": 12,
+  "unchanged_pixels_preserved": true
+}

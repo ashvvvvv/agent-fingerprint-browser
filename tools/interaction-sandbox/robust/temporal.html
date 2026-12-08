@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0}canvas{display:block}</style>
+<canvas width="800" height="400"></canvas><script src="common.js"></script>
+<script>
+function symbol(kind,x,y,col){
+  if(kind==='circle')Bench.ellipse(x,y,15,15,col);
+  if(kind==='square'){g.fillStyle=col;g.fillRect(x-15,y-15,30,30)}
+  if(kind==='triangle')Bench.poly([[x,y-18],[x+18,y+15],[x-18,y+15]],col);
+  if(kind==='diamond')Bench.poly([[x,y-20],[x+17,y],[x,y+20],[x-17,y]],col);
+}
+window.renderScene=(cfg,i)=>{
+  g.fillStyle='#edf4f8';g.fillRect(0,0,800,400);
+  g.strokeStyle='#cedce6';g.lineWidth=1;g.beginPath();g.moveTo(400,12);g.lineTo(400,355);g.moveTo(15,200);g.lineTo(785,200);g.stroke();
+  cfg.objects.forEach((o,j)=>{
+    const ox=(j%2)*400,oy=Math.floor(j/2)*200,p=i/15;let x=200,y=105,kind=o.kind;
+    if(cfg.family==='rotation'){
+      g.strokeStyle='#d3dfe6';g.beginPath();g.ellipse(ox+200,oy+105,115,45,0,0,Math.PI*2);g.stroke();
+      const a=o.phase+(o.behavior==='clockwise'?1:-1)*p*Math.PI*2;
+      x+=115*Math.cos(a);y+=45*Math.sin(a);
+    }else if(cfg.family==='reversal'){
+      let q=p;if(o.behavior.includes('triple')){const t=p*3;q=t<=1?t:t<=2?2-t:t-2}
+      if(o.behavior.endsWith('left'))q=1-q;
+      x=70+260*q;
+    }else{
+      kind=o.sequence[i<5?0:i<10?1:2];
+    }
+    symbol(kind,ox+x,oy+y,o.hex);
+  });
+  Bench.stars(cfg);
+};
+</script>

@@ -1,0 +1,30 @@
+{
+  "sample": "22a05a3e4281",
+  "agent_id": "01a250fd-f9ee-7b70-a06f-ec9f3d4a1fe6",
+  "nickname": "Chandrasekhar the 2nd",
+  "started_ms": 1796655151591,
+  "observed_elapsed_s": 10.968,
+  "raw": "{\"sample\":\"22a05a3e4281\",\"objects\":{\"red\":{\"kind\":\"turtle\",\"behavior\":\"jump\"},\"blue\":{\"kind\":\"bird\",\"behavior\":\"flashing\"},\"green\":{\"kind\":\"rabbit\",\"behavior\":\"orbit\"},\"purple\":{\"kind\":\"cat\",\"behavior\":\"unknown\"}},\"background_count\":6}",
+  "parsed": {
+    "sample": "22a05a3e4281",
+    "objects": {
+      "red": {
+        "kind": "turtle",
+        "behavior": "jump"
+      },
+      "blue": {
+        "kind": "bird",
+        "behavior": "flashing"
+      },
+      "green": {
+        "kind": "rabbit",
+        "behavior": "orbit"
+      },
+      "purple": {
+        "kind": "cat",
+        "behavior": "unknown"
+      }
+    },
+    "background_count": 6
+  }
+}

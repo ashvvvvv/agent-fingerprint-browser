@@ -1,0 +1,16 @@
+{
+  "sample": "2ee543921542",
+  "agent_id": "01a25117-e4fd-7a50-814a-c55126455841",
+  "nickname": "Cicero the 3rd",
+  "started_ms": 1796656850168,
+  "observed_elapsed_s": 20.018,
+  "raw": "{\"sample\":\"2ee543921542\",\"highest_animal\":\"purple\",\"unvisited_islands\":[3,7]}",
+  "parsed": {
+    "sample": "2ee543921542",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      3,
+      7
+    ]
+  }
+}

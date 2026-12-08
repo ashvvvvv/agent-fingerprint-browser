@@ -1,0 +1,13 @@
+{
+  "sample": "e419067436c3",
+  "agent_id": "01a25125-956f-7fd0-803d-56f6a7de1be6",
+  "nickname": "Aristotle the 4th",
+  "started_ms": 1796657747304,
+  "observed_elapsed_s": 22.776,
+  "raw": "{\"sample\":\"e419067436c3\",\"highest_animal\":\"blue\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "e419067436c3",
+    "highest_animal": "blue",
+    "unvisited_islands": "unknown"
+  }
+}

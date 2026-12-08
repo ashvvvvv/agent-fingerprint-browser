@@ -1,0 +1,16 @@
+{
+  "sample": "97b6fefedb6a",
+  "agent_id": "01a2512a-d500-7471-8acf-224f9e65f46c",
+  "nickname": "Bohr the 4th",
+  "started_ms": 1796658091260,
+  "observed_elapsed_s": 26.87,
+  "raw": "{\"sample\":\"97b6fefedb6a\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,3]}",
+  "parsed": {
+    "sample": "97b6fefedb6a",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      3
+    ]
+  }
+}

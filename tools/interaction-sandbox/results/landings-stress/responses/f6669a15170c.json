@@ -1,0 +1,17 @@
+{
+  "sample": "f6669a15170c",
+  "agent_id": "01a25122-f9e3-7f53-b1e2-43aab4f6c82c",
+  "nickname": "Laplace the 3rd",
+  "started_ms": 1796657576412,
+  "observed_elapsed_s": 14.166,
+  "raw": "{\"sample\":\"f6669a15170c\",\"highest_animal\":\"blue\",\"unvisited_islands\":[2,4,7]}",
+  "parsed": {
+    "sample": "f6669a15170c",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      2,
+      4,
+      7
+    ]
+  }
+}

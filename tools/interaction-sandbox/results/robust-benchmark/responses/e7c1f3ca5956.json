@@ -1,0 +1,30 @@
+{
+  "sample": "e7c1f3ca5956",
+  "agent_id": "01a250fe-30b6-77e2-9aa0-0b8bdb388b1d",
+  "nickname": "Rawls the 2nd",
+  "started_ms": 1796655165613,
+  "observed_elapsed_s": 21.089,
+  "raw": "{\"sample\":\"e7c1f3ca5956\",\"objects\":{\"red\":{\"kind\":\"unknown\",\"behavior\":\"flashing\"},\"blue\":{\"kind\":\"rabbit\",\"behavior\":\"unknown\"},\"green\":{\"kind\":\"turtle\",\"behavior\":\"jump\"},\"purple\":{\"kind\":\"cat\",\"behavior\":\"orbit\"}},\"background_count\":5}",
+  "parsed": {
+    "sample": "e7c1f3ca5956",
+    "objects": {
+      "red": {
+        "kind": "unknown",
+        "behavior": "flashing"
+      },
+      "blue": {
+        "kind": "rabbit",
+        "behavior": "unknown"
+      },
+      "green": {
+        "kind": "turtle",
+        "behavior": "jump"
+      },
+      "purple": {
+        "kind": "cat",
+        "behavior": "orbit"
+      }
+    },
+    "background_count": 5
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "sample": "3b71cd775736",
+  "agent_id": "01a25117-eeec-78b1-99e1-c149e6846b53",
+  "nickname": "Goodall the 3rd",
+  "started_ms": 1796656852706,
+  "observed_elapsed_s": 13.591,
+  "raw": "{\"sample\":\"3b71cd775736\",\"highest_animal\":\"red\",\"unvisited_islands\":[2,8]}",
+  "parsed": {
+    "sample": "3b71cd775736",
+    "highest_animal": "red",
+    "unvisited_islands": [
+      2,
+      8
+    ]
+  }
+}

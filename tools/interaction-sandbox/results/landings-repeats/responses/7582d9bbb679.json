@@ -1,0 +1,13 @@
+{
+  "sample": "7582d9bbb679",
+  "agent_id": "01a2512c-5799-7fd2-9495-a22228bb9dbb",
+  "nickname": "Franklin the 4th",
+  "started_ms": 1796658190228,
+  "observed_elapsed_s": 45.737,
+  "raw": "{\"sample\":\"7582d9bbb679\",\"highest_animal\":\"blue\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "7582d9bbb679",
+    "highest_animal": "blue",
+    "unvisited_islands": "unknown"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "sample": "88f46a1515fd",
+  "agent_id": "01a25124-5b6d-7292-b0d1-51462b6c42d2",
+  "nickname": "Herschel the 3rd",
+  "started_ms": 1796657666918,
+  "observed_elapsed_s": 29.387,
+  "raw": "{\"sample\":\"88f46a1515fd\",\"highest_animal\":\"green\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "88f46a1515fd",
+    "highest_animal": "green",
+    "unvisited_islands": "unknown"
+  }
+}

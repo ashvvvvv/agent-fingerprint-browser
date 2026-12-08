@@ -1,0 +1,17 @@
+{
+  "sample": "b4b98716ec72",
+  "agent_id": "01a2512a-a270-7881-8dc8-18629a42e80a",
+  "nickname": "Boyle the 4th",
+  "started_ms": 1796658078314,
+  "observed_elapsed_s": 10.412,
+  "raw": "{\"sample\":\"b4b98716ec72\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "b4b98716ec72",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

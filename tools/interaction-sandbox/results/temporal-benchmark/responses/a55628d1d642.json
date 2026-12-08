@@ -1,0 +1,30 @@
+{
+  "sample": "a55628d1d642",
+  "agent_id": "01a25102-bf7c-7b71-ba32-8d0d92c2caea",
+  "nickname": "Epicurus the 2nd",
+  "started_ms": 1796655463775,
+  "observed_elapsed_s": 17.451,
+  "raw": "{\"sample\":\"a55628d1d642\",\"objects\":{\"red\":{\"kind\":\"diamond\",\"behavior\":\"steady_right\"},\"blue\":{\"kind\":\"square\",\"behavior\":\"steady_left\"},\"green\":{\"kind\":\"circle\",\"behavior\":\"triple_right\"},\"purple\":{\"kind\":\"triangle\",\"behavior\":\"triple_left\"}},\"background_count\":5}",
+  "parsed": {
+    "sample": "a55628d1d642",
+    "objects": {
+      "red": {
+        "kind": "diamond",
+        "behavior": "steady_right"
+      },
+      "blue": {
+        "kind": "square",
+        "behavior": "steady_left"
+      },
+      "green": {
+        "kind": "circle",
+        "behavior": "triple_right"
+      },
+      "purple": {
+        "kind": "triangle",
+        "behavior": "triple_left"
+      }
+    },
+    "background_count": 5
+  }
+}

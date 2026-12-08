@@ -1,0 +1,13 @@
+{
+  "sample": "cfbbaf7bf043",
+  "agent_id": "01a25112-5795-79a3-8e41-4bdfc9eb214d",
+  "nickname": "Anscombe the 2nd",
+  "started_ms": 1796656486288,
+  "observed_elapsed_s": 7.226,
+  "raw": "{\"sample\":\"cfbbaf7bf043\",\"highest_animal\":\"unknown\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "cfbbaf7bf043",
+    "highest_animal": "unknown",
+    "unvisited_islands": "unknown"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "sample": "0003436d60c2",
+  "agent_id": "01a25112-4c97-7092-8f2d-d718ebcd36d4",
+  "nickname": "Hooke the 2nd",
+  "started_ms": 1796656483469,
+  "observed_elapsed_s": 18.185,
+  "raw": "{\"sample\":\"0003436d60c2\",\"highest_animal\":\"purple\",\"unvisited_islands\":[3,4]}",
+  "parsed": {
+    "sample": "0003436d60c2",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      3,
+      4
+    ]
+  }
+}

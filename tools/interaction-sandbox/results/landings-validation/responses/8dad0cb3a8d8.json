@@ -1,0 +1,17 @@
+{
+  "sample": "8dad0cb3a8d8",
+  "agent_id": "01a25117-46ea-7b40-adea-c895abc17648",
+  "nickname": "Raman the 3rd",
+  "started_ms": 1796656809699,
+  "observed_elapsed_s": 22.537,
+  "raw": "{\"sample\":\"8dad0cb3a8d8\",\"highest_animal\":\"green\",\"unvisited_islands\":[5,6,9]}",
+  "parsed": {
+    "sample": "8dad0cb3a8d8",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      5,
+      6,
+      9
+    ]
+  }
+}

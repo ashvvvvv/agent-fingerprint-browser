@@ -1,0 +1,17 @@
+{
+  "sample": "4483e196fc69",
+  "agent_id": "01a25124-311e-7d43-a3cf-c5b7285fb206",
+  "nickname": "Gibbs the 3rd",
+  "started_ms": 1796657655753,
+  "observed_elapsed_s": 13.796,
+  "raw": "{\"sample\":\"4483e196fc69\",\"highest_animal\":\"blue\",\"unvisited_islands\":[2,4,7]}",
+  "parsed": {
+    "sample": "4483e196fc69",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      2,
+      4,
+      7
+    ]
+  }
+}

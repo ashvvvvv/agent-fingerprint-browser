@@ -1,0 +1,17 @@
+{
+  "sample": "f9c5d2ab7dd2",
+  "agent_id": "01a2512a-e04c-7da3-85b3-09bfc9bb72d3",
+  "nickname": "Mendel the 4th",
+  "started_ms": 1796658094150,
+  "observed_elapsed_s": 11.244,
+  "raw": "{\"sample\":\"f9c5d2ab7dd2\",\"highest_animal\":\"green\",\"unvisited_islands\":[3,5,6]}",
+  "parsed": {
+    "sample": "f9c5d2ab7dd2",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      3,
+      5,
+      6
+    ]
+  }
+}

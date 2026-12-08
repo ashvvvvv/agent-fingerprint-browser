@@ -1,0 +1,17 @@
+{
+  "sample": "6770b7c66a24",
+  "agent_id": "01a25114-60f4-74d1-b5f3-2a0719519045",
+  "nickname": "Averroes the 2nd",
+  "started_ms": 1796656619754,
+  "observed_elapsed_s": 23.634,
+  "raw": "{\"sample\":\"6770b7c66a24\",\"highest_animal\":\"green\",\"unvisited_islands\":[3,8,9]}",
+  "parsed": {
+    "sample": "6770b7c66a24",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      3,
+      8,
+      9
+    ]
+  }
+}

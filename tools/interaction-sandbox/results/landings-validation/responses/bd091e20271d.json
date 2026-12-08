@@ -1,0 +1,17 @@
+{
+  "sample": "bd091e20271d",
+  "agent_id": "01a25117-40da-7523-b8a5-de098a34742f",
+  "nickname": "Parfit the 3rd",
+  "started_ms": 1796656808148,
+  "observed_elapsed_s": 25.535,
+  "raw": "{\"sample\":\"bd091e20271d\",\"highest_animal\":\"purple\",\"unvisited_islands\":[5,7,9]}",
+  "parsed": {
+    "sample": "bd091e20271d",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      5,
+      7,
+      9
+    ]
+  }
+}

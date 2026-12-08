@@ -1,0 +1,16 @@
+{
+  "sample": "62c702ba21f3",
+  "agent_id": "01a25118-2d3e-7132-9f1f-f6d6a7e6dd72",
+  "nickname": "Jason the 3rd",
+  "started_ms": 1796656868655,
+  "observed_elapsed_s": 22.646,
+  "raw": "{\"sample\":\"62c702ba21f3\",\"highest_animal\":\"red\",\"unvisited_islands\":[2,8]}",
+  "parsed": {
+    "sample": "62c702ba21f3",
+    "highest_animal": "red",
+    "unvisited_islands": [
+      2,
+      8
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "sample": "079f1590685b",
+  "agent_id": "01a2512f-ae23-70d2-8361-99213c84bf7e",
+  "nickname": "Beauvoir the 4th",
+  "started_ms": 1796658408988,
+  "observed_elapsed_s": 15.98,
+  "raw": "{\"sample\":\"079f1590685b\",\"highest_animal\":\"green\",\"unvisited_islands\":[3,5,6]}",
+  "parsed": {
+    "sample": "079f1590685b",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      3,
+      5,
+      6
+    ]
+  }
+}

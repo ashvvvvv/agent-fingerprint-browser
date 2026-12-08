@@ -1,0 +1,17 @@
+{
+  "sample": "16359ae5f489",
+  "agent_id": "01a25116-d845-79a0-8be1-9534becfc854",
+  "nickname": "Pauli the 3rd",
+  "started_ms": 1796656781194,
+  "observed_elapsed_s": 17.33,
+  "raw": "{\"sample\":\"16359ae5f489\",\"highest_animal\":\"green\",\"unvisited_islands\":[5,6,9]}",
+  "parsed": {
+    "sample": "16359ae5f489",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      5,
+      6,
+      9
+    ]
+  }
+}

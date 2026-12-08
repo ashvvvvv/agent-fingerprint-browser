@@ -1,0 +1,17 @@
+{
+  "sample": "4e18ad70fddf",
+  "agent_id": "01a25114-b577-74d2-b6b9-f66b09c9379f",
+  "nickname": "Meitner the 2nd",
+  "started_ms": 1796656641363,
+  "observed_elapsed_s": 44.547,
+  "raw": "{\"sample\":\"4e18ad70fddf\",\"highest_animal\":\"green\",\"unvisited_islands\":[4,7,8]}",
+  "parsed": {
+    "sample": "4e18ad70fddf",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      4,
+      7,
+      8
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "sample": "fa7d45274748",
+  "agent_id": "01a250fe-4fd4-7002-b5e7-b5cdd5659b82",
+  "nickname": "Copernicus the 2nd",
+  "started_ms": 1796655173583,
+  "observed_elapsed_s": 20.675,
+  "raw": "{\"sample\":\"fa7d45274748\",\"objects\":{\"red\":{\"kind\":\"bird\",\"behavior\":\"vertical\"},\"blue\":{\"kind\":\"rabbit\",\"behavior\":\"orbit\"},\"green\":{\"kind\":\"turtle\",\"behavior\":\"flashing\"},\"purple\":{\"kind\":\"cat\",\"behavior\":\"stationary\"}},\"background_count\":7}",
+  "parsed": {
+    "sample": "fa7d45274748",
+    "objects": {
+      "red": {
+        "kind": "bird",
+        "behavior": "vertical"
+      },
+      "blue": {
+        "kind": "rabbit",
+        "behavior": "orbit"
+      },
+      "green": {
+        "kind": "turtle",
+        "behavior": "flashing"
+      },
+      "purple": {
+        "kind": "cat",
+        "behavior": "stationary"
+      }
+    },
+    "background_count": 7
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "sample": "71b84bf9ee77",
+  "agent_id": "01a25123-279e-7e63-a8bd-d47066233b8d",
+  "nickname": "Poincare the 3rd",
+  "started_ms": 1796657588119,
+  "observed_elapsed_s": 22.871,
+  "raw": "{\"sample\":\"71b84bf9ee77\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "71b84bf9ee77",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "sample": "f0c5a9bd3734",
+  "agent_id": "01a250fd-3f5e-7591-b232-770d1a37e60c",
+  "nickname": "Feynman",
+  "started_ms": 1796655103830,
+  "observed_elapsed_s": 10.75,
+  "raw": "{\"sample\":\"f0c5a9bd3734\",\"objects\":{\"red\":{\"kind\":\"cat\",\"behavior\":\"orbit\"},\"blue\":{\"kind\":\"turtle\",\"behavior\":\"stationary\"},\"green\":{\"kind\":\"rabbit\",\"behavior\":\"jump\"},\"purple\":{\"kind\":\"bird\",\"behavior\":\"flashing\"}},\"background_count\":7}",
+  "parsed": {
+    "sample": "f0c5a9bd3734",
+    "objects": {
+      "red": {
+        "kind": "cat",
+        "behavior": "orbit"
+      },
+      "blue": {
+        "kind": "turtle",
+        "behavior": "stationary"
+      },
+      "green": {
+        "kind": "rabbit",
+        "behavior": "jump"
+      },
+      "purple": {
+        "kind": "bird",
+        "behavior": "flashing"
+      }
+    },
+    "background_count": 7
+  }
+}

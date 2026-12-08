@@ -1,0 +1,17 @@
+{
+  "sample": "bc9edb7918aa",
+  "agent_id": "01a25118-8c27-7bd3-b5eb-bfa4ed11b140",
+  "nickname": "Linnaeus the 3rd",
+  "started_ms": 1796656892958,
+  "observed_elapsed_s": 16.797,
+  "raw": "{\"sample\":\"bc9edb7918aa\",\"highest_animal\":\"green\",\"unvisited_islands\":[5,6,9]}",
+  "parsed": {
+    "sample": "bc9edb7918aa",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      5,
+      6,
+      9
+    ]
+  }
+}

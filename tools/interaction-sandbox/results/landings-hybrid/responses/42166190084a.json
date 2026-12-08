@@ -1,0 +1,17 @@
+{
+  "sample": "42166190084a",
+  "agent_id": "01a2512f-ec1b-76d3-be6e-e8e6a277e675",
+  "nickname": "Descartes the 4th",
+  "started_ms": 1796658424851,
+  "observed_elapsed_s": 11.534,
+  "raw": "{\"sample\":\"42166190084a\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "42166190084a",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

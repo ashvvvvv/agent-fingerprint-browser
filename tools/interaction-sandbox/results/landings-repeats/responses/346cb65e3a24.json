@@ -1,0 +1,17 @@
+{
+  "sample": "346cb65e3a24",
+  "agent_id": "01a2512b-0ca9-7fb2-8d99-6e7058adf835",
+  "nickname": "Locke the 4th",
+  "started_ms": 1796658105508,
+  "observed_elapsed_s": 14.818,
+  "raw": "{\"sample\":\"346cb65e3a24\",\"highest_animal\":\"blue\",\"unvisited_islands\":[2,4,7]}",
+  "parsed": {
+    "sample": "346cb65e3a24",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      2,
+      4,
+      7
+    ]
+  }
+}

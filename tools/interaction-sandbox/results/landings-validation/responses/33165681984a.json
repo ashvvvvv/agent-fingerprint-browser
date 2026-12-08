@@ -1,0 +1,16 @@
+{
+  "sample": "33165681984a",
+  "agent_id": "01a25117-bd91-76c3-8b05-eae08e5ee0c0",
+  "nickname": "Newton the 3rd",
+  "started_ms": 1796656840074,
+  "observed_elapsed_s": 12.462,
+  "raw": "{\"sample\":\"33165681984a\",\"highest_animal\":\"red\",\"unvisited_islands\":[2,8]}",
+  "parsed": {
+    "sample": "33165681984a",
+    "highest_animal": "red",
+    "unvisited_islands": [
+      2,
+      8
+    ]
+  }
+}

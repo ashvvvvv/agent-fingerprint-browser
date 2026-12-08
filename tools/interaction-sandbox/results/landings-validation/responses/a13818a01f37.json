@@ -1,0 +1,16 @@
+{
+  "sample": "a13818a01f37",
+  "agent_id": "01a25117-085b-7d93-8b0f-477737c174d5",
+  "nickname": "Aristotle the 3rd",
+  "started_ms": 1796656793684,
+  "observed_elapsed_s": 30.158,
+  "raw": "{\"sample\":\"a13818a01f37\",\"highest_animal\":\"purple\",\"unvisited_islands\":[3,9]}",
+  "parsed": {
+    "sample": "a13818a01f37",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      3,
+      9
+    ]
+  }
+}

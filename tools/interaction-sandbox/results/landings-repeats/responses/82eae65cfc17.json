@@ -1,0 +1,17 @@
+{
+  "sample": "82eae65cfc17",
+  "agent_id": "01a2512c-ddeb-7e81-a435-ba34303dd39f",
+  "nickname": "Singer the 4th",
+  "started_ms": 1796658224610,
+  "observed_elapsed_s": 12.579,
+  "raw": "{\"sample\":\"82eae65cfc17\",\"highest_animal\":\"blue\",\"unvisited_islands\":[2,4,7]}",
+  "parsed": {
+    "sample": "82eae65cfc17",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      2,
+      4,
+      7
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "sample": "0563a1a6cf39",
+  "agent_id": "01a25114-f542-78d2-bb1e-bcb17686bdfe",
+  "nickname": "Planck the 3rd",
+  "started_ms": 1796656657718,
+  "observed_elapsed_s": 20.054,
+  "raw": "{\"sample\":\"0563a1a6cf39\",\"highest_animal\":\"purple\",\"unvisited_islands\":[1,2,3]}",
+  "parsed": {
+    "sample": "0563a1a6cf39",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      1,
+      2,
+      3
+    ]
+  }
+}

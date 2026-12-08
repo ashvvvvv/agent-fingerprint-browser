@@ -1,0 +1,30 @@
+{
+  "sample": "e611f2ddfe58",
+  "agent_id": "01a25103-03a8-7330-9625-510f7fecc809",
+  "nickname": "Kuhn the 2nd",
+  "started_ms": 1796655481383,
+  "observed_elapsed_s": 136.614,
+  "raw": "{\"sample\":\"e611f2ddfe58\",\"objects\":{\"red\":{\"kind\":\"diamond\",\"behavior\":\"steady_right\"},\"blue\":{\"kind\":\"square\",\"behavior\":\"steady_left\"},\"green\":{\"kind\":\"circle\",\"behavior\":\"triple_right\"},\"purple\":{\"kind\":\"triangle\",\"behavior\":\"triple_left\"}},\"background_count\":5}",
+  "parsed": {
+    "sample": "e611f2ddfe58",
+    "objects": {
+      "red": {
+        "kind": "diamond",
+        "behavior": "steady_right"
+      },
+      "blue": {
+        "kind": "square",
+        "behavior": "steady_left"
+      },
+      "green": {
+        "kind": "circle",
+        "behavior": "triple_right"
+      },
+      "purple": {
+        "kind": "triangle",
+        "behavior": "triple_left"
+      }
+    },
+    "background_count": 5
+  }
+}

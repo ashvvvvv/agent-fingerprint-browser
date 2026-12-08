@@ -1,0 +1,17 @@
+{
+  "sample": "3c4b69365f7a",
+  "agent_id": "01a25123-afcd-7212-8a6f-fd63c93c10cd",
+  "nickname": "Volta the 3rd",
+  "started_ms": 1796657622976,
+  "observed_elapsed_s": 26.102,
+  "raw": "{\"sample\":\"3c4b69365f7a\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,5,6]}",
+  "parsed": {
+    "sample": "3c4b69365f7a",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      5,
+      6
+    ]
+  }
+}

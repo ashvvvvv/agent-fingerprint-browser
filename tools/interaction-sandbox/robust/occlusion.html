@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title></title>
+  <style>
+    html, body { margin: 0; background: #f2f8e9; }
+    canvas { display: block; width: 800px; height: 400px; }
+  </style>
+</head>
+<body>
+<canvas width="800" height="400"></canvas>
+<script src="common.js"></script>
+<script>
+(() => {
+  const palettes = [
+    ['#e4f5fc', '#d1e9b4', '#f4ebcf', '#f9f4df', '#b2d38c'],
+    ['#e9f7ff', '#dbeebc', '#ede8d6', '#fff8e8', '#b9d798'],
+    ['#e0f4f4', '#cfe8bb', '#f3e1c6', '#fbf0dc', '#abd099']
+  ];
+
+  function background(variant) {
+    const [sky, lawn, path, stone, hedge] = palettes[variant];
+    g.fillStyle = sky;
+    g.fillRect(0, 0, 800, 400);
+    for (let row = 0; row < 2; row++) {
+      const y = row * 200;
+      g.fillStyle = stone;
+      g.fillRect(0, y + 23, 800, 57);
+      g.strokeStyle = variant === 1 ? '#d6dece' : '#e2d8bf';
+      g.lineWidth = 1;
+      for (let x = 0; x < 800; x += 80) {
+        g.strokeRect(x, y + 23, 80, 28);
+        g.strokeRect(x - 40, y + 51, 80, 29);
+      }
+      g.fillStyle = hedge;
+      g.fillRect(0, y + 67, 800, 22);
+      for (let x = 12; x < 800; x += 37) {
+        Bench.ellipse(x, y + 68, 23, 12, hedge);
+      }
+      g.fillStyle = lawn;
+      g.fillRect(0, y + 87, 800, 113);
+      g.fillStyle = path;
+      g.fillRect(0, y + 140, 800, 32);
+      g.strokeStyle = '#ffffff';
+      g.globalAlpha = 0.45;
+      g.beginPath();
+      g.moveTo(0, y + 141);
+      g.lineTo(800, y + 141);
+      g.stroke();
+      g.globalAlpha = 1;
+      for (let x = 24; x < 800; x += 53) {
+        const fy = y + 186 + ((x * 3) % 7);
+        Bench.ellipse(x, fy, 2.5, 3, variant === 2 ? '#f9bda2' : '#fff5af');
+        Bench.ellipse(x + 5, fy - 2, 2.5, 3, '#ffffff');
+      }
+    }
+    // A quiet, opaque counting strip; no scenery or foreground crosses it.
+    g.fillStyle = '#fff9e9';
+    g.fillRect(0, 365, 800, 35);
+    g.fillStyle = '#e4ddc1';
+    g.fillRect(0, 365, 800, 1);
+  }
+
+  function foreground(cfg, variant) {
+    const moving = [];
+    cfg.objects.forEach((object, quadrant) => {
+      if (quadrant < 4 && object.behavior !== 'stationary' &&
+          object.behavior !== 'flashing') moving.push(quadrant);
+    });
+    if (!moving.length) return;
+    const count = Math.min(3, Math.max(2, moving.length));
+    const offsets = [-36, 12, 46];
+    for (let n = 0; n < count; n++) {
+      const j = moving[(n + variant) % moving.length];
+      const ox = (j % 2) * 400;
+      const oy = Math.floor(j / 2) * 200;
+      const vertical = cfg.objects[j].behavior === 'vertical';
+      // Vertical movers keep their left silhouette exposed even at scale .65.
+      // A second trunk in a sole moving quadrant is well clear of that one.
+      let offset = vertical ? [8, 10, 6][variant] : offsets[(n + variant) % 3];
+      if (moving.length === 1 && n === 1) offset = -62 + variant * 5;
+      const width = [20, 22, 24][(n + variant) % 3];
+      const x = ox + 200 + offset;
+      const top = oy;
+      const bottom = Math.min(oy + 181, 365);
+      // Clip every pixel of the foreground, including texture, to its own
+      // eligible quadrant and to the space above the stars. No cast shadows.
+      g.save();
+      g.beginPath();
+      g.rect(ox, oy, 400, Math.min(200, 365 - oy));
+      g.clip();
+      if (variant === 1) {
+        g.fillStyle = '#d9c8a7';
+        g.fillRect(x, top, width, bottom - top);
+        g.fillStyle = '#f5e8cf';
+        g.fillRect(x + 3, top, 5, bottom - top);
+        g.fillStyle = '#b5a382';
+        g.fillRect(x + width - 3, top, 3, bottom - top);
+        g.strokeStyle = '#bcae91';
+        g.lineWidth = 1;
+        for (let y = top + 27; y < bottom; y += 31) {
+          g.beginPath();
+          g.moveTo(x, y);
+          g.lineTo(x + width, y);
+          g.stroke();
+        }
+      } else {
+        g.fillStyle = variant === 0 ? '#ad8055' : '#d0b992';
+        g.fillRect(x, top, width, bottom - top);
+        g.fillStyle = variant === 0 ? '#c99b69' : '#e6d5b4';
+        g.fillRect(x + 3, top, 5, bottom - top);
+        g.fillStyle = variant === 0 ? '#896441' : '#a28d70';
+        for (let y = top + 9; y < bottom - 5; y += 19) {
+          const shift = ((y - top) % 3) * 3;
+          g.fillRect(x + 9, y, width - 12, 2);
+          if (variant === 0) g.fillRect(x + 5 + shift, y + 4, 1.5, 10);
+        }
+      }
+      g.restore();
+    }
+  }
+
+  window.renderScene = (cfg, index) => {
+    const variant = ((Math.trunc(cfg.variant || 0) % 3) + 3) % 3;
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, 800, 400);
+    background(variant);
+    Bench.actors(cfg, index, {shared: false});
+    foreground(cfg, variant);
+    Bench.stars(cfg);
+    g.restore();
+  };
+})();
+</script>
+</body>
+</html>

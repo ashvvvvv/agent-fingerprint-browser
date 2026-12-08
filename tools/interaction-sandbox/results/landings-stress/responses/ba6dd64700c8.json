@@ -1,0 +1,13 @@
+{
+  "sample": "ba6dd64700c8",
+  "agent_id": "01a25123-ed0d-7133-b1d8-2a388b1e2f4d",
+  "nickname": "Bohr the 3rd",
+  "started_ms": 1796657638662,
+  "observed_elapsed_s": 28.133,
+  "raw": "{\"sample\":\"ba6dd64700c8\",\"highest_animal\":\"green\",\"unvisited_islands\":\"unknown\"}",
+  "parsed": {
+    "sample": "ba6dd64700c8",
+    "highest_animal": "green",
+    "unvisited_islands": "unknown"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "sample": "137421940151",
+  "agent_id": "01a25102-bddc-7c03-8745-629951952003",
+  "nickname": "Dirac the 2nd",
+  "started_ms": 1796655463775,
+  "observed_elapsed_s": 154.222,
+  "raw": "{\"sample\":\"137421940151\",\"objects\":{\"red\":{\"kind\":\"diamond\",\"behavior\":\"counterclockwise\"},\"blue\":{\"kind\":\"square\",\"behavior\":\"counterclockwise\"},\"green\":{\"kind\":\"circle\",\"behavior\":\"clockwise\"},\"purple\":{\"kind\":\"triangle\",\"behavior\":\"clockwise\"}},\"background_count\":6}",
+  "parsed": {
+    "sample": "137421940151",
+    "objects": {
+      "red": {
+        "kind": "diamond",
+        "behavior": "counterclockwise"
+      },
+      "blue": {
+        "kind": "square",
+        "behavior": "counterclockwise"
+      },
+      "green": {
+        "kind": "circle",
+        "behavior": "clockwise"
+      },
+      "purple": {
+        "kind": "triangle",
+        "behavior": "clockwise"
+      }
+    },
+    "background_count": 6
+  }
+}

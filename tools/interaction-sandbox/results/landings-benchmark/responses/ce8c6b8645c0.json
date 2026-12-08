@@ -1,0 +1,16 @@
+{
+  "sample": "ce8c6b8645c0",
+  "agent_id": "01a25115-44bb-7412-98d9-f1dd832d1411",
+  "nickname": "Dewey the 3rd",
+  "started_ms": 1796656678063,
+  "observed_elapsed_s": 15.253,
+  "raw": "{\"sample\":\"ce8c6b8645c0\",\"highest_animal\":\"purple\",\"unvisited_islands\":[3,4]}",
+  "parsed": {
+    "sample": "ce8c6b8645c0",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      3,
+      4
+    ]
+  }
+}

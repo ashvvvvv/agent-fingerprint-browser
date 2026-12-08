@@ -1,0 +1,17 @@
+{
+  "sample": "5bec530a1e0f",
+  "agent_id": "01a25125-0600-7d33-885d-1e43b61c66ad",
+  "nickname": "Lorentz the 4th",
+  "started_ms": 1796657710584,
+  "observed_elapsed_s": 35.244,
+  "raw": "{\"sample\":\"5bec530a1e0f\",\"highest_animal\":\"purple\",\"unvisited_islands\":[6,7,8]}",
+  "parsed": {
+    "sample": "5bec530a1e0f",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      6,
+      7,
+      8
+    ]
+  }
+}

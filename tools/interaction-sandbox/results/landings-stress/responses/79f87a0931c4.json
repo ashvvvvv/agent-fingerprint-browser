@@ -1,0 +1,17 @@
+{
+  "sample": "79f87a0931c4",
+  "agent_id": "01a25124-637c-73b0-b87b-ca633f3883b7",
+  "nickname": "Lagrange the 3rd",
+  "started_ms": 1796657668981,
+  "observed_elapsed_s": 12.641,
+  "raw": "{\"sample\":\"79f87a0931c4\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "79f87a0931c4",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "sample": "3e3ca606d2c7",
+  "agent_id": "01a25118-d341-7cb2-87da-d4efab60e250",
+  "nickname": "Turing the 3rd",
+  "started_ms": 1796656911151,
+  "observed_elapsed_s": 14.522,
+  "raw": "{\"sample\":\"3e3ca606d2c7\",\"highest_animal\":\"green\",\"unvisited_islands\":[2,5,7]}",
+  "parsed": {
+    "sample": "3e3ca606d2c7",
+    "highest_animal": "green",
+    "unvisited_islands": [
+      2,
+      5,
+      7
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "sample": "dfd2080dccaa",
+  "agent_id": "01a25117-1912-74d0-8149-3bc97962dae2",
+  "nickname": "Gauss the 3rd",
+  "started_ms": 1796656797962,
+  "observed_elapsed_s": 11.626,
+  "raw": "{\"sample\":\"dfd2080dccaa\",\"highest_animal\":\"blue\",\"unvisited_islands\":[4,9]}",
+  "parsed": {
+    "sample": "dfd2080dccaa",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      4,
+      9
+    ]
+  }
+}

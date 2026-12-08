@@ -1,0 +1,17 @@
+{
+  "sample": "9392a42d3d64",
+  "agent_id": "01a25116-d8af-7cb3-a69e-bd115a4b27f0",
+  "nickname": "Fermat the 3rd",
+  "started_ms": 1796656781195,
+  "observed_elapsed_s": 22.273,
+  "raw": "{\"sample\":\"9392a42d3d64\",\"highest_animal\":\"purple\",\"unvisited_islands\":[5,7,9]}",
+  "parsed": {
+    "sample": "9392a42d3d64",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      5,
+      7,
+      9
+    ]
+  }
+}

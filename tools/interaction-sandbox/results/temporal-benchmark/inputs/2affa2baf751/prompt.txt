@@ -1,0 +1,12 @@
+Independent visual judgment of LOCAL synthetic temporal animation. Sample 2affa2baf751.
+Use ONLY these two images, no tools/files/code/other images/delegation.
+Image 1 is one randomly selected original screenshot. Image 2 retains original scenery, outlines of changing foreground at up to six times, faint outlines at other sampled times, and opaque final foreground. Unchanging foreground has no motion outlines. Copies can be one object at different times. Color is the original object color, not time.
+16 samples cover 0..1500ms, with a fixed camera and background. Four colored symbols
+are red/orange-red, blue, green/teal, purple. Temporal copies do not mean extra objects.
+Each symbol travels on an oval. Give its direction: clockwise or counterclockwise, viewed on the screen (clockwise means a top point moves right). One complete turn is sampled.
+For each color, kind is its FINAL shape: circle, square, triangle, diamond, or unknown.
+behavior is the requested direction/traversal/order label, or unknown if evidence is
+insufficient. There is no guarantee all labels occur. Guessing is not required.
+Count bottom gold stars in ONE scene, not across contact-sheet panels.
+Return ONLY JSON:
+{"sample":"2affa2baf751","objects":{"red":{"kind":"...","behavior":"..."},"blue":{"kind":"...","behavior":"..."},"green":{"kind":"...","behavior":"..."},"purple":{"kind":"...","behavior":"..."}},"background_count":0}

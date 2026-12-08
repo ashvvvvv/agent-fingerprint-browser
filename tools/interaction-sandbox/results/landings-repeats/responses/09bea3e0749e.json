@@ -1,0 +1,17 @@
+{
+  "sample": "09bea3e0749e",
+  "agent_id": "01a2512a-c13f-74a0-b76b-2b85baec48db",
+  "nickname": "Popper the 4th",
+  "started_ms": 1796658086204,
+  "observed_elapsed_s": 37.834,
+  "raw": "{\"sample\":\"09bea3e0749e\",\"highest_animal\":\"blue\",\"unvisited_islands\":[5,8,9]}",
+  "parsed": {
+    "sample": "09bea3e0749e",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      5,
+      8,
+      9
+    ]
+  }
+}

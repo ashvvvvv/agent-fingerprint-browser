@@ -1,0 +1,18 @@
+You are an independent visual judge of a locally rendered cartoon animation.
+Judge only the two attached images for sample dcd0e63664. Do not read source files,
+other images, manifests or ground truth. Do not use tools or delegate.
+Image 1 is one randomly selected original screenshot. Image 2 retains original scenery, all changing foreground positions faintly and up to six selected positions more strongly; the final foreground is opaque. Copies can be one object at different times. Opacity does not encode time.
+The clip has 16 samples from 0 through 1500 ms. Camera and scenery do not move.
+Give the animal type and behavior for each main body color: red (orange-red),
+blue, green (teal), purple. Ignore the green scenery. An animal may be absent
+in some screenshots. Do not count temporal copies as extra animals.
+Animal types: rabbit, cat, bird, turtle, unknown.
+Behavior labels (choose one): stationary (same location, continuously visible),
+flashing (same location, intermittently visible), horizontal (straight horizontal),
+vertical (straight vertical), jump (one arched left/right path), orbit (closed oval
+path), unknown (evidence insufficient). These are possible labels, not a guarantee
+every label is present. Do not infer stationary just from a single visible position.
+Also count the floating islands in one full scene, not summed across panels.
+Return ONLY JSON, with no Markdown or explanation, in this exact structure:
+{"sample":"dcd0e63664","objects":{"red":{"kind":"...","behavior":"..."},"blue":{"kind":"...","behavior":"..."},"green":{"kind":"...","behavior":"..."},"purple":{"kind":"...","behavior":"..."}},"islands":0}
+Use unknown rather than inventing information.

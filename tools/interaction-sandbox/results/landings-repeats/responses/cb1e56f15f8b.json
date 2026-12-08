@@ -1,0 +1,17 @@
+{
+  "sample": "cb1e56f15f8b",
+  "agent_id": "01a2512e-0b1a-75e2-8008-0bfa10a6ff6d",
+  "nickname": "Curie the 4th",
+  "started_ms": 1796658301711,
+  "observed_elapsed_s": 26.269,
+  "raw": "{\"sample\":\"cb1e56f15f8b\",\"highest_animal\":\"blue\",\"unvisited_islands\":[1,5,6]}",
+  "parsed": {
+    "sample": "cb1e56f15f8b",
+    "highest_animal": "blue",
+    "unvisited_islands": [
+      1,
+      5,
+      6
+    ]
+  }
+}

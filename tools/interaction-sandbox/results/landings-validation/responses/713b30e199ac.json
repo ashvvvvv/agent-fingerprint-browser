@@ -1,0 +1,16 @@
+{
+  "sample": "713b30e199ac",
+  "agent_id": "01a25118-735c-7251-981a-b13f6f117809",
+  "nickname": "Banach the 3rd",
+  "started_ms": 1796656886613,
+  "observed_elapsed_s": 15.255,
+  "raw": "{\"sample\":\"713b30e199ac\",\"highest_animal\":\"red\",\"unvisited_islands\":[2,8]}",
+  "parsed": {
+    "sample": "713b30e199ac",
+    "highest_animal": "red",
+    "unvisited_islands": [
+      2,
+      8
+    ]
+  }
+}

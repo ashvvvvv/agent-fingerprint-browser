@@ -1,0 +1,16 @@
+{
+  "sample": "b78546cc4f86",
+  "agent_id": "01a25116-d9a3-70c0-9a52-2cc3c93aae4d",
+  "nickname": "Huygens the 3rd",
+  "started_ms": 1796656781195,
+  "observed_elapsed_s": 13.675,
+  "raw": "{\"sample\":\"b78546cc4f86\",\"highest_animal\":\"purple\",\"unvisited_islands\":[3,9]}",
+  "parsed": {
+    "sample": "b78546cc4f86",
+    "highest_animal": "purple",
+    "unvisited_islands": [
+      3,
+      9
+    ]
+  }
+}
