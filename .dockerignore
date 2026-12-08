@@ -1,0 +1,10 @@
+**
+!server/
+!server/gateway/
+!server/gateway/**
+!mcp/
+!mcp/requirements.txt
+!mcp/fp_harness_pkg/
+!mcp/fp_harness_pkg/**
+**/__pycache__
+**/*.pyc

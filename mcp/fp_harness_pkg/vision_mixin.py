@@ -5,6 +5,7 @@ import asyncio
 import base64
 import io
 import json
+import math
 import time
 from typing import Any
 
@@ -42,23 +43,21 @@ class HarnessVisionMixin:
         `image_px` coordinates read off any derived crop stay valid for fp_act.
         """
         sid = cdp.active_session_id
-        metrics = await cdp.send("Page.getLayoutMetrics", session_id=sid, timeout=10.0)
+        metrics, shot = await asyncio.gather(
+            cdp.send("Page.getLayoutMetrics", session_id=sid, timeout=10.0),
+            cdp.send("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False, "optimizeForSpeed": True},
+                     session_id=sid, timeout=15.0),
+        )
         css_vp = metrics.get("cssVisualViewport") or metrics.get("cssLayoutViewport") or {}
         cw = int(round(float(css_vp.get("clientWidth") or 1280)))
         ch = int(round(float(css_vp.get("clientHeight") or 860)))
-        shot = await cdp.send(
-            "Page.captureScreenshot",
-            {"format": "png", "captureBeyondViewport": False},
-            session_id=sid,
-            timeout=15.0,
-        )
         raw_png = base64.b64decode(shot["data"])
         with Image.open(io.BytesIO(raw_png)) as im:
             raw_w, raw_h = im.size
         dpr = inp._derive_dpr(metrics, cw=cw, ch=ch, raw_png_w=raw_w, raw_png_h=raw_h)
         cdp.css_w, cdp.css_h, cdp.dpr = cw, ch, dpr
         cdp.shot_css_w, cdp.shot_css_h = inp.compute_shot_css_size(raw_w, raw_h, cw, ch, dpr)
-        sent_png, sent_w, sent_h = som.render_out_of_band_som_png(
+        sent_png, sent_w, sent_h = await asyncio.to_thread(som.render_out_of_band_som_png,
             raw_png, [], css_w=cw, css_h=ch, dpr=dpr, annotate=False
         )
         cdp.sent_img_w, cdp.sent_img_h = sent_w, sent_h
@@ -319,7 +318,9 @@ class HarnessVisionMixin:
         selector: str | None = None,
         iframe_contains: str | None = None,
         count: int = 16,
-        interval_ms: int = 90,
+        interval_ms: int | None = None,
+        fps: float | None = None,
+        backend: str = "auto",
         grid: dict[str, Any] | None = None,
         max_dim: int = vision_lib.DEFAULT_MAX_DIM,
         reference_index: int | None = None,
@@ -340,27 +341,45 @@ class HarnessVisionMixin:
                 "BAD_REQUEST",
                 400,
             )
-        n_frames = max(2, min(40, int(count or 16)))
+        n_frames = max(2, min(120, int(count or 16)))
         if reference_index is not None and (type(reference_index) is not int or not 0 <= reference_index < n_frames):
             raise const.HarnessError("reference_index must be within the captured frames.", "BAD_REQUEST", 400)
-        gap_ms = max(20, min(500, int(interval_ms or 90)))
+        if fps is not None and (not math.isfinite(float(fps)) or not 2 <= float(fps) <= 60):
+            raise const.HarnessError("fps must be between 2 and 60.", "BAD_REQUEST", 400)
+        if fps is not None and interval_ms is not None:
+            raise const.HarnessError("Use fps or interval_ms, not both.", "BAD_REQUEST", 400)
+        gap_ms = (1000.0 / float(fps)) if fps is not None else (
+            float(max(17, min(500, int(interval_ms)))) if interval_ms is not None else 1000.0 / 30
+        )
+        if backend not in ("auto", "server", "client"):
+            raise const.HarnessError("backend must be auto, server or client.", "BAD_REQUEST", 400)
 
         grid_rc: tuple[int, int] | None = None
         if grid:
             rows = int(grid.get("rows") or 0)
             cols = int(grid.get("cols") or 0)
-            if rows < 1 or cols < 1:
-                raise const.HarnessError("grid requires positive 'rows' and 'cols'.", "BAD_REQUEST", 400)
+            if rows < 1 or cols < 1 or rows * cols > 400:
+                raise const.HarnessError("grid requires positive rows/cols with at most 400 cells.", "BAD_REQUEST", 400)
             grid_rc = (rows, cols)
 
         async with self._op_lock_for(clean_eid):
-            cdp, _ = await self._get_exclusive_session(clean_eid)
+            cdp, lease = await self._get_exclusive_session(clean_eid)
             if not cdp.active_session_id or not cdp.active_target_id:
                 await cdp.ensure_active_page()
             sid = cdp.active_session_id
 
+            if backend != "client" and lease is not None:
+                remote = await self._server_frames(cdp, lease, {
+                    "composites": styles, "region": region, "selector": selector,
+                    "iframe_contains": iframe_contains, "count": n_frames,
+                    "fps": fps, "interval_ms": interval_ms, "grid": grid,
+                    "max_dim": max_dim, "reference_index": reference_index,
+                }, required=(backend == "server"))
+                if remote is not None:
+                    return remote
+
+            started = time.monotonic()
             sent_png, sent_w, sent_h, metrics = await self._capture_full_frame(cdp)
-            captured_at = time.time()
             reg, res_info = await self._resolve_region(
                 cdp,
                 region=region,
@@ -378,6 +397,8 @@ class HarnessVisionMixin:
 
             full_frame = vision_lib.decode_png(sent_png)
             first_frame, region_info = vision_lib.render_region(full_frame, region=reg, max_dim=0)
+            if first_frame.width * first_frame.height * n_frames > 80_000_000:
+                raise const.HarnessError("Capture exceeds 80 million sample pixels; crop the region or reduce count.", "BAD_REQUEST", 400)
             if reg is not None:
                 reg = tuple(region_info["region_px"])
             clip: dict[str, Any] | None = None
@@ -397,33 +418,44 @@ class HarnessVisionMixin:
                     "scale": 1.0,
                 }
 
-            captured: list[tuple[float, Image.Image]] = [(captured_at, first_frame)]
-            params: dict[str, Any] = {"format": "png", "captureBeyondViewport": False}
+            # The geometry screenshot isn't a sample: selector measurement may
+            # take time, so begin the timed burst only after resolving the crop.
+            captured: list[tuple[float, Image.Image]] = []
+            params: dict[str, Any] = {"format": "png", "captureBeyondViewport": False, "optimizeForSpeed": True}
             if clip is not None:
                 params["clip"] = clip
-            for _ in range(n_frames - 1):
-                await asyncio.sleep(gap_ms / 1000.0)
+            last_capture = time.monotonic() - gap_ms / 1000.0
+            capture_times = []
+            for _ in range(n_frames):
+                # Start-to-start cadence: screenshot latency is part of the period.
+                await asyncio.sleep(max(0, gap_ms / 1000.0 - (time.monotonic() - last_capture)))
+                last_capture = time.monotonic()
                 shot = await cdp.send("Page.captureScreenshot", params, session_id=sid, timeout=15.0)
+                capture_times.append(time.monotonic())
+                captured_at = time.time()
                 frame = vision_lib.decode_png(base64.b64decode(shot["data"]))
                 if frame.size != first_frame.size:
                     frame = frame.resize(first_frame.size, Image.Resampling.LANCZOS)
-                captured.append((time.time(), frame))
+                captured.append((captured_at, frame))
 
             frames_imgs = [im for _, im in captured]
-            stamps = [round(t, 3) for t, _ in captured]
-            span_ms = int(round((stamps[-1] - stamps[0]) * 1000.0)) if len(stamps) > 1 else 0
+            stamps = [round(t, 6) for t, _ in captured]
+            span_ms = int(round((capture_times[-1] - capture_times[0]) * 1000.0))
+            actual_fps = round((len(stamps) - 1) * 1000 / span_ms, 2) if span_ms > 0 else 0.0
 
-            built, stats = vision_lib.render_composites(
+            capture_done = time.monotonic()
+            built, stats = await asyncio.to_thread(vision_lib.render_composites,
                 frames_imgs, styles, grid=grid_rc, max_dim=max_dim, reference_index=reference_index
             )
-            images: list[tuple[str, bytes]] = [
+            images: list[tuple[str, bytes]] = await asyncio.to_thread(lambda: [
                 (f"composite={style} | {vision_lib.STYLE_DESCRIPTIONS.get(style, '')}", vision_lib.encode_png(im))
                 for style, im in built
-            ]
+            ])
 
             lines = [
-                f"[FRAMES: env={clean_eid} | captured={len(frames_imgs)} | interval_ms={gap_ms} | span_ms={span_ms} | "
+                f"[FRAMES: env={clean_eid} | captured={len(frames_imgs)} | interval_ms={gap_ms:.2f} | span_ms={span_ms} | "
                 f"server_time={stamps[-1] if stamps else 0:.3f}]",
+                f"[CAPTURE: backend=client | requested_fps={1000 / gap_ms:.2f} | actual_fps={actual_fps}]",
                 f"[FULL_FRAME_IMAGE_PX: {sent_w}x{sent_h} | CSS_VIEWPORT: {cdp.css_w}x{cdp.css_h} dpr={cdp.dpr}]",
                 f"[REGION_IMAGE_PX: {list(reg) if reg else 'full_frame'} (source={res_info.get('source')}) | "
                 f"REGION_VIEWPORT_CSS: {region_css if region_css else 'full_frame'}]",
@@ -438,7 +470,7 @@ class HarnessVisionMixin:
 
             cell_stats: dict[str, Any] | None = None
             if grid_rc is not None:
-                cell_stats = vision_lib.cell_motion_stats(frames_imgs, rows=grid_rc[0], cols=grid_rc[1])
+                cell_stats = await asyncio.to_thread(vision_lib.cell_motion_stats, frames_imgs, rows=grid_rc[0], cols=grid_rc[1])
                 lines.append(f"[CELL_MOTION rows={grid_rc[0]} cols={grid_rc[1]}: " + " ".join(
                     f"{c['cell']}={c['energy']}" for c in cell_stats["cells"]
                 ) + "]")
@@ -464,8 +496,42 @@ class HarnessVisionMixin:
                 "reference_index": stats["composition"].get("reference_index"),
                 "output_size": [built[0][1].width, built[0][1].height],
                 "cell_motion": cell_stats,
+                "backend": "client",
+                "requested_fps": round(1000 / gap_ms, 2),
+                "actual_fps": actual_fps,
+                "max_gap_ms": round(max(b - a for a, b in zip(capture_times, capture_times[1:])) * 1000, 2),
+                "capture_ms": round((capture_done - started) * 1000),
+                "processing_ms": round((time.monotonic() - capture_done) * 1000),
+                "full_frame_image_px": [sent_w, sent_h],
+                "css_viewport": [cdp.css_w, cdp.css_h],
+                "shot_css_size": [cdp.shot_css_w, cdp.shot_css_h],
+                "dpr": cdp.dpr,
             }
             return "\n".join(lines), images, meta
+
+    async def _server_frames(self, cdp, lease, options, *, required=False):
+        """One authenticated request; keep the active target and image/CSS mapping."""
+        gw = self._get_gw()
+        started = time.monotonic()
+        status, data = await self._http.request_json(
+            "POST", f"{lease.leased_http_base}/frames",
+            json_body={"target_id": cdp.active_target_id, **options},
+            headers={"X-Lease-Id": lease.lease_id}, timeout=90, gw=gw, retries=0,
+        )
+        if status in (404, 405, 501):
+            if required:
+                raise const.HarnessError("Gateway does not support server frame capture; upgrade it first.", "CAPTURE_UNAVAILABLE", status)
+            return None
+        if status >= 400:
+            self._raise_gateway_http_error(status, data, lease.env_id)
+        meta = data["meta"]
+        cdp.css_w, cdp.css_h = meta["css_viewport"]
+        cdp.shot_css_w, cdp.shot_css_h = meta["shot_css_size"]
+        cdp.sent_img_w, cdp.sent_img_h = meta["full_frame_image_px"]
+        cdp.dpr = meta["dpr"]
+        meta["roundtrip_ms"] = round((time.monotonic() - started) * 1000)
+        text = data["text"] + f"\n[ROUNDTRIP_MS: {meta['roundtrip_ms']}]"
+        return text, [(im["caption"], base64.b64decode(im["data"])) for im in data["images"]], meta
 
     async def probe(
         self,

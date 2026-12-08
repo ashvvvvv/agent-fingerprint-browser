@@ -139,7 +139,7 @@ def test_modular_submodules_standalone_import_and_acyclic_dag() -> None:
         "gateway_pkg",
         "app",
         min_modules=6,
-        allowed_external_imports={"aiohttp"},
+        allowed_external_imports={"aiohttp", "fp_harness_pkg"},
     )
     _assert_package_acyclic_dag(
         FPH_PKG_DIR,
@@ -569,8 +569,9 @@ def test_dockerfile_and_facade_reload_monkeypatch_contract() -> None:
     assert "/usr/local/bin/xray version" in dockerfile_txt
 
     gw_dockerfile_txt = (GATEWAY_DIR / "Dockerfile").read_text(encoding="utf-8")
-    assert "COPY app.py /app/app.py" in gw_dockerfile_txt
-    assert "COPY gateway_pkg /app/gateway_pkg" in gw_dockerfile_txt
+    assert "COPY server/gateway/app.py /app/app.py" in gw_dockerfile_txt
+    assert "COPY server/gateway/gateway_pkg /app/gateway_pkg" in gw_dockerfile_txt
+    assert "COPY mcp/fp_harness_pkg /app/mcp/fp_harness_pkg" in gw_dockerfile_txt
 
     # 1) fp_manager facade reload & monkeypatch propagation
     import fp_manager

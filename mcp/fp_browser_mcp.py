@@ -135,7 +135,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "name": "fp_observe",
         "description": (
             "Capture a read-only workspace snapshot with a compact 5-line status header and "
-            "interactive element table (@e1, @e2, ...). Use mode='compact' for fast text-only "
+            "interactive element table (@e1, @e2, ...). Defaults to a clean screenshot (raw). Use mode='compact' for text-only "
             "inspection, mode='som' to attach an out-of-band annotated screenshot with [N] visual "
             "boxes matching @eN, or mode='raw' for an unannotated screenshot. Automatically "
             "retries transient network jitter without triggering handoff."
@@ -151,7 +151,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "mode": {
                     "type": "string",
                     "enum": ["compact", "som", "raw"],
-                    "default": "compact",
+                    "default": "raw",
                     "description": "Observation mode: 'compact' (text refs only), 'som' (text + [N] visual marks), or 'raw' (text + clean image).",
                 },
                 "full_ax": {
@@ -320,8 +320,8 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "observe_after": {
                     "type": "string",
                     "enum": ["compact", "som", "raw", "none"],
-                    "default": "compact",
-                    "description": "Observation mode to automatically return after executing the batch.",
+                    "default": "raw",
+                    "description": "Return a clean screenshot and refs after the batch by default. Use compact for text only, som for explicit visual marks, or none before another capture.",
                 },
             },
             "required": ["env_id", "actions"],
@@ -395,8 +395,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "selector": {"type": "string", "description": "CSS selector (main document) whose box becomes the region."},
                 "iframe_contains": {"type": "string", "description": "Substring matched against iframe src/title; that iframe's box becomes the region."},
                 "reference_index": {"type": "integer", "minimum": 0, "description": "Optional zero-based reference frame. Omit for a seeded random choice."},
-                "count": {"type": "integer", "default": 16, "description": "Number of frames to capture (2..40)."},
-                "interval_ms": {"type": "integer", "default": 90, "description": "Delay between frames in milliseconds (20..500)."},
+                "count": {"type": "integer", "default": 16, "minimum": 2, "maximum": 120, "description": "Number of frames, 2..120. For one second try count=30,fps=30 or count=60,fps=60."},
+                "fps": {"type": "number", "minimum": 2, "maximum": 60, "description": "Target sampling rate, up to 60 FPS (default 30). Best effort; actual_fps and span_ms report measured cadence. Mutually exclusive with interval_ms."},
+                "interval_ms": {"type": "integer", "minimum": 17, "maximum": 500, "description": "Legacy alternative to fps: target start-to-start interval. Screenshot time is included, not added."},
+                "backend": {"type": "string", "enum": ["auto", "server", "client"], "default": "auto", "description": "auto prefers server capture/composition and falls back only on an unsupported endpoint. server requires it; client selects the diagnostic legacy path."},
                 "grid": {
                     "type": "object",
                     "description": "Optional evenly divided cell grid; enables per-cell motion statistics and cell centre coordinates.",
@@ -619,7 +621,7 @@ class DualFramingStdioServer:
                 env_id = _validate_mcp_env_id(args.get("env_id"), allow_auto=False)
                 text, img, _ = await self.core.observe(
                     env_id,
-                    mode=str(args.get("mode") or "compact"),
+                    mode=str(args.get("mode") or "raw"),
                     full_ax=bool(args.get("full_ax", False)),
                     max_elements=int(args.get("max_elements") or 80),
                 )
@@ -636,7 +638,7 @@ class DualFramingStdioServer:
                 text, img, _ = await self.core.act(
                     env_id,
                     actions,
-                    observe_after=str(args.get("observe_after") or "compact"),
+                    observe_after=str(args.get("observe_after") or "raw"),
                 )
                 return {
                     "content": self._build_content_blocks(text, img),
@@ -672,7 +674,9 @@ class DualFramingStdioServer:
                     iframe_contains=str(args.get("iframe_contains")) if args.get("iframe_contains") else None,
                     count=int(args.get("count") or 16),
                     reference_index=args.get("reference_index"),
-                    interval_ms=int(args.get("interval_ms") or 90),
+                    interval_ms=int(args["interval_ms"]) if args.get("interval_ms") is not None else None,
+                    fps=float(args["fps"]) if args.get("fps") is not None else None,
+                    backend=str(args.get("backend") or "auto"),
                     grid=args.get("grid") if isinstance(args.get("grid"), dict) else None,
                     max_dim=int(args["max_dim"]) if args.get("max_dim") is not None else 1600,
                 )

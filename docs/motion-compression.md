@@ -4,7 +4,7 @@
 
 ## 默认输出
 
-一次采集默认 16 帧，输出两张相同尺寸的图：
+一次采集默认 16 帧、目标 30 FPS，输出两张相同尺寸的图：
 
 1. `reference`：一张未改色的原始参考帧，用于识别外观。省略 `reference_index` 时按归档种子 20261207 确定性选择；也可指定从 0 开始的索引。
 2. `registered_sensitive_outline`：相邻帧特征跟踪和一致性检查估计镜头平移，对齐到参考帧，再生成低对比度敏感的原色轮廓。被移动露出的边缘用参考像素补齐。
@@ -17,13 +17,21 @@
 {
   "env_id": "env-01",
   "selector": "#animation",
-  "count": 16,
-  "interval_ms": 90,
+  "count": 60,
+  "fps": 60,
   "reference_index": 7
 }
 ```
 
-`region` 使用整帧 `image_px` 的 x/y/w/h；也可用 `selector` 或 `iframe_contains` 定位区域。`count` 限定 2–40，`interval_ms` 限定 20–500；截图耗时和网络延迟会增加真实间隔，应读取 `timestamps` 与 `span_ms`，不能当作固定帧率。
+`region` 使用整帧 `image_px` 的 x/y/w/h；也可用 `selector` 或 `iframe_contains` 定位区域。`count` 限定 2–120，`fps` 支持 2–60；30 帧 @30 FPS 或 60 帧 @60 FPS 的目标跨度约一秒。兼容参数 `interval_ms`（17–500）与 `fps` 互斥，现在表示包含截图耗时的起始间隔。浏览器可能达不到目标帧率，应读取 `actual_fps`、`max_gap_ms`、`timestamps` 与 `span_ms`。
+
+默认 `backend=auto`：客户端保留同一份 MCP 的 `fp_frames` 入口，发送一次带租约和当前页面 ID 的 HTTP 请求；浏览器服务器通过本机 CDP 连续截图，复用原合成算法，仅返回两张最终图。Codex、Hermes 或其他 MCP 客户端均可使用。只有旧网关不支持此接口（404/405/501）才退回客户端；权限、接管、超时及服务错误不会静默重试。`backend=server` 强制服务器路径，`backend=client` 用于对照诊断。
+
+网关接口为 `POST /{token}/l/{lease_id}/p/{env_id}/frames`，请求体为 `target_id` 加以上采集参数。它要求有效 exclusive 租约，通过现有 WS 代理建立只读采集连接，遵守接管撤销，不切换桌面焦点、不新建页面、不释放调用方租约。每工作区一次采集、全局最多两次、最多 8000 万采样像素，服务端处理上限 80 秒。合成在线程中执行，避免阻塞网关的其他工作区。
+
+返回元数据包括 `backend`、`requested_fps`、`actual_fps`、`capture_ms`、`processing_ms` 和服务器/请求总耗时。截图前的区域定位不计入采样跨度，计入总耗时。时间戳记录截图响应接收时间，实际帧率用单调时钟计算；它不是浏览器显示刷新率，也不保证每张都是不同的渲染帧。
+
+网关镜像需从仓库根目录构建（Compose 已更新）：`docker build -f server/gateway/Dockerfile .`。共享的 Python 采集与合成包直接打进镜像，不依赖客户端电脑上的文件或 SSH。客户端 MCP 也需更新源码并重启进程，才能使用新参数与服务器请求。
 
 输入不再限定 800×400。截图按第一帧尺寸统一 DPR/缩放；输出受 `max_dim` 限制，传 0 可保留尺寸。可选 `grid={"rows":3,"cols":3}` 会在图上加标记，并返回按原始帧差统计的格子能量；镜头移动和天气等背景动画也会影响这些数值。旧 `motion`、`trail`、`energy`、`max`、`min`、`mean`、`first`、`last` 仍可通过 `composites` 显式选择。
 

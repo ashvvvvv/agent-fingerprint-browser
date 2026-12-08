@@ -72,7 +72,7 @@ def decode_png(data: bytes) -> Image.Image:
 
 def encode_png(img: Image.Image) -> bytes:
     buf = io.BytesIO()
-    img.convert("RGB").save(buf, format="PNG", optimize=True)
+    img.convert("RGB").save(buf, format="PNG", compress_level=3)
     return buf.getvalue()
 
 

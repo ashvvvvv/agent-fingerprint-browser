@@ -21,17 +21,17 @@ Always prefer the **`fp_browser` MCP tools** (registered in Hermes as `mcp__fp_b
 | :--- | :--- | :--- |
 | `fp_list_envs` | `mcp__fp_browser__fp_list_envs` | List authorized workspaces, `tags`, `pool_eligible` (`true` = in auto-allocation pool; `false` = protected explicit-only account), border colors, running state, `availability`, active tab summary, lease status, and handoff state. Accepts optional `tag` filter (comma-separated for multi-tag AND matching). |
 | `fp_claim_env` | `mcp__fp_browser__fp_claim_env` | Claim an exclusive workspace lease (`env_id` or `"auto"`, optionally filtered by `tags: [...]` when claiming from the auto-allocation pool; workspaces with `pool_eligible=false` are skipped by `"auto"` and require an explicit `env_id`) and start the workspace in the background without stealing desktop focus. |
-| `fp_observe` | `mcp__fp_browser__fp_observe` | Read-only workspace snapshot returning a 5-line HUD header, `@eN` interactive refs, and optional out-of-band `[N]` visual marks (`mode="som"`). |
+| `fp_observe` | `mcp__fp_browser__fp_observe` | Read-only workspace snapshot with a clean screenshot by default (raw), a 5-line HUD header, `@eN` interactive refs, and optional out-of-band `[N]` visual marks (`mode="som"`). |
 | `fp_act` | `mcp__fp_browser__fp_act` | Execute single or batched native actions (`click`, `type`, `fill`, `press`, `scroll`, `drag` with optional `waypoints`, `mouse_down`, `mouse_up`, `navigate`, `switch_tab`, `back_or_close_popup`, `wait`) with automatic micro-settle and popup tab following. |
 | `fp_vision` | `mcp__fp_browser__fp_vision` | Precision screenshot: crop a `region` / `selector` / `iframe_contains`, upscale (`zoom`), and overlay a labelled grid whose labels are absolute `image_px` coordinates. Also returns CSS viewport, DPR and the `image_px`→`viewport_css` scale. Use it whenever exact pixel targets matter. |
-| `fp_frames` | `mcp__fp_browser__fp_frames` | Capture 16 frames by default and return `["reference","registered_sensitive_outline"]`: an untouched reference plus camera-aligned, low-contrast-sensitive original-color contours. Legacy styles remain explicit options. Optional `grid={rows,cols}` returns raw-frame change energy. Processing uses no model calls; returned images are model inputs. Contours do not encode direction, order or frequency. Read actual span_ms and refresh coordinates before acting. See docs/motion-compression.md. |
+| `fp_frames` | `mcp__fp_browser__fp_frames` | Capture on the browser server by default (16 samples, target 30 FPS; count up to 120 and fps up to 60) and return `["reference","registered_sensitive_outline"]`: an untouched reference plus camera-aligned, low-contrast-sensitive original-color contours. Legacy styles remain explicit options. Optional `grid={rows,cols}` returns raw-frame change energy. Processing uses no model calls; returned images are model inputs. Contours do not encode direction, order or frequency. Read actual span_ms and refresh coordinates before acting. See docs/motion-compression.md. |
 | `fp_probe` | `mcp__fp_browser__fp_probe` | Read-only measurement: URL/title, CSS viewport, DPR, page scroll, `image_px`→CSS scale, every iframe with its box, optional CSS selector boxes, and the current length of known verification response fields. No script evaluation. |
 | `fp_verify_readonly` | `mcp__fp_browser__fp_verify_readonly` | Independent hardware-enforced read-only inspection (`mode="som"`), automatically acquiring and releasing a short-lived `readonly` lease. |
 | `fp_request_handoff` | `mcp__fp_browser__fp_request_handoff` | Pause automation on `env_id`, focus its color-coded window (with a `#DC2626` pending border), and request human assistance on the remote desktop. |
 | `fp_release_env` | `mcp__fp_browser__fp_release_env` | Release the exclusive workspace lease when your task finishes. |
 
 ### Prohibited Legacy Operations
-1. **Never use DOM-injected visual annotation overlays (`browser_vision(..., annotate=True)`)**: DOM-injected overlays mutate live page nodes. Whenever visual layout or unlabeled controls need inspection, call `fp_observe(env_id=..., mode="som")`, which renders `[N]` boxes strictly out-of-band on PNG bytes in Python (`[N]` matches `@eN`).
+1. **Never use DOM-injected visual annotation overlays (`browser_vision(..., annotate=True)`)**: DOM-injected overlays mutate live page nodes. Use the default clean raw screenshot or fp_vision for visual inspection; request marks only when mapping an ambiguous target to a ref. For marks, call `fp_observe(env_id=..., mode="som")`, which renders `[N]` boxes strictly out-of-band on PNG bytes in Python (`[N]` matches `@eN`).
 2. **Never call `POST <CDP_URL>/profiles/<env_id>/activate` during concurrent or multi-workspace tasks**: Mutating the global default target causes concurrent workers (`delegate_task` or parallel subagents) to collide on the same window. Always pass `env_id` explicitly to `fp_*` tools; `fp_browser` isolates each workspace via per-environment Capability Leases in memory without exposing credentials.
 3. **Preserve user tabs & session data**: Never clear cookies/storage or close tabs that the human operator opened prior to your task. Use `back_or_close_popup` to safely return from popup tabs opened during your task.
 
@@ -48,6 +48,12 @@ Every `fp_observe` response begins with a 5-line HUD header disclosing active ta
    - `"image_px"`: Pixel coordinates measured on the most recent screenshot (`IMAGE: WxH`).
    - `"viewport_css"`: Direct CSS viewport pixel coordinates (`css=WxH`).
    *(Unnamed `[x, y]` arrays and `coord_space="auto"` are rejected to prevent coordinate-space ambiguity.)*
+
+### Avoid redundant capture
+
+Use fp_observe once when semantic refs are needed; its default raw screenshot has no red boxes. Use fp_vision for a visual follow-up that does not need a fresh DOM/AX/ref table. Use som only when numbered marks help identify a target. Keep compact for text-only responses.
+
+fp_act already returns the post-action state (default raw); do not immediately repeat the same observe. If the next call is fp_frames or fp_vision, set observe_after="none" so the next capture supplies the new state. Batch predictable actions, but stop and refresh stale refs after page changes. Use measured actual_fps/span_ms to assess dynamic sampling; a requested 60 FPS is best effort. Crop to the relevant region to preserve sampling speed and reduce processing.
 
 ### Batching Sequential Steps
 Combine predictable form or search flows into one `fp_act` call to minimize round trips:

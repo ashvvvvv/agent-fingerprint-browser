@@ -870,6 +870,96 @@ class ClusterTestEnv:
 # 1. Section 3.4 — Admin Session Auth, CSRF, Desktop Ticket & Internal Token
 # ===========================================================================
 
+
+@_async_test
+async def test_server_frames_preserves_lease_mapping_and_rejects_unauthorized_work() -> None:
+    async with ClusterTestEnv() as env:
+        harness = env.new_harness("frame-worker")
+        try:
+            await harness.claim_env("env-01", purpose="frame-test", ttl_sec=120)
+            text, images, meta = await harness.frames("env-01", count=3, fps=60, backend="server", max_dim=0)
+            assert len(images) == 2 and meta["captured"] == 3
+            assert meta["backend"] == "server" and "backend=server" in text
+            assert meta["requested_fps"] == 60
+            assert meta["actual_fps"] > 0 and meta["roundtrip_ms"] >= meta["span_ms"]
+            session = harness._sessions["env-01"]
+            assert [session.sent_img_w, session.sent_img_h] == meta["full_frame_image_px"]
+            assert "env-01" in env.mgr.exclusive_leases, "Worker disconnect must not release the client's lease"
+            lease = harness._leases[("env-01", "exclusive")]
+            url = lease.leased_http_base + "/frames"
+            async with aiohttp.ClientSession() as client:
+                async with client.post(url, json={"target_id": "unknown", "count": 2}) as response:
+                    assert response.status == 400
+                async with client.post(url, json={"target_id": session.active_target_id, "count": 121}) as response:
+                    assert response.status == 400
+                async with client.post(url, json={"target_id": session.active_target_id, "count": 2, "fps": 61}) as response:
+                    assert response.status == 400
+                async with client.post(env.gw_cdp_base + "/l/invalid/p/env-01/frames", json={"target_id": "unknown"}) as response:
+                    assert response.status in (403, 423)
+                readonly, _ = await harness._claim_lease_record("env-01", mode="readonly")
+                async with client.post(readonly.leased_http_base + "/frames", json={"target_id": session.active_target_id}) as response:
+                    assert response.status == 403
+        finally:
+            await harness.shutdown()
+
+
+@_async_test
+async def test_server_frames_cancels_disconnected_clients_and_serializes_workspace() -> None:
+    async with ClusterTestEnv() as env:
+        from gateway_pkg import frame_capture
+        harness = env.new_harness("frame-cancel")
+        try:
+            await harness.claim_env("env-01", purpose="frame-cancel-test", ttl_sec=120)
+            cdp, lease = await harness._get_exclusive_session("env-01")
+            entered, cleaned = asyncio.Event(), asyncio.Event()
+            async def hold(*args):
+                entered.set()
+                try:
+                    await asyncio.Future()
+                finally:
+                    cleaned.set()
+            async with aiohttp.ClientSession() as client:
+                async def start():
+                    async with client.post(lease.leased_http_base + "/frames", json={"target_id": cdp.active_target_id}) as response:
+                        await response.read()
+                with mock.patch.object(frame_capture, "_run_capture", side_effect=hold):
+                    task = asyncio.create_task(start())
+                    await asyncio.wait_for(entered.wait(), 3)
+                    async with client.post(lease.leased_http_base + "/frames", json={"target_id": cdp.active_target_id}) as response:
+                        assert response.status == 409
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                    await asyncio.wait_for(cleaned.wait(), 3)
+            assert not env.gw_app["capture_locks"]["env-01"].locked()
+        finally:
+            await harness.shutdown()
+
+
+@_async_test
+async def test_frame_client_does_not_retry_or_fallback_on_permission_errors() -> None:
+    async with ClusterTestEnv() as env:
+        harness = env.new_harness("frame-fallback")
+        try:
+            await harness.claim_env("env-01", purpose="frame-test", ttl_sec=120)
+            cdp, lease = await harness._get_exclusive_session("env-01")
+            original = harness._http.request_json
+            seen = []
+            async def unavailable(method, url, **kwargs):
+                if url.endswith("/frames"):
+                    seen.append(kwargs)
+                    return 404, {}
+                return await original(method, url, **kwargs)
+            with mock.patch.object(harness._http, "request_json", side_effect=unavailable):
+                _, _, meta = await harness.frames("env-01", count=2, fps=30)
+            assert meta["backend"] == "client" and len(seen) == 1 and seen[0]["retries"] == 0
+            async def forbidden(*args, **kwargs):
+                return 403, {"error_code": "FORBIDDEN", "error": "Denied"}
+            with mock.patch.object(harness._http, "request_json", side_effect=forbidden):
+                with pytest.raises(env.harness_mod.HarnessError):
+                    await harness._server_frames(cdp, lease, {"count": 2})
+        finally:
+            await harness.shutdown()
+
 @_async_test
 async def test_3_4_admin_and_internal_authentication_matrix() -> None:
     async with ClusterTestEnv() as env:

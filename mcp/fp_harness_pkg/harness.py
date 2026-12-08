@@ -88,7 +88,7 @@ class BrowserHarnessCore(vision_mixin.HarnessVisionMixin, lease_mixin.HarnessLea
             coros.append(
                 cdp.send(
                     "Page.captureScreenshot",
-                    {"format": "png", "captureBeyondViewport": False},
+                    {"format": "png", "captureBeyondViewport": False, "optimizeForSpeed": True},
                     session_id=sid,
                     timeout=15.0,
                 )
@@ -163,7 +163,7 @@ class BrowserHarnessCore(vision_mixin.HarnessVisionMixin, lease_mixin.HarnessLea
             cdp.shot_css_w, cdp.shot_css_h = inp.compute_shot_css_size(
                 raw_png_w, raw_png_h, cdp.css_w, cdp.css_h, cdp.dpr
             )
-            img_bytes, sent_w, sent_h = som.render_out_of_band_som_png(
+            img_bytes, sent_w, sent_h = await asyncio.to_thread(som.render_out_of_band_som_png,
                 raw_png,
                 refs,
                 css_w=cdp.css_w,
@@ -365,7 +365,7 @@ class BrowserHarnessCore(vision_mixin.HarnessVisionMixin, lease_mixin.HarnessLea
         self,
         env_id: str,
         *,
-        mode: str = "compact",
+        mode: str = "raw",
         full_ax: bool = False,
         max_elements: int = 80,
         max_retries: int = 3,
@@ -661,7 +661,7 @@ class BrowserHarnessCore(vision_mixin.HarnessVisionMixin, lease_mixin.HarnessLea
         env_id: str,
         actions: list[dict[str, Any]],
         *,
-        observe_after: str = "compact",
+        observe_after: str = "raw",
         max_retries: int = 3,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         clean_eid = cfg._validate_env_id(env_id, allow_auto=False)

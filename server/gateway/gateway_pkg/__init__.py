@@ -10,6 +10,7 @@ from . import (
     readonly_scrubber,
     manager_client,
     cdp_proxy,
+    frame_capture,
     routes,
 )
 
@@ -19,6 +20,7 @@ SUBMODULES = (
     readonly_scrubber,
     manager_client,
     cdp_proxy,
+    frame_capture,
     routes,
 )
 

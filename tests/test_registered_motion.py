@@ -147,7 +147,7 @@ def test_frames_normalizes_dpr_and_clamps_region():
             "env-01", count=3, interval_ms=20,
             region={"x": 10, "y": 6, "w": 40, "h": 24}, reference_index=1,
         )
-        assert len(requests) == 2
+        assert len(requests) == 3
         assert requests[0]["clip"] == {"x": 23., "y": 19., "width": 80., "height": 48., "scale": 1.}
         assert len(images) == 2
         assert metadata["captured"] == 3

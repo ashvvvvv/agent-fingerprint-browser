@@ -56,8 +56,8 @@ services:
 
   fp-gateway:
     build:
-      context: ./gateway
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: server/gateway/Dockerfile
     image: fp-gateway:latest
     container_name: fp-gateway
     restart: unless-stopped

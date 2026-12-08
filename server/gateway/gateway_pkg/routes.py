@@ -12,6 +12,7 @@ import aiohttp
 from aiohttp import web
 
 from . import cdp_proxy
+from . import frame_capture
 from . import config as cfg
 from . import manager_client as mgr_client
 from . import security as sec
@@ -281,6 +282,11 @@ async def on_startup(app: web.Application) -> None:
 
 
 async def on_shutdown(app: web.Application) -> None:
+    jobs = list(app.get("capture_jobs", ()))
+    for job in jobs:
+        job.cancel()
+    if jobs:
+        await asyncio.gather(*jobs, return_exceptions=True)
     active_map: dict[str, set[cfg.ActiveWSConn]] = app.get("active_ws") or {}
     for eid in list(active_map.keys()):
         await mgr_client.close_env_websockets(app, eid, code=1001, reason="GATEWAY_SHUTDOWN")
@@ -321,6 +327,9 @@ def create_app(
     app["ws_sync_lock"] = asyncio.Lock()
     app["ws_sync_seq"] = 0
     app["resolved_internal_ips"] = set()
+    app["capture_locks"] = {}
+    app["capture_slots"] = asyncio.Semaphore(2)
+    app["capture_jobs"] = set()
     if manager_base:
         app["manager_base"] = manager_base.rstrip("/")
     if cdp_upstream_host:
@@ -337,6 +346,7 @@ def create_app(
     app.router.add_get("/{token}/profiles/{env_id}", api_profile_detail)
     app.router.add_get("/{token}/profiles/{env_id}/wait-resume", api_wait_resume)
     app.router.add_post("/{token}/profiles/{env_id}/{action}", api_profile_action)
+    app.router.add_post("/{token}/l/{lease_id}/p/{env_id}/frames", frame_capture.api_frames)
     app.router.add_route("*", "/{token}/l/{lease_id}/p/{env_id}", cdp_proxy.proxy_cdp)
     app.router.add_route("*", "/{token}/l/{lease_id}/p/{env_id}/{rest:.*}", cdp_proxy.proxy_cdp)
     app.router.add_route("*", "/{token}/p/{env_id}", cdp_proxy.proxy_cdp)

@@ -107,7 +107,7 @@ class NativeCDPSession:
             return not closed
         return self._reader_task is not None and not self._reader_task.done()
 
-    async def connect(self, timeout: float = 15.0) -> None:
+    async def connect(self, timeout: float = 15.0, *, target_id: str | None = None) -> None:
         if websockets is None:
             raise const.HarnessError("Python 'websockets' package is required.", error_code="DEPENDENCY_MISSING")
         ssl_ctx = ssl.create_default_context() if self.ws_url.startswith("wss://") else None
@@ -196,7 +196,7 @@ class NativeCDPSession:
             raise ConnectionError(f"CDP WebSocket connect failed: {msg}") from None
 
         self._reader_task = asyncio.create_task(self._reader_loop())
-        await self._bootstrap_targets()
+        await self._bootstrap_targets(target_id=target_id)
 
     async def close(self) -> None:
         ws = self._ws
@@ -446,7 +446,7 @@ class NativeCDPSession:
         res = resp.get("result")
         return res if isinstance(res, dict) else {}
 
-    async def _bootstrap_targets(self) -> None:
+    async def _bootstrap_targets(self, *, target_id: str | None = None) -> None:
         if self.mode == "exclusive":
             try:
                 await self.send("Target.setDiscoverTargets", {"discover": True}, timeout=5.0)
@@ -470,6 +470,11 @@ class NativeCDPSession:
                     tid = str(t["targetId"])
                     self.known_pages[tid] = t
                     pages.append(t)
+        if target_id is not None:
+            if target_id not in self.known_pages:
+                raise const.HarnessError("Requested target is not a page in this workspace.", "BAD_REQUEST", 400)
+            await self.attach_page(target_id)
+            return
         if not pages:
             if self.mode == "exclusive":
                 created = await self.send("Target.createTarget", {"url": "about:blank"}, timeout=8.0)

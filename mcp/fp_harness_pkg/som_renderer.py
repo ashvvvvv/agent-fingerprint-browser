@@ -54,6 +54,8 @@ def render_out_of_band_som_png(
 ) -> tuple[bytes, int, int]:
     """Composite Set-of-Marks `[N]` strictly on local decoded PNG pixels (ZERO DOM injection!)."""
     with Image.open(io.BytesIO(raw_png)) as src_im:
+        if not annotate and (not max_dim or max(src_im.size) <= max_dim):
+            return raw_png, *src_im.size
         base = src_im.convert("RGBA")
 
     raw_w, raw_h = base.size
@@ -147,5 +149,6 @@ def render_out_of_band_som_png(
         out_img = out_img.resize((sent_w, sent_h), resample=resample)
 
     buf = io.BytesIO()
-    out_img.save(buf, format="PNG", optimize=True)
+    # PNG stays lossless; level 3 avoids expensive compression on each observation.
+    out_img.save(buf, format="PNG", compress_level=3)
     return buf.getvalue(), sent_w, sent_h
