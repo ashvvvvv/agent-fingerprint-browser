@@ -16,11 +16,10 @@ if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
 from test_security_and_concurrency import _async_test  # noqa: E402
-from fp_harness_pkg.constants import GatewayEndpointConfig, HarnessError, LeaseRecord  # noqa: E402
+from fp_harness_pkg import constants as const  # noqa: E402
 from fp_harness_pkg import lease_mixin  # noqa: E402
 from fp_harness_pkg import harness as harness_module  # noqa: E402
 from fp_harness_pkg.lease_mixin import HarnessLeaseMixin  # noqa: E402
-from fp_harness_pkg.harness import BrowserHarnessCore  # noqa: E402
 
 
 class _FakeHTTP:
@@ -31,7 +30,7 @@ class _FakeHTTP:
     async def request_json(self, method: str, url: str, **kwargs):
         self.calls.append({"method": method, "url": url, **kwargs})
         if self.fail:
-            raise HarnessError("simulated gateway timeout", "GATEWAY_UNREACHABLE", 503)
+            raise const.HarnessError("simulated gateway timeout", "GATEWAY_UNREACHABLE", 503)
         return 200, {"ok": True}
 
 
@@ -49,11 +48,11 @@ class _FakeSession:
 class _Harness(HarnessLeaseMixin):
     def __init__(self) -> None:
         self._env_op_locks: dict[str, asyncio.Lock] = {}
-        self._leases: dict[tuple[str, str], LeaseRecord] = {}
+        self._leases: dict[tuple[str, str], const.LeaseRecord] = {}
         self._sessions: dict[str, _FakeSession] = {}
-        self._readonly_leases: dict[str, LeaseRecord] = {}
+        self._readonly_leases: dict[str, const.LeaseRecord] = {}
         self._http = _FakeHTTP()
-        self._gw = GatewayEndpointConfig(
+        self._gw = const.GatewayEndpointConfig(
             http_base="https://gateway.example/token",
             ws_base="wss://gateway.example/token",
             origin_http="https://gateway.example",
@@ -61,14 +60,14 @@ class _Harness(HarnessLeaseMixin):
             token="token",
         )
 
-    def _get_gw(self) -> GatewayEndpointConfig:
+    def _get_gw(self) -> const.GatewayEndpointConfig:
         return self._gw
 
 
 @_async_test
 async def test_release_timeout_preserves_lease_for_retry() -> None:
     harness = _Harness()
-    lease = LeaseRecord(
+    lease = const.LeaseRecord(
         env_id="env-03",
         mode="exclusive",
         lease_id="ls_0123456789abcdef",
@@ -83,7 +82,7 @@ async def test_release_timeout_preserves_lease_for_retry() -> None:
     harness._leases[("env-03", "exclusive")] = lease
     harness._sessions["env-03"] = session
 
-    with pytest.raises(HarnessError, match="simulated gateway timeout"):
+    with pytest.raises(const.HarnessError, match="simulated gateway timeout"):
         await harness.release_env("env-03")
 
     assert harness._leases[("env-03", "exclusive")] is lease
@@ -102,7 +101,7 @@ async def test_release_timeout_preserves_lease_for_retry() -> None:
 @_async_test
 async def test_cdp_bootstrap_failure_closes_partial_session() -> None:
     harness = _Harness()
-    lease = LeaseRecord(
+    lease = const.LeaseRecord(
         env_id="env-03",
         mode="exclusive",
         lease_id="ls_0123456789abcdef",
@@ -138,7 +137,8 @@ async def test_cdp_bootstrap_failure_closes_partial_session() -> None:
 
 @_async_test
 async def test_action_timeout_reports_uncertain_step_and_requires_observe() -> None:
-    core = BrowserHarnessCore()
+    # Facade reload tests recreate classes after collection; use live modules.
+    core = harness_module.BrowserHarnessCore()
     cdp = type("FakeCDP", (), {})()
     cdp.active_session_id = "session-1"
     cdp.active_target_id = "target-1"
@@ -161,7 +161,7 @@ async def test_action_timeout_reports_uncertain_step_and_requires_observe() -> N
         "dispatch_mouse_click_sequence",
         new=AsyncMock(side_effect=TimeoutError("simulated reply timeout")),
     ):
-        with pytest.raises(HarnessError) as exc_info:
+        with pytest.raises(const.HarnessError) as exc_info:
             await core.act("env-03", [{"type": "click", "x": 12, "y": 34}], observe_after="none")
 
     assert exc_info.value.error_code == "ACTION_OUTCOME_UNKNOWN"
