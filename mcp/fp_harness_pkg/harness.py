@@ -675,6 +675,34 @@ class BrowserHarnessCore(vision_mixin.HarnessVisionMixin, lease_mixin.HarnessLea
         step_results: list[dict[str, Any]] = []
         stopped_at_step: int | None = None
         stopped_reason: str | None = None
+        current_step_index: int | None = None
+        current_action_kind: str | None = None
+
+        def uncertain_action_error(cause: BaseException) -> const.HarnessError:
+            failed_at = current_step_index if current_step_index is not None else -1
+            action_name = current_action_kind or "session_setup"
+            action_completed = any(item.get("step") == current_step_index for item in step_results)
+            return const.HarnessError(
+                f"Action batch did not complete at step {failed_at} ({action_name}); "
+                "the browser may have applied the action before the connection failed. "
+                "Call fp_observe to inspect the current page before retrying.",
+                error_code="ACTION_OUTCOME_UNKNOWN",
+                status=503,
+                details={
+                    "failed_step": current_step_index,
+                    "action_type": current_action_kind,
+                    "failed_phase": "post_action_sync" if action_completed else "action_execution",
+                    "action_completed": action_completed,
+                    "completed_steps": len(step_results),
+                    "completed_step_indices": [int(item["step"]) for item in step_results if "step" in item],
+                    "completed_action_types": [str(item.get("type") or "") for item in step_results],
+                    "total_steps": len(actions),
+                    "recovery": "observe_before_retry",
+                    "original_error_code": getattr(cause, "error_code", None),
+                    "original_status": getattr(cause, "status", None),
+                    "cause": cfg.redact_secrets(str(cause)[:240], self._gw),
+                },
+            )
 
         async with self._op_lock_for(clean_eid):
             cdp: cdp_session.NativeCDPSession | None = None
@@ -689,6 +717,8 @@ class BrowserHarnessCore(vision_mixin.HarnessVisionMixin, lease_mixin.HarnessLea
                     kind = str(step.get("type") or step.get("action") or "").strip().lower()
                     if not kind:
                         raise const.HarnessError(f"Action at index {idx} missing 'type'.", "BAD_REQUEST", 400)
+                    current_step_index = idx
+                    current_action_kind = kind
 
                     pre_tid = cdp.active_target_id
                     pre_url = self._url_without_hash(cdp.active_url)
@@ -956,6 +986,9 @@ class BrowserHarnessCore(vision_mixin.HarnessVisionMixin, lease_mixin.HarnessLea
                             stopped_reason = "navigation_or_popup"
                             break
 
+                    current_step_index = None
+                    current_action_kind = None
+
                 summary_obj: dict[str, Any] = {
                     "executed_steps": len(step_results),
                     "total_steps": len(actions),
@@ -984,21 +1017,26 @@ class BrowserHarnessCore(vision_mixin.HarnessVisionMixin, lease_mixin.HarnessLea
             except const.HarnessError as he:
                 if he.error_code == "ENV_HANDOFF_PENDING":
                     broken = self._sessions.pop(clean_eid, None)
-                    if broken is not None:
-                        await broken.close()
+                    await self._close_session_quietly(broken)
                     rec = self._leases.get((clean_eid, "exclusive"))
                     if rec is not None:
                         rec.paused_by_handoff = True
                 elif he.error_code in ("LEASE_EXPIRED", "FORBIDDEN") or he.status == 403:
                     broken = self._sessions.pop(clean_eid, None)
-                    if broken is not None:
-                        await broken.close()
+                    await self._close_session_quietly(broken)
                     self._leases.pop((clean_eid, "exclusive"), None)
+                if current_step_index is not None and (he.status >= 500 or he.error_code in (
+                    "CDP_ERROR",
+                    "NAVIGATION_ERROR",
+                    "TRANSIENT_EXHAUSTED",
+                )):
+                    raise uncertain_action_error(he) from he
                 raise
-            except (ConnectionError, TimeoutError, asyncio.TimeoutError, OSError):
+            except (ConnectionError, TimeoutError, asyncio.TimeoutError, OSError) as exc:
                 broken = self._sessions.pop(clean_eid, None)
-                if broken is not None:
-                    await broken.close()
+                await self._close_session_quietly(broken)
+                if current_step_index is not None:
+                    raise uncertain_action_error(exc) from exc
                 raise
             finally:
                 if cdp is not None:

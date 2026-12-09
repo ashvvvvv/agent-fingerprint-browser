@@ -264,6 +264,8 @@ python -m venv $HOME\.fp-browser-venv
 | `fp_request_handoff` | 遇到登录失效或 2FA 时暂停自动化，红框提醒人工处理 |
 | `fp_release_env` | 结束任务并释放环境锁 |
 
+`fp_act` 遇到 CDP / 网络超时而无法确认当前动作是否已生效时，会返回 `ACTION_OUTCOME_UNKNOWN`，并提供失败步骤、已完成步骤数和 `observe_before_retry` 恢复提示。此时先调用 `fp_observe` 核对页面状态，再决定后续操作，避免盲目重放整批动作。
+
 网关地址读取优先级：`FP_BROWSER_CDP_URL` -> `BROWSER_CDP_URL` -> `~/.hermes/config.yaml` 里的 `browser.cdp_url`。配套的助手操作说明在 [`skills/remote-shared-browser/SKILL.md`](skills/remote-shared-browser/SKILL.md)，复制到对应客户端的技能目录即可。
 
 动态图像合成采用 2026-12-08 归档方案，支持不同区域尺寸。参数、坐标和限制见 [动态图像合成说明](docs/motion-compression.md)。

@@ -14,6 +14,15 @@ from . import constants as const
 
 
 class HarnessLeaseMixin:
+    async def _close_session_quietly(self, sess: cdp_session.NativeCDPSession | None) -> None:
+        if sess is None:
+            return
+        try:
+            await sess.close()
+        except Exception:
+            # Cleanup must not replace the operation error or block lease recovery.
+            pass
+
     def _get_gw(self) -> const.GatewayEndpointConfig:
         if self._gw is None:
             self._gw = cfg.load_gateway_config()
@@ -291,8 +300,7 @@ class HarnessLeaseMixin:
             if st == 423 and str(rdata.get("error_code") or "") == "ENV_HANDOFF_PENDING":
                 rec.paused_by_handoff = True
                 old_s = self._sessions.pop(env_id, None)
-                if old_s:
-                    await old_s.close()
+                await self._close_session_quietly(old_s)
                 raise const.HarnessError(
                     cfg.redact_secrets(
                         rdata.get("error") or f"Workspace '{env_id}' is currently paused for human handoff.",
@@ -303,8 +311,7 @@ class HarnessLeaseMixin:
                 )
             self._leases.pop((env_id, "exclusive"), None)
             old_s = self._sessions.pop(env_id, None)
-            if old_s:
-                await old_s.close()
+            await self._close_session_quietly(old_s)
 
         fresh_rec, _ = await self._claim_lease_record(env_id, mode="exclusive")
         return fresh_rec
@@ -328,7 +335,11 @@ class HarnessLeaseMixin:
         try:
             await cdp.connect(timeout=15.0)
         except BaseException:
-            await cdp.close()
+            try:
+                await cdp.close()
+            except BaseException:
+                # Preserve the connect failure, including cancellation.
+                pass
             raise
         return cdp
 
@@ -340,7 +351,7 @@ class HarnessLeaseMixin:
                 await sess.send("Browser.getVersion", timeout=2.5)
                 return sess, lease
             except const.HarnessError as he:
-                await sess.close()
+                await self._close_session_quietly(sess)
                 self._sessions.pop(env_id, None)
                 if he.error_code == "LEASE_EXPIRED":
                     self._leases.pop((env_id, "exclusive"), None)
@@ -356,10 +367,10 @@ class HarnessLeaseMixin:
                 elif he.status == 423 or he.error_code == "ENV_LOCKED":
                     raise
             except Exception:
-                await sess.close()
+                await self._close_session_quietly(sess)
                 self._sessions.pop(env_id, None)
         elif sess is not None:
-            await sess.close()
+            await self._close_session_quietly(sess)
             self._sessions.pop(env_id, None)
 
         try:
@@ -387,8 +398,7 @@ class HarnessLeaseMixin:
         gw = self._get_gw()
         async with self._op_lock_for(clean_eid):
             sess = self._sessions.pop(clean_eid, None)
-            if sess is not None:
-                await sess.close()
+            await self._close_session_quietly(sess)
             rec = self._leases.get((clean_eid, "exclusive"))
             if rec is None:
                 return {"ok": True, "env_id": clean_eid, "released": False, "note": "No active local lease held."}
@@ -424,8 +434,7 @@ class HarnessLeaseMixin:
 
         async with self._op_lock_for(clean_eid):
             sess = self._sessions.pop(clean_eid, None)
-            if sess is not None:
-                await sess.close()
+            await self._close_session_quietly(sess)
 
             rec = self._leases.get((clean_eid, "exclusive"))
             headers: dict[str, str] = {}

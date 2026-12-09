@@ -18,7 +18,9 @@ if str(TESTS_DIR) not in sys.path:
 from test_security_and_concurrency import _async_test  # noqa: E402
 from fp_harness_pkg.constants import GatewayEndpointConfig, HarnessError, LeaseRecord  # noqa: E402
 from fp_harness_pkg import lease_mixin  # noqa: E402
+from fp_harness_pkg import harness as harness_module  # noqa: E402
 from fp_harness_pkg.lease_mixin import HarnessLeaseMixin  # noqa: E402
+from fp_harness_pkg.harness import BrowserHarnessCore  # noqa: E402
 
 
 class _FakeHTTP:
@@ -36,9 +38,12 @@ class _FakeHTTP:
 class _FakeSession:
     def __init__(self) -> None:
         self.close_calls = 0
+        self.fail_close = False
 
     async def close(self) -> None:
         self.close_calls += 1
+        if self.fail_close:
+            raise RuntimeError("simulated close failure")
 
 
 class _Harness(HarnessLeaseMixin):
@@ -74,6 +79,7 @@ async def test_release_timeout_preserves_lease_for_retry() -> None:
         expires_mono=9999999999.0,
     )
     session = _FakeSession()
+    session.fail_close = True
     harness._leases[("env-03", "exclusive")] = lease
     harness._sessions["env-03"] = session
 
@@ -120,6 +126,7 @@ async def test_cdp_bootstrap_failure_closes_partial_session() -> None:
 
         async def close(self) -> None:
             self.closed = True
+            raise RuntimeError("simulated close failure")
 
     with patch.object(lease_mixin.cdp_session, "NativeCDPSession", _PartialCDP):
         with pytest.raises(TimeoutError, match="simulated CDP bootstrap timeout"):
@@ -127,3 +134,48 @@ async def test_cdp_bootstrap_failure_closes_partial_session() -> None:
 
     assert _PartialCDP.instance is not None
     assert _PartialCDP.instance.closed is True
+
+
+@_async_test
+async def test_action_timeout_reports_uncertain_step_and_requires_observe() -> None:
+    core = BrowserHarnessCore()
+    cdp = type("FakeCDP", (), {})()
+    cdp.active_session_id = "session-1"
+    cdp.active_target_id = "target-1"
+    cdp.active_url = "https://example.test/"
+    cdp.active_loader_id = "loader-1"
+    cdp.mouse_button_down = False
+    cdp.open_dialogs = []
+    cdp.known_pages = {"target-1": {"targetId": "target-1", "type": "page"}}
+
+    async def fail_close() -> None:
+        raise RuntimeError("simulated close failure")
+
+    cdp.close = fail_close
+    core._get_exclusive_session = AsyncMock(return_value=(cdp, None))
+    core._resolve_action_target = AsyncMock(return_value=(12, 34, None))
+    core._sessions["env-03"] = cdp
+
+    with patch.object(
+        harness_module.inp,
+        "dispatch_mouse_click_sequence",
+        new=AsyncMock(side_effect=TimeoutError("simulated reply timeout")),
+    ):
+        with pytest.raises(HarnessError) as exc_info:
+            await core.act("env-03", [{"type": "click", "x": 12, "y": 34}], observe_after="none")
+
+    assert exc_info.value.error_code == "ACTION_OUTCOME_UNKNOWN"
+    assert exc_info.value.details == {
+        "failed_step": 0,
+        "action_type": "click",
+        "failed_phase": "action_execution",
+        "action_completed": False,
+        "completed_steps": 0,
+        "completed_step_indices": [],
+        "completed_action_types": [],
+        "total_steps": 1,
+        "recovery": "observe_before_retry",
+        "original_error_code": None,
+        "original_status": None,
+        "cause": "simulated reply timeout",
+    }
