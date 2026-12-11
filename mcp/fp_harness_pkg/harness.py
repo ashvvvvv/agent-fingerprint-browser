@@ -24,7 +24,7 @@ from . import input_dispatch as inp
 from . import lease_mixin
 from . import observation as obs
 from . import som_renderer as som
-from . import slider, dragdrop
+from . import slider, dragdrop, dialogs
 
 
 _DRAG_ACTIONS = {"drag_slider": (slider.validate, slider.drag_slider), "drag_to": (dragdrop.validate, dragdrop.drag_to)}
@@ -274,6 +274,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     cdp, lease = action_session
                 else:
                     cdp, lease = await self._get_exclusive_session(env_id)
+                if getattr(cdp, "open_dialogs", None):
+                    return dialogs.receipt(cdp)
                 # A receipt gets its gate signals from a fresh page read and does
                 # not publish profile metadata. Authorization stays at the gateway.
                 async def load_profile_meta() -> dict[str, Any] | None:
@@ -681,6 +683,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             if isinstance(step, dict):
                 kind = str(step.get("type") or step.get("action") or "").strip().lower()
                 inp.validate_mouse_action(kind, step)
+                if kind == "dismiss_dialog":
+                    dialogs.validate(step)
                 if handler := _DRAG_ACTIONS.get(kind):
                     handler[0](step)
         expected = checkpoints.collect_checkpoints(actions)
@@ -749,6 +753,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         })
                         break
 
+                    if getattr(cdp, "open_dialogs", None) and kind != "dismiss_dialog":
+                        stopped_at_step, stopped_reason = idx, "js_dialog_opened"
+                        break
                     pre_tid = cdp.active_target_id
                     pre_url = self._url_without_hash(cdp.active_url)
                     pre_loader = cdp.active_loader_id
@@ -917,6 +924,10 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             pre_gate, pre_reason = "clear", ""
                         step_results.append({"step": idx, "type": "new_tab", "url": new_u})
 
+                    elif kind == "dismiss_dialog":
+                        await dialogs.dismiss(cdp, step)
+                        step_results.append({"step": idx, "type": kind, "dismissed": True})
+
                     elif kind == "wait":
                         ms = max(50, min(5000, int(step.get("ms") or 500)))
                         await asyncio.sleep(ms / 1000.0)
@@ -926,7 +937,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         raise const.HarnessError(
                             f"Unsupported action type '{kind}'. Supported: click, double_click, triple_click, right_click, middle_click, hover, "
                             "type, fill, press, scroll, drag_slider, drag_to, navigate, reload, back, forward, switch_tab, "
-                            "back_or_close_popup, new_tab, wait.",
+                            "back_or_close_popup, new_tab, dismiss_dialog, wait.",
                             "BAD_REQUEST",
                             400,
                         )

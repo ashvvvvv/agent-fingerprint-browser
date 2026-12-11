@@ -10,8 +10,11 @@
 | 横向、纵向和双轴滚动 | `scroll`，可指定像素增量和滚动区域 | 读取新位置或目标是否出现；页面可拦截、取整或平滑滚动 |
 | 拖动原生横向滑块 | `drag_slider` | 观察控件实际数值 |
 | 页面内卡片跨区域拖放 | `drag_to`，要求应用声明源和落点 | 必须提供 `expect`；失败不自动重放。尚不合成 HTML5 DataTransfer |
+| 网页 alert / confirm / prompt | 对话框出现时返回独立编号；`dismiss_dialog` 只关闭提示或取消，不确认提交 | 使用当前回执里的 `dialog_id`，关闭后重新观察 |
 | 系统菜单、桌面文件拖入、系统弹窗、任意画布手势 | 当前网页动作不覆盖 | 需要单独的桌面/应用接口，不能按“页面已完成”回执 |
 
 建议接下来优先补可复现的跨字符文本选择，以及网页原生拖放的专门测试。避免把原生拖放、应用指针拖放和系统拖放混成一个动作。网站的人机验证不由这些动作代劳。
 
 [鼠标动作测试页](../tests/fixtures/common_mouse_actions.html) · [卡片拖放测试页](../tests/fixtures/pointer_drag_board.html)
+
+对话框设计参考 [Playwright 的对话框指南](https://playwright.dev/docs/dialogs) 和 [Chrome 的 Page 协议](https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-handleJavaScriptDialog)。网页模态框打开时，不继续猜测后面的控件；使用当前编号处理并再次观察，避免把旧指令作用在新弹窗上。

@@ -7,6 +7,7 @@ import json
 import re
 import ssl
 import time
+import uuid
 from typing import Any
 
 try:
@@ -394,10 +395,13 @@ class NativeCDPSession:
             elif method == "Page.loadEventFired":
                 self.last_load_fired_mono = now
             elif method == "Page.javascriptDialogOpening":
-                self.open_dialogs.append({
+                self.open_dialogs[:] = [{
+                    "id": uuid.uuid4().hex[:12],
                     "type": str(params.get("type") or "alert"),
                     "message": str(params.get("message") or "")[:200],
-                })
+                }]
+            elif method == "Page.javascriptDialogClosed":
+                self.open_dialogs.clear()
 
     async def send(
         self,

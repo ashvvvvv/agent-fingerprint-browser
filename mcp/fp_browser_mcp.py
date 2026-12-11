@@ -215,6 +215,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                     "back_or_close_popup",
                                     "new_tab",
                                     "wait",
+                                    "dismiss_dialog",
                                 ],
                                 "description": "Action type to perform.",
                             },
@@ -300,6 +301,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             "delta_y": {
                                 "type": "integer", "minimum": -20000, "maximum": 20000,
                                 "description": "Explicit vertical wheel delta in CSS pixels. Positive is down.",
+                            },
+                            "dialog_id": {
+                                "type": "string", "pattern": "^[0-9a-f]{12}$",
+                                "description": "Required for dismiss_dialog: ID of the current observed webpage JavaScript dialog. Cancels confirmation/prompt; never accepts them.",
                             },
                             "expect": {
                                 "type": "object",
