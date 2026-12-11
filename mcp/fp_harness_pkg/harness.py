@@ -211,8 +211,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         if gate_status == "handoff_required":
             body_lines.append(
                 f"NOTICE: Passive compliance gate detected '{gate_reason}'. Do NOT click or attempt to solve/bypass "
-                f"verification challenges. Call fp_request_handoff(env_id='{lease.env_id}', reason='{gate_reason}') "
-                "to hand control to the human operator."
+                "verification challenges. Stop this workflow and notify the user in chat. "
+                f"If the user chooses to take over, call fp_request_handoff(env_id='{lease.env_id}', "
+                f"reason='{gate_reason}') before they interact with the workspace."
             )
         if cdp.open_dialogs:
             for dg in cdp.open_dialogs[-2:]:
@@ -520,7 +521,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             ):
                 raise const.HarnessError(
                     "Compliance gate blocked automated interaction with a human verification widget. "
-                    "Call fp_request_handoff to delegate verification to the human operator.",
+                    "Stop and tell the user in chat. Offer a manual handoff; do not retry the widget.",
                     error_code="COMPLIANCE_GATE_BLOCKED",
                     status=400,
                 )

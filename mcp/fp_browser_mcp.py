@@ -175,7 +175,8 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "micro-settle waiting, popup tab session following, and navigation circuit breaking. "
             "Target elements via Tier 1 ref='@eN', Tier 2 mark=N, or Tier 3 explicit (x, y) with "
             "required coord_space ('norm_1000' | 'image_px' | 'viewport_css'). Never use this tool "
-            "to interact with human verification challenges; call fp_request_handoff instead."
+            "to interact with human verification challenges. Stop this workflow and notify the user in chat; "
+            "only call fp_request_handoff if the user chooses manual control."
         ),
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
         "inputSchema": {
@@ -326,7 +327,8 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "description": (
             "Pause automated operations on env_id and request human assistance on the shared remote "
             "desktop (e.g. for login expiry, 2FA, human verification, or high-impact confirmation). "
-            "Queues a quiet dashboard notification and returns a handoff sequence without focusing a window. "
+            "Tell the user in chat first. Call this only when the user explicitly chooses to take over, "
+            "before they open the workspace to use it. It locks automated access without opening a window. "
             "Use fp_wait_handoff to wait later without creating another request."
         ),
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
@@ -533,6 +535,7 @@ class DualFramingStdioServer:
                     f"[HANDOFF_REQUESTED: env={env_id} ({prof.get('name', env_id)}) | "
                     f"seq={h_obj.get('seq', 0)} | status={res.get('wait_resume', {}).get('state', 'pending')} | "
                     f"reason={h_obj.get('reason', args.get('reason'))} | "
+                    f"notice={h_obj.get('notice_channel', 'console')} | "
                     f"queue_pos={res.get('queue_position', 1)} | "
                     f"focused={res.get('focused', False)}]\n"
                     + json.dumps(res, ensure_ascii=False, indent=2)

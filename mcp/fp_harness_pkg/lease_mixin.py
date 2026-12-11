@@ -263,7 +263,7 @@ class HarnessLeaseMixin:
                     if h_st == "pending":
                         raise const.HarnessError(
                             f"Workspace '{env_id}' is still awaiting human completion on the remote desktop. "
-                            "Ask the user to finish and click '完成接管', or use wait_for_resume.",
+                            "Notify the user in chat. After they finish and click '完成接管', observe the page again.",
                             error_code="ENV_HANDOFF_PENDING",
                             status=423,
                         )
@@ -426,6 +426,7 @@ class HarnessLeaseMixin:
                 "reason": r_key,
                 "lease_action": "pause",
                 "focus": False,
+                "notice_channel": "chat",
                 "owner": rec.owner if rec else self.default_owner,
             }
             if message:

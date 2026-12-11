@@ -44,9 +44,15 @@ async def test_mcp_waits_for_existing_occurrence_and_operator_resumes():
                     requested = await rpc("fp_request_handoff", reason="manual_assist")
                     assert not requested["isError"]
                     summary, body = requested["content"][0]["text"].split("\n", 1)
-                    assert "focused=False" in summary
+                    assert "focused=False" in summary and "notice=chat" in summary
                     occurrence = json.loads(body)["handoff"]
                     seq = occurrence["seq"]
+                    async with admin.get(f"{env.mgr_base}/api/handoffs") as resp:
+                        assert (await resp.json())["total"] == 0
+                    # Hiding proactive UI notices must not unfreeze the workspace.
+                    async with admin.get(f"{base}/p/env-01/json/version") as resp:
+                        assert resp.status == 423
+                        assert (await resp.json())["error_code"] == "ENV_HANDOFF_PENDING"
 
                     # Waiting again must not create another occurrence or expose a page snapshot.
                     pending = await check(seq)
@@ -61,6 +67,8 @@ async def test_mcp_waits_for_existing_occurrence_and_operator_resumes():
 
                     replacement = (await post("handoff", {"reason": "manual_assist"}))["handoff"]
                     assert replacement["seq"] > seq
+                    async with admin.get(f"{env.mgr_base}/api/handoffs") as resp:
+                        assert (await resp.json())["total"] == 1
                     stale = await check(seq)
                     assert stale["state"] == "stale" and not stale["resolved"]
                     assert stale["current_seq"] == replacement["seq"]

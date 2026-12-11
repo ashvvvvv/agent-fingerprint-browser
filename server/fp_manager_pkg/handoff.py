@@ -60,6 +60,7 @@ class HandoffMixin:
         reason_label = cfg.HANDOFF_REASON_LABELS.get(reason, "人工协助")
         message = str(payload.get("message") or f"请人工处理：{reason_label}").strip()[:80]
         lease_action = str(payload.get("lease_action") or "pause").strip().lower()
+        notice_channel = "chat" if payload.get("notice_channel") == "chat" else "console"
         req_lid = (req_lease_id or payload.get("lease_id") or "").strip()
 
         async with self.state_lock:
@@ -110,8 +111,11 @@ class HandoffMixin:
             reuse_occurrence = cur_h.get("state") == "pending" and cur_h.get("reason") == reason
             new_seq = int(cur_h.get("seq", 0)) + (0 if reuse_occurrence else 1)
             handoff_id = (cur_h.get("handoff_id") if reuse_occurrence else None) or secrets.token_urlsafe(16)
+            if reuse_occurrence:
+                notice_channel = cur_h.get("notice_channel", "console")
             h_state = {
                 "state": "pending",
+                "notice_channel": notice_channel,
                 "seq": new_seq,
                 "handoff_id": handoff_id,
                 "reason": reason,
@@ -262,7 +266,9 @@ class HandoffMixin:
             items = []
             for eid in self.handoff_queue:
                 h = self.handoffs.get(eid) or {}
-                if h.get("state") == "pending":
+                # This is the proactive inbox, not the workspace's actual state.
+                # Chat-first handoffs still appear on the workspace row and stay locked.
+                if h.get("state") == "pending" and h.get("notice_channel") != "chat":
                     items.append({
                         "env_id": eid,
                         "handoff_id": h.get("handoff_id"),

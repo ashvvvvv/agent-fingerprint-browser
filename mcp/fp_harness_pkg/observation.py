@@ -501,7 +501,10 @@ def build_action_receipt(cdp: cdp_session.NativeCDPSession, ax_texts: list[str],
     label = f"{gate} (reason={reason})" if reason else gate
     status = f"[COMPLIANCE_GATE: {label}]"
     if gate == "handoff_required":
-        status += "\nHuman handoff required; stop and call fp_request_handoff."
+        status += (
+            "\nHuman handoff required; stop and notify the user in chat. "
+            "Only call fp_request_handoff if they choose to take over."
+        )
     elif cdp.open_dialogs:
         status += "\nA dialog is open; observe before continuing."
     return status, None, {
