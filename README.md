@@ -266,6 +266,8 @@ python -m venv $HOME\.fp-browser-venv
 
 如果已有下一步需要的引用或坐标，可在一个 `fp_act` 批次里填写、点击和核对结果。给动作加 `expect` 可断言执行后页面的 `origin`（精确匹配）、`title_contains` 或 `accessible_text_contains`。不匹配、出现对话框或检查时页面切换都会停止后续步骤；已完成的动作不回滚也不自动重放。检查只读取当前页面的无障碍信息，不注入脚本。末步检查并行读取标签页状态和无障碍树；若目标、文档或网址变了，不混用两次读取的数据。对普通文本框，`text_mode: "insert"` 可以一次插入可打印文本；依赖逐键事件或快捷键的控件继续使用默认行为。普通文本框已有新鲜的 `ref` 时，可同时传 `focus_mode: "element"`：客户端直接聚焦，并确认该元素确实获得焦点后才输入，不会补做一次鼠标点击。只支持顶层页面可编辑的文本框；焦点被页面抢走时停止，不把内容写进别的字段。需要先点开或依赖鼠标事件的控件继续用默认 `pointer`。
 
+普通 HTML 横向范围滑块可用 `drag_slider`，例如 `{"type":"drag_slider","ref":"@e4","from_percent":20,"to_percent":75}`。百分比是滑轨从左到右的位置，不是精确值；需要核对实际结果时回读页面或加 `expect`。要求滑块完整可见、能通过命中检查；不做任意坐标拖拽、跨控件拖放或验证码操作。
+
 网关地址读取优先级：`FP_BROWSER_CDP_URL` -> `BROWSER_CDP_URL` -> `~/.hermes/config.yaml` 里的 `browser.cdp_url`。配套的助手操作说明在 [`skills/remote-shared-browser/SKILL.md`](skills/remote-shared-browser/SKILL.md)，复制到对应客户端的技能目录即可。
 
 MCP 客户端默认直连网关。如果运行 MCP 的主机要通过系统代理访问网关，设置 `FP_BROWSER_PROXY_MODE=env`（HTTP 和 WebSocket 均读取各自标准代理环境变量及 `NO_PROXY`，详见客户端库支持的代理类型）。这只影响 MCP 到网关的流量，不改变被控浏览器访问网站的网络配置。`FP_BROWSER_PROXY_MODE=direct` 明确关闭 MCP 代理。两种模式都不会跟随网关重定向；请配置最终 HTTPS 网关地址。

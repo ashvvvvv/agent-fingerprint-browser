@@ -203,6 +203,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                     "fill",
                                     "press",
                                     "scroll",
+                                    "drag_slider",
                                     "navigate",
                                     "reload",
                                     "back",
@@ -234,6 +235,14 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                 "type": "string",
                                 "enum": ["norm_1000", "image_px", "viewport_css"],
                                 "description": "Required coordinate space whenever x and y are used ('norm_1000' for 0..1000 normalized, 'image_px' for screenshot pixels, 'viewport_css' for CSS viewport pixels).",
+                            },
+                            "from_percent": {
+                                "type": "number", "minimum": 0, "maximum": 100,
+                                "description": "For drag_slider only: starting point along a visible horizontal native HTML range input, from left to right. Requires a fresh ref.",
+                            },
+                            "to_percent": {
+                                "type": "number", "minimum": 0, "maximum": 100,
+                                "description": "For drag_slider only: ending point on the same native range input. Track position, not an exact value. Not for CAPTCHA, canvas widgets, or arbitrary pointers.",
                             },
                             "text": {
                                 "type": "string",
