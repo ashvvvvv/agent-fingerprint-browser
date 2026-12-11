@@ -673,6 +673,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         *,
         observe_after: str = "compact",
         max_retries: int = 3,
+        include_timing: bool = False,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         clean_eid = cfg._validate_env_id(env_id, allow_auto=False)
         if not isinstance(actions, list) or not actions:
@@ -686,11 +687,28 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         stopped_at_step: int | None = None
         stopped_reason: str | None = None
 
+        clock = time.perf_counter_ns
+        call_start = clock() if include_timing else 0
+        settle_ns = 0
+
         async with self._op_lock_for(clean_eid):
+            session_start = clock() if include_timing else 0
             try:
                 cdp, _ = await self._get_exclusive_session(clean_eid)
                 if not cdp.active_session_id or not cdp.active_target_id:
                     await cdp.ensure_active_page()
+
+                execution_start = clock() if include_timing else 0
+
+                async def timed_settle(**kwargs: int) -> bool:
+                    nonlocal settle_ns
+                    if not include_timing:
+                        return await cdp.micro_settle(**kwargs)
+                    started = clock()
+                    try:
+                        return await cdp.micro_settle(**kwargs)
+                    finally:
+                        settle_ns += clock() - started
 
                 cur_url_key = self._url_without_hash(cdp.active_url)
                 if cdp._last_compliance_url and cur_url_key and cur_url_key != cdp._last_compliance_url:
@@ -750,7 +768,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             click_count=2 if kind == "double_click" else 1,
                             hover_only=(kind == "hover"),
                         )
-                        await cdp.micro_settle(
+                        await timed_settle(
                             base_wait_ms=80 if kind == "hover" else 160,
                             max_settle_ms=int(step.get("max_settle_ms") or 2500),
                         )
@@ -772,9 +790,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         if step.get("press_enter") or step.get("submit"):
                             await asyncio.sleep(0.03)
                             await inp.dispatch_key_chord(cdp, "Enter")
-                            await cdp.micro_settle(base_wait_ms=160, max_settle_ms=2500)
+                            await timed_settle(base_wait_ms=160, max_settle_ms=2500)
                         else:
-                            await cdp.micro_settle(base_wait_ms=80, max_settle_ms=1500)
+                            await timed_settle(base_wait_ms=80, max_settle_ms=1500)
                         step_results.append({
                             "step": idx,
                             "type": kind,
@@ -787,7 +805,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         if not key_name:
                             raise const.HarnessError("press action requires 'key' (e.g. 'Enter', 'Tab', 'Escape').", "BAD_REQUEST", 400)
                         await inp.dispatch_key_chord(cdp, key_name)
-                        await cdp.micro_settle(
+                        await timed_settle(
                             base_wait_ms=150 if key_name.lower() in ("enter", "return") else 80,
                             max_settle_ms=2500,
                         )
@@ -821,12 +839,12 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                                 session_id=cdp.active_session_id,
                             )
                             await asyncio.sleep(0.025)
-                        await cdp.micro_settle(base_wait_ms=100, max_settle_ms=1500)
+                        await timed_settle(base_wait_ms=100, max_settle_ms=1500)
                         step_results.append({"step": idx, "type": "scroll", "delta_x": dx, "delta_y": dy})
 
                     elif kind == "reload":
                         await cdp.send("Page.reload", session_id=cdp.active_session_id, timeout=12.0)
-                        await cdp.micro_settle(base_wait_ms=220, max_settle_ms=2500)
+                        await timed_settle(base_wait_ms=220, max_settle_ms=2500)
                         cdp.clear_compliance_state()
                         pre_gate, pre_reason = "clear", ""
                         step_results.append({"step": idx, "type": "reload"})
@@ -843,7 +861,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                                 session_id=cdp.active_session_id,
                                 timeout=10.0,
                             )
-                            await cdp.micro_settle(base_wait_ms=200, max_settle_ms=2500)
+                            await timed_settle(base_wait_ms=200, max_settle_ms=2500)
                             cdp.clear_compliance_state()
                             pre_gate, pre_reason = "clear", ""
                             step_results.append({"step": idx, "type": kind, "moved": True})
@@ -892,7 +910,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                                     {"entryId": int(entries[cur_i - 1]["id"])},
                                     session_id=cdp.active_session_id,
                                 )
-                                await cdp.micro_settle(base_wait_ms=180, max_settle_ms=2500)
+                                await timed_settle(base_wait_ms=180, max_settle_ms=2500)
                                 cdp.clear_compliance_state()
                                 pre_gate, pre_reason = "clear", ""
                                 step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": True})
@@ -910,7 +928,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             cdp.agent_opened_targets.add(ntid)
                             cdp.known_pages[ntid] = {"targetId": ntid, "type": "page", "url": new_u, "title": ""}
                             await cdp.attach_page(ntid, auto_followed_from_idx=prev_idx)
-                            await cdp.micro_settle(base_wait_ms=220, max_settle_ms=2500)
+                            await timed_settle(base_wait_ms=220, max_settle_ms=2500)
                             pre_gate, pre_reason = "clear", ""
                         step_results.append({"step": idx, "type": "new_tab", "url": new_u})
 
@@ -965,14 +983,26 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     summary_line += f" | stopped_at_step={stopped_at_step} reason={stopped_reason}"
                 summary_line += f" | steps={json.dumps(step_results, ensure_ascii=False)}]"
 
+                observation_start = clock() if include_timing else 0
+                obs_text, obs_img, obs_meta = "", None, {}
+                if obs_mode != "none":
+                    obs_text, obs_img, obs_meta = await self._observe_unlocked(
+                        clean_eid, mode=obs_mode, max_retries=max_retries
+                    )
+                if include_timing:
+                    end = clock()
+                    timing = {
+                        "queue_ms": round((session_start - call_start) / 1e6, 3),
+                        "session_ms": round((execution_start - session_start) / 1e6, 3),
+                        "execution_ms": round((observation_start - execution_start) / 1e6, 3),
+                        "settle_ms": round(settle_ns / 1e6, 3),
+                        "observation_ms": round((end - observation_start) / 1e6, 3) if obs_mode != "none" else 0.0,
+                        "total_ms": round((end - call_start) / 1e6, 3),
+                    }
+                    summary_obj["timing"] = timing
+                    summary_line += f"\n[TIMING: {json.dumps(timing, separators=(',', ':'))}]"
                 if obs_mode == "none":
                     return summary_line, None, summary_obj
-
-                obs_text, obs_img, obs_meta = await self._observe_unlocked(
-                    clean_eid,
-                    mode=obs_mode,
-                    max_retries=max_retries,
-                )
                 obs_meta["batch"] = summary_obj
                 return f"{obs_text}\n{summary_line}", obs_img, obs_meta
 

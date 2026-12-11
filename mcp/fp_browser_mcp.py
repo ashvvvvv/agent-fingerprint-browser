@@ -275,6 +275,11 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                         "required": ["type"],
                     },
                 },
+                "include_timing": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Include numeric batch phase timings; settle is a subset of execution.",
+                },
                 "observe_after": {
                     "type": "string",
                     "enum": ["compact", "som", "raw", "none"],
@@ -470,6 +475,7 @@ class DualFramingStdioServer:
                     env_id,
                     actions,
                     observe_after=str(args.get("observe_after") or "compact"),
+                    include_timing=args.get("include_timing") is True,
                 )
                 return {
                     "content": self._build_content_blocks(text, img),
