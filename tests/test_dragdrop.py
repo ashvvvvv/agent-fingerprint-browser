@@ -77,3 +77,24 @@ def test_drag_requires_postcondition_no_earlier_input():
     with pytest.raises(const.HarnessError):
         asyncio.run(core.act("env-01", [{"type":"click"}, {k:v for k,v in STEP.items() if k != "expect"}]))
     core._get_exclusive_session.assert_not_awaited()
+
+
+def test_pacing_is_bounded_and_does_not_change_path_or_button_sequence(monkeypatch):
+    page, events = setup_page()
+    samples = iter((0.008, 0.020))
+    paused = []
+
+    def pick(low, high):
+        assert (low, high) == (0.008, 0.020)
+        return next(samples)
+
+    async def sleep(value):
+        paused.append((value, events[-1]["type"], events[-1]["buttons"]))
+
+    monkeypatch.setattr(dragdrop.random, "uniform", pick)
+    monkeypatch.setattr(dragdrop.asyncio, "sleep", sleep)
+    asyncio.run(dragdrop.drag_to(page, STEP))
+    assert paused == [(0.008, "mousePressed", 1), (0.020, "mouseMoved", 1)]
+    assert [(e["x"], e["y"]) for e in events] == [
+        (120, 360), (120, 360), (280, 210), (440, 60), (440, 60),
+    ]
