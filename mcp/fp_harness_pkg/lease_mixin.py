@@ -425,7 +425,7 @@ class HarnessLeaseMixin:
             payload: dict[str, Any] = {
                 "reason": r_key,
                 "lease_action": "pause",
-                "focus": True,
+                "focus": False,
                 "owner": rec.owner if rec else self.default_owner,
             }
             if message:
@@ -466,6 +466,9 @@ class HarnessLeaseMixin:
                 )
                 if wst >= 400:
                     self._raise_gateway_http_error(wst, wdata, clean_eid)
+                if wdata.get("stale"):
+                    out["wait_resume"] = cfg.sanitize_public_dict(wdata, gw)
+                    break
                 if wdata.get("resolved"):
                     resolved = True
                     if rec:

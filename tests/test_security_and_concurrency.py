@@ -4029,6 +4029,47 @@ async def test_v210_p0_1_path_traversal_catchall_newline_and_removed_routes() ->
 
 
 @_async_test
+async def test_quiet_handoffs_keep_queue_and_require_current_dashboard_occurrence() -> None:
+    async with ClusterTestEnv() as env:
+        jar = aiohttp.CookieJar(unsafe=True)
+        async with aiohttp.ClientSession(cookie_jar=jar) as admin:
+            headers = {"X-CSRF-Token": await env.admin_login(admin)}
+
+            async def post(eid, action, payload):
+                async with admin.post(f"{env.mgr_base}/api/profiles/{eid}/{action}",
+                                      json=payload, headers=headers) as res:
+                    return res.status, await res.json()
+
+            with mock.patch.object(env.mgr, "focus_profile_window", return_value=True) as focus:
+                _, first = await post("env-01", "handoff", {"reason": "manual_assist", "focus": True})
+                _, second = await post("env-02", "handoff", {"reason": "captcha_challenge", "focus": True})
+                assert (first["queue_position"], second["queue_position"]) == (1, 2)
+                assert first["focused"] is False and second["focused"] is False
+
+                key = first["handoff"]["handoff_id"]
+                status, done = await post("env-01", "resume", {"handoff_id": key})
+                assert status == 200 and done["next_handoff_env_id"] == "env-02"
+                assert done["next_handoff_focused"] is False
+                async with admin.get(f"{env.mgr_base}/api/handoffs") as resp:
+                    pending = (await resp.json())["items"]
+                    assert [row["env_id"] for row in pending] == ["env-02"]
+                focus.assert_not_called()
+
+                _, next_one = await post("env-01", "handoff", {"reason": "manual_assist"})
+                assert next_one["handoff"]["handoff_id"] != key
+                status, stale = await post("env-01", "resume", {"handoff_id": key})
+                assert status == 409 and stale["error_code"] == "STALE_HANDOFF"
+                assert "env-01" in env.mgr.handoff_queue
+                old_wait = await env.mgr.agent_wait_resume("env-01", seq=first["handoff"]["seq"], timeout_sec=0.1)
+                assert old_wait["stale"] is True and old_wait["resolved"] is False
+
+
+                status, clicked = await post("env-02", "focus", {})
+                assert status == 200 and clicked["ok"] is True
+                focus.assert_awaited_once_with("env-02")
+
+
+@_async_test
 async def test_v210_p0_2_gateway_resume_removed_and_focus_lease_guard() -> None:
     """P0-2 & Focus Guard: gateway rejects /resume while Admin console /api/profiles/<id>/resume works; /focus enforces lease/readonly/busy_implicit."""
     async with ClusterTestEnv() as env:
@@ -4046,13 +4087,33 @@ async def test_v210_p0_2_gateway_resume_removed_and_focus_lease_guard() -> None:
                 assert r_cl.status == 200
                 lid_a = (await r_cl.json())["lease_id"]
 
-            # 1) P0-2: Put env-01 into handoff_pending; gateway & /api/agent/ MUST reject /resume (404)
-            async with client.post(
-                f"{env.gw_cdp_base}/profiles/env-01/handoff",
-                json={"reason": "2fa_required", "message": "Need OTP"},
-                headers={"X-Lease-Id": lid_a},
-            ) as r_ho:
-                assert r_ho.status == 200
+            # Old clients requesting focus are still quiet; the inbox is admin-only.
+            with mock.patch.object(env.mgr, "focus_profile_window") as focus:
+                async with client.post(
+                    f"{env.gw_cdp_base}/profiles/env-01/handoff",
+                    json={"reason": "2fa_required", "message": "Need OTP", "focus": True},
+                    headers={"X-Lease-Id": lid_a},
+                ) as r_ho:
+                    assert r_ho.status == 200
+                    first = await r_ho.json()
+                    assert first["focused"] is False
+                    occurrence = first["handoff"]["handoff_id"]
+                focus.assert_not_called()
+
+            async with client.get(f"{env.mgr_base}/api/handoffs") as r_unauth:
+                assert r_unauth.status == 401
+            async with admin.get(f"{env.mgr_base}/api/handoffs") as r_inbox:
+                assert r_inbox.status == 200
+                inbox = await r_inbox.json()
+                assert inbox["total"] == 1
+                assert inbox["items"][0]["handoff_id"] == occurrence
+                assert "message" not in inbox["items"][0]
+            async with admin.post(
+                f"{env.mgr_base}/api/profiles/env-01/resume",
+                json={"handoff_id": "obsolete"}, headers=adm_hdr,
+            ) as stale:
+                assert stale.status == 409
+                assert (await stale.json())["error_code"] == "STALE_HANDOFF"
 
             assert "resume" not in env.gateway_app_mod.ALLOWED_PROFILE_ACTIONS
             async with client.get(f"{env.gw_cdp_base}/profiles/env-01") as r_det:
@@ -4087,7 +4148,7 @@ async def test_v210_p0_2_gateway_resume_removed_and_focus_lease_guard() -> None:
             # Admin Web Console /api/profiles/env-01/resume MUST still succeed and clear handoff
             async with admin.post(
                 f"{env.mgr_base}/api/profiles/env-01/resume",
-                json={},
+                json={"handoff_id": occurrence},
                 headers=adm_hdr,
             ) as r_adm_res:
                 assert r_adm_res.status == 200
@@ -5384,14 +5445,21 @@ async def test_v210_container_fp_decor_fp_sso_compose_and_dockerfiles() -> None:
         return [], [], []
 
     with mock.patch.object(decor_mod.signal, "signal", side_effect=_capture_signal), mock.patch.object(
-        decor_mod, "fetch_manager_snapshot", return_value=(sample_profs, None, True)
+        decor_mod, "fetch_manager_snapshot", return_value=([{**sample_profs[0], "handoff": {"state": "pending", "reason_label": "待人工"}}], "env-01", True)
     ), mock.patch.object(decor_mod, "get_prop_ulongs", side_effect=_fake_ulongs), mock.patch.object(
         decor_mod, "get_prop_bytes", side_effect=_fake_bytes
-    ), mock.patch.object(decor_mod, "render_overlay"), mock.patch.object(
+    ), mock.patch.object(decor_mod, "render_overlay") as render_badge, mock.patch.object(
+        decor_mod, "send_ewmh_activate_and_focus"
+    ) as auto_focus, mock.patch.object(
+        decor_mod, "send_ewmh_state_above"
+    ) as set_above, mock.patch.object(
         decor_mod.select, "select", side_effect=_fake_select
     ), mock.patch.object(decor_mod.time, "monotonic", side_effect=lambda: fake_mono_val[0]):
         rc = decor_mod.main()
     assert rc == 0
+    assert render_badge.called
+    auto_focus.assert_not_called()
+    assert not any(c.args[3] for c in set_above.call_args_list if c.args[2] == 1001)
     destroy_calls = [c.args for c in fake_x11.XDestroyWindow.call_args_list]
     assert (0x1234, 9991) in destroy_calls, f"Expected XDestroyWindow(dpy, 9991), got {destroy_calls}"
     assert fake_x11.XFlush.call_count >= 2

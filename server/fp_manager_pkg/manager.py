@@ -301,9 +301,8 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
         except Exception:
             return False
 
-    async def _sync_handoff_x11(self, focus_head: bool = False) -> bool:
+    async def _sync_handoff_x11(self) -> bool:
         async with self.state_lock:
-            head_eid = self.handoff_queue[0] if self.handoff_queue else None
             meta = []
             for prof in self.state.get("profiles", []):
                 eid = prof["id"]
@@ -317,24 +316,13 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
         try:
             return await asyncio.to_thread(
                 x11_bridge._x11_sync_handoff_sync,
-                head_eid,
+                None,  # queue state does not confer stacking or focus
                 meta,
-                focus_head,
+                False,
                 wm_classes=self.engine.window_wm_classes,
             )
         except Exception:
             return False
-
-    async def _guard_handoff_focus_after_bg_launch(self, launched_env_id: str) -> None:
-        for delay in (0.05, 0.45):
-            await asyncio.sleep(delay)
-            async with self.state_lock:
-                head_eid = self.handoff_queue[0] if self.handoff_queue else None
-            if not head_eid or head_eid == launched_env_id:
-                return
-            if not await asyncio.to_thread(x11_bridge.is_panel_window_active_sync):
-                await self.focus_profile_window(head_eid, retry_sec=0.5)
-                await self._sync_handoff_x11(focus_head=True)
 
     async def _stop_cdp_bridge(self, env_id: str, expected: CdpBridgeForwarder | None = None) -> None:
         async with self.state_lock:
@@ -510,19 +498,10 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
         return latest_prof
 
     async def _post_start_focus(self, env_id: str, focus_window: bool, from_agent: bool) -> None:
-        async with self.state_lock:
-            cur_head = self.handoff_queue[0] if self.handoff_queue else None
-        if from_agent and cur_head and cur_head != env_id:
-            focus_window = False
-        if cur_head == env_id:
-            await self.focus_profile_window(env_id)
-            await self._sync_handoff_x11(focus_head=True)
-        elif focus_window:
+        if focus_window and not from_agent:
             if Path("/tmp/.X11-unix").exists():
                 await asyncio.sleep(0.25)
             await self.focus_profile_window(env_id)
-        elif cur_head and cur_head != env_id:
-            asyncio.create_task(self._guard_handoff_focus_after_bg_launch(env_id))
 
     async def _stop_profile_locked(
         self,
@@ -585,16 +564,14 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
     ) -> None:
         lock = self._get_profile_lock(env_id)
         async with lock:
-            next_focus = await self._stop_profile_locked(
+            await self._stop_profile_locked(
                 env_id,
                 preserve_lease=preserve_lease,
                 clear_handoff=clear_handoff,
                 pre_stop_validator=pre_stop_validator,
             )
-        if next_focus:
-            await self.focus_profile_window(next_focus)
         if not preserve_lease and clear_handoff:
-            await self._sync_handoff_x11(focus_head=bool(next_focus))
+            await self._sync_handoff_x11()
 
     async def restart_profile(
         self,
@@ -608,7 +585,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
     ) -> dict:
         lock = self._get_profile_lock(env_id)
         async with lock:
-            next_focus = await self._stop_profile_locked(
+            await self._stop_profile_locked(
                 env_id,
                 preserve_lease=preserve_lease,
                 clear_handoff=clear_handoff,
@@ -616,10 +593,8 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                 preserve_lease_from_validator=preserve_lease_from_validator,
             )
             started = await self._start_profile_locked(env_id, focus_window=False, from_agent=from_agent)
-        if next_focus:
-            await self.focus_profile_window(next_focus)
         if not preserve_lease and clear_handoff:
-            await self._sync_handoff_x11(focus_head=bool(next_focus))
+            await self._sync_handoff_x11()
         await self._post_start_focus(env_id, focus_window=(not from_agent), from_agent=from_agent)
         return started
 
@@ -1083,7 +1058,6 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                     await singbox_relay.SingBoxRelay.probe_ephemeral_startup(new_proxy)
                 staged["proxy"] = new_proxy
 
-            next_focus: str | None = None
             need_runtime_lock = bool(want_immediate_restart or ("proxy" in staged))
 
             if need_runtime_lock:
@@ -1110,7 +1084,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                             was_enabled = bool(prof.get("agent_enabled", False))
                             prof.update(staged)
                             if force_restart or (was_enabled and not bool(prof.get("agent_enabled", False))):
-                                next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+                                self._purge_env_agent_state_locked(env_id, clear_handoff=True)
                                 self.ws_stats.pop(env_id, None)
                             else:
                                 self._bump_epoch_locked(env_id)
@@ -1175,7 +1149,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                             was_enabled = bool(prof.get("agent_enabled", False))
                             prof.update(staged)
                             if was_enabled and not bool(prof.get("agent_enabled", False)):
-                                next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+                                self._purge_env_agent_state_locked(env_id, clear_handoff=True)
                             self._reconcile_agent_active()
                             self.save_state_sync()
             else:
@@ -1187,14 +1161,12 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                     was_enabled = bool(prof.get("agent_enabled", False))
                     prof.update(staged)
                     if was_enabled and not bool(prof.get("agent_enabled", False)):
-                        next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+                        self._purge_env_agent_state_locked(env_id, clear_handoff=True)
                     self._reconcile_agent_active()
                     self.save_state_sync()
 
-            if next_focus:
-                await self.focus_profile_window(next_focus)
             if "agent_enabled" in staged or (want_immediate_restart and force_restart):
-                await self._sync_handoff_x11(focus_head=bool(next_focus))
+                await self._sync_handoff_x11()
             if want_immediate_restart and was_running:
                 await self._post_start_focus(env_id, focus_window=False, from_agent=False)
             return prof
@@ -1204,7 +1176,6 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
             raise ValueError("默认工作区 env-01 绑定主持久化目录，受保护不可删除")
         cfg_lock = self._get_config_lock(env_id)
         prof_lock = self._get_profile_lock(env_id)
-        next_focus: str | None = None
         async with cfg_lock:
             async with prof_lock:
                 async with self.state_lock:
@@ -1215,7 +1186,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
                     prof = self.find_profile(env_id)
                     if not prof:
                         raise KeyError(f"工作区 '{env_id}' 不存在")
-                    next_focus = self._purge_env_agent_state_locked(env_id, clear_handoff=True)
+                    self._purge_env_agent_state_locked(env_id, clear_handoff=True)
                     self.handoffs.pop(env_id, None)
                     self.handoff_events.pop(env_id, None)
                     self.ws_stats.pop(env_id, None)
@@ -1226,9 +1197,7 @@ class FingerprintManager(AdminAuthMixin, AgentLeaseMixin, HandoffMixin):
         envs_root = cfg.ENVS_DIR.resolve()
         if envs_root in udir.parents and udir.exists():
             shutil.rmtree(udir, ignore_errors=True)
-        if next_focus:
-            await self.focus_profile_window(next_focus)
-        await self._sync_handoff_x11(focus_head=bool(next_focus))
+        await self._sync_handoff_x11()
 
     async def run_decor_loop(self) -> None:
         if not Path(cfg.DECOR_BIN).is_file():

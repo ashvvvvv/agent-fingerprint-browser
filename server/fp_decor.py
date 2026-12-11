@@ -361,18 +361,7 @@ def fetch_manager_snapshot() -> tuple[list[dict], str | None, bool]:
                 )
                 if parsed_wm:
                     _LAST_WM_CLASSES = parsed_wm
-            head_id = data.get("handoff_head_id")
-            if not head_id:
-                for p in profs:
-                    if not isinstance(p, dict):
-                        continue
-                    h = p.get("handoff") if isinstance(p.get("handoff"), dict) else {}
-                    if h.get("state") == "pending":
-                        if h.get("is_queue_head") or not head_id:
-                            head_id = p.get("id")
-                            if h.get("is_queue_head"):
-                                break
-            return profs, (str(head_id).strip() if head_id else None), True
+            return profs, None, True
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
             global _CACHED_INTERNAL_TOKEN
@@ -613,11 +602,9 @@ def main() -> int:
 
     atom_client_list = libx11.XInternAtom(dpy, b"_NET_CLIENT_LIST", 0)
     atom_client_stacking = libx11.XInternAtom(dpy, b"_NET_CLIENT_LIST_STACKING", 0)
-    atom_active_window = libx11.XInternAtom(dpy, b"_NET_ACTIVE_WINDOW", 0)
     atom_wm_pid = libx11.XInternAtom(dpy, b"_NET_WM_PID", 0)
     atom_wm_state = libx11.XInternAtom(dpy, b"_NET_WM_STATE", 0)
     atom_wm_state_above = libx11.XInternAtom(dpy, b"_NET_WM_STATE_ABOVE", 0)
-    atom_fp_handoff_head = libx11.XInternAtom(dpy, b"_FP_HANDOFF_HEAD", 0)
     empty_input_reg = libxfixes.XFixesCreateRegion(dpy, None, 0)
 
     libx11.XSelectInput(dpy, root, PROPERTY_CHANGE_MASK)
@@ -628,11 +615,6 @@ def main() -> int:
     api_head_eid: str | None = None
     last_fetch_mono = 0.0
     last_ok_fetch_mono: float | None = None
-    tracked_head_eid: str | None = None
-    head_wids: list[int] = []
-    last_allowed_wid = 0
-    last_allowed_is_panel = False
-    refocus_ts: list[float] = []
 
     def refresh_manager_snapshot() -> bool:
         nonlocal profiles, api_head_eid, last_fetch_mono, last_ok_fetch_mono
@@ -650,105 +632,6 @@ def main() -> int:
         )
         return ok
 
-    def current_effective_head_eid() -> str | None:
-        raw = get_prop_bytes(dpy, root, atom_fp_handoff_head, ANY_PROPERTY_TYPE)
-        if raw:
-            s = raw.decode("utf-8", errors="ignore").strip()
-            if s == "-":
-                return None
-            return s or None
-        return api_head_eid
-
-    def guard_handoff_focus(force_refresh_if_needed: bool = False) -> None:
-        nonlocal tracked_head_eid, head_wids, last_allowed_wid, last_allowed_is_panel
-
-        head_eid = current_effective_head_eid()
-        refreshed = False
-        if head_eid != tracked_head_eid:
-            tracked_head_eid = head_eid
-            last_allowed_wid = 0
-            last_allowed_is_panel = False
-            if head_eid and force_refresh_if_needed:
-                refresh_manager_snapshot()
-                refreshed = True
-                head_eid = current_effective_head_eid()
-                tracked_head_eid = head_eid
-
-        if not head_eid:
-            return
-
-        active_profs = [p for p in profiles if p.get("running")]
-        head_prof = next((p for p in active_profs if p.get("id") == head_eid), None)
-        if head_prof is None and force_refresh_if_needed and not refreshed:
-            refresh_manager_snapshot()
-            head_eid = current_effective_head_eid()
-            tracked_head_eid = head_eid
-            if not head_eid:
-                return
-            active_profs = [p for p in profiles if p.get("running")]
-            head_prof = next((p for p in active_profs if p.get("id") == head_eid), None)
-
-        act_list = get_prop_ulongs(dpy, root, atom_active_window, XA_WINDOW)
-        act_wid = act_list[0] if act_list else 0
-
-        if act_wid:
-            act_wm_class = get_prop_bytes(dpy, act_wid, XA_WM_CLASS, ANY_PROPERTY_TYPE)
-            if b"fp-manager-ui" in act_wm_class:
-                wm_states = get_prop_ulongs(dpy, act_wid, atom_wm_state, XA_ATOM)
-                if atom_wm_state_above not in wm_states:
-                    send_ewmh_state_above(dpy, root, act_wid, True, atom_wm_state, atom_wm_state_above)
-                    libx11.XFlush(dpy)
-                last_allowed_wid = act_wid
-                last_allowed_is_panel = True
-                return
-
-            if head_prof is not None:
-                matched = match_wid_to_profile(dpy, act_wid, act_wm_class, [head_prof], atom_wm_pid)
-                if matched is not None:
-                    wm_states = get_prop_ulongs(dpy, act_wid, atom_wm_state, XA_ATOM)
-                    if atom_wm_state_above not in wm_states:
-                        send_ewmh_state_above(dpy, root, act_wid, True, atom_wm_state, atom_wm_state_above)
-                        libx11.XFlush(dpy)
-                    if act_wid not in head_wids:
-                        head_wids.append(act_wid)
-                    last_allowed_wid = act_wid
-                    last_allowed_is_panel = False
-                    return
-
-        clients = get_prop_ulongs(dpy, root, atom_client_list, XA_WINDOW)
-        if not clients:
-            return
-
-        restore_wid = 0
-        if last_allowed_is_panel and last_allowed_wid in clients:
-            restore_wid = last_allowed_wid
-        else:
-            last_allowed_is_panel = False
-            live_head_wids: list[int] = []
-            if head_prof is not None:
-                for cwid in clients:
-                    c_wm_class = get_prop_bytes(dpy, cwid, XA_WM_CLASS, ANY_PROPERTY_TYPE)
-                    if b"fp-manager-ui" in c_wm_class:
-                        continue
-                    if match_wid_to_profile(dpy, cwid, c_wm_class, [head_prof], atom_wm_pid) is not None:
-                        live_head_wids.append(cwid)
-            head_wids = live_head_wids
-            if last_allowed_wid in live_head_wids:
-                restore_wid = last_allowed_wid
-            elif live_head_wids:
-                restore_wid = live_head_wids[-1]
-
-        if restore_wid and restore_wid != act_wid:
-            now_m = time.monotonic()
-            refocus_ts[:] = [t for t in refocus_ts if (now_m - t) < 0.25]
-            if len(refocus_ts) < 15:
-                wm_states = get_prop_ulongs(dpy, restore_wid, atom_wm_state, XA_ATOM)
-                if atom_wm_state_above not in wm_states:
-                    send_ewmh_state_above(dpy, root, restore_wid, True, atom_wm_state, atom_wm_state_above)
-                send_ewmh_activate_and_focus(dpy, root, restore_wid, atom_active_window)
-                libx11.XFlush(dpy)
-                refocus_ts.append(now_m)
-
     ev = XEvent()
     need_full_sync = True
     force_fetch = True
@@ -759,12 +642,7 @@ def main() -> int:
                 libx11.XNextEvent(dpy, ctypes.byref(ev))
                 if ev.type == PROPERTY_NOTIFY and ev.xproperty.window == root:
                     patom = ev.xproperty.atom
-                    if patom == atom_fp_handoff_head:
-                        need_full_sync = True
-                        force_fetch = True
-                    elif patom == atom_active_window:
-                        guard_handoff_focus(force_refresh_if_needed=True)
-                    elif patom in (atom_client_list, atom_client_stacking):
+                    if patom in (atom_client_list, atom_client_stacking):
                         need_full_sync = True
 
             now_mono = time.monotonic()
@@ -778,16 +656,9 @@ def main() -> int:
                     force_fetch = False
                     refresh_manager_snapshot()
 
-                head_eid = current_effective_head_eid()
-                if head_eid != tracked_head_eid:
-                    tracked_head_eid = head_eid
-                    last_allowed_wid = 0
-                    last_allowed_is_panel = False
-
                 active_profs = [p for p in profiles if p.get("running")]
                 clients = get_prop_ulongs(dpy, root, atom_client_list, XA_WINDOW)
                 matched_wids: set[int] = set()
-                new_head_wids: list[int] = []
                 dirty_x11 = False
 
                 for wid in clients:
@@ -807,14 +678,12 @@ def main() -> int:
                     )
 
                     if is_browser_win:
-                        want_above = bool(head_eid and matched_prof is not None and matched_prof.get("id") == head_eid)
+                        want_above = False  # clear legacy handoff pinning; never raise a browser
                         wm_states = get_prop_ulongs(dpy, wid, atom_wm_state, XA_ATOM)
                         has_above = atom_wm_state_above in wm_states
                         if want_above != has_above:
                             send_ewmh_state_above(dpy, root, wid, want_above, atom_wm_state, atom_wm_state_above)
                             dirty_x11 = True
-                        if want_above:
-                            new_head_wids.append(wid)
 
                     if matched_prof is None:
                         continue
@@ -849,7 +718,6 @@ def main() -> int:
                         entry = OverlayState(child)
                         overlays[wid] = entry
 
-                    is_head_win = bool(head_eid and matched_prof.get("id") == head_eid)
                     if entry.last_sig != sig:
                         libx11.XMoveResizeWindow(dpy, entry.child_wid, 0, 0, w, h)
                         render_overlay(
@@ -857,14 +725,8 @@ def main() -> int:
                             entry.child_wid, w, h, color_hex, main_label, ai_label,
                         )
                         entry.last_sig = sig
-                        entry.was_above = is_head_win
-                        dirty_x11 = True
-                    elif entry.was_above != is_head_win:
-                        libx11.XRaiseWindow(dpy, entry.child_wid)
-                        entry.was_above = is_head_win
                         dirty_x11 = True
 
-                head_wids = new_head_wids
                 for gone_wid in list(overlays.keys()):
                     if gone_wid not in matched_wids:
                         gone_entry = overlays.pop(gone_wid, None)
@@ -875,7 +737,6 @@ def main() -> int:
                 if dirty_x11:
                     libx11.XFlush(dpy)
 
-                guard_handoff_focus(force_refresh_if_needed=False)
 
             if libx11.XPending(dpy) > 0:
                 continue

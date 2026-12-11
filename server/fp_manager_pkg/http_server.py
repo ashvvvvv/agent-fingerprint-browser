@@ -524,6 +524,8 @@ class AsyncHTTPServer:
                     {"ok": True, "password": vnc_pw},
                     extra_headers=[("Pragma", "no-cache")],
                 )
+        elif method == "GET" and path == "/api/handoffs":
+            await self._send_json(writer, 200, await self.mgr.serialize_handoff_inbox())
         elif method == "GET" and path == "/api/profiles":
             slide_hdrs = self._maybe_slide_cookie_headers(sess, headers)
             await self._send_json(
@@ -588,7 +590,11 @@ class AsyncHTTPServer:
                     res = await self.mgr.activate_for_agent(eid, auto_start=True, allow_auto_grant=True)
                     await self._send_json(writer, 200, res)
                 elif action == "resume":
-                    res = await self.mgr.admin_resume_profile(eid)
+                    payload = self._parse_json_body(raw_body) if raw_body else {}
+                    occurrence = payload.get("handoff_id")
+                    if occurrence is not None and (not isinstance(occurrence, str) or not occurrence):
+                        raise ValueError("handoff_id 必须是非空字符串")
+                    res = await self.mgr.admin_resume_profile(eid, expected_handoff_id=occurrence)
                     await self._send_json(writer, 200, res)
                 elif action == "handoff":
                     payload = self._parse_json_body(raw_body)

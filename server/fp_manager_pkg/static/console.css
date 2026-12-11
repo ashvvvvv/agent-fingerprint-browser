@@ -1575,3 +1575,17 @@
     .search-box { width: 170px; }
     .kv-strip { grid-template-columns: 1fr 1fr; }
   }
+
+.handoff-inbox:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 16px;
+  flex: 0 0 auto;
+}
+#handoffInboxItems {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

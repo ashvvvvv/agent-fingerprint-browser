@@ -81,7 +81,7 @@ const ENDPOINTS = [
   { m: 'POST', p: '/profiles/<env_id>/claim', d: '指定环境申领独占或只读巡检租约（另有 /renew、/release）' },
   { m: 'CDP', p: '/l/<lease_id>/p/<env_id>/json/version', d: '绑定租约直连指定环境 CDP（防并发互踩，支持只读巡检沙箱）' },
   { m: 'CDP', p: '/p/<env_id>/json/version', d: '按环境 ID 独立直连 CDP（单客户端兼容，空闲态自动放行）' },
-  { m: 'POST', p: '/profiles/<env_id>/handoff', d: '挂起当前环境转人工协同处理（自动置顶红框提醒并冻结 CDP）' },
+  { m: 'POST', p: '/profiles/<env_id>/handoff', d: '挂起当前环境并冻结 CDP；提醒但不自动抢焦点' },
   { m: 'GET', p: '/profiles/<env_id>/wait-resume', d: '长轮询等待人工在管理员 Web 控制台完成接管恢复（resume 仅限管理员控制台触发）' },
   { m: 'POST', p: '/profiles/<env_id>/start', d: '启动指定已授权环境（另有 /stop、/restart、/focus、/activate）' }
 ];
@@ -105,6 +105,9 @@ let menuTargetId = null;
 let csrfToken = '';
 let isAuthed = false;
 let pollTimer = null;
+let handoffPollBusy = false;
+let handoffInboxSignature = "";
+let authEpoch = 0;
 
 function esc(v) {
   return String(v == null ? '' : v)
@@ -147,6 +150,10 @@ function toggleLoginPw() {
 
 function enterLoginView(errMsg = '') {
   isAuthed = false;
+  authEpoch += 1;
+  handoffInboxSignature = '';
+  const inbox = document.getElementById('handoffInbox');
+  if (inbox) inbox.hidden = true;
   csrfToken = '';
   state.profiles = [];
   if (pollTimer) {
@@ -177,7 +184,9 @@ function enterAppShell(newCsrf) {
   document.getElementById('appShell').style.display = 'flex';
   syncPageTitle();
   if (!pollTimer) {
+    void pollHandoffInbox();
     pollTimer = setInterval(() => {
+      if (isAuthed) void pollHandoffInbox();
       if (isAuthed && !editingId && !menuTargetId) loadProfiles();
     }, 4000);
   }
@@ -318,6 +327,40 @@ async function bootstrapAuth() {
     }
   } catch (_) {}
   enterLoginView('');
+}
+
+async function pollHandoffInbox() {
+  if (!isAuthed || handoffPollBusy) return;
+  handoffPollBusy = true;
+  const epoch = authEpoch;
+  try {
+    const data = await api('api/handoffs');
+    if (!isAuthed || epoch !== authEpoch) return;
+    const items = Array.isArray(data.items) ? data.items : [];
+    const signature = JSON.stringify([data.total, items]);
+    if (signature === handoffInboxSignature) return;
+    handoffInboxSignature = signature;
+    const inbox = document.getElementById('handoffInbox');
+    const status = document.getElementById('handoffInboxStatus');
+    const list = document.getElementById('handoffInboxItems');
+    if (!inbox || !status || !list) return;
+    inbox.hidden = !items.length;
+    status.textContent = items.length ? '待人工接管：' + (data.total || items.length) + ' 个工作区' : '';
+    list.replaceChildren();
+    for (const item of items) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-sm';
+      button.textContent = '打开 ' + item.env_id + ' · ' + (item.reason_label || '待处理');
+      button.addEventListener('click', () => doAct(item.env_id, 'focus'));
+      list.append(button);
+    }
+  } catch {
+    // The existing profile list remains a fallback during rollout or a
+    // transient connection failure. Don't interrupt the active editor.
+  } finally {
+    handoffPollBusy = false;
+  }
 }
 
 async function loadProfiles(manual = false) {
@@ -575,7 +618,7 @@ function render() {
       '</div>';
 
     const resumeBtn = (p.handoff && p.handoff.state === 'pending')
-      ? '<button class="btn btn-sm btn-primary" onclick="doAct(\'' + esc(p.id) + '\', \'resume\')">完成接管</button>'
+      ? '<button class="btn btn-sm btn-primary" data-handoff-id="' + esc(p.handoff.handoff_id || '') + '" onclick="doAct(\'' + esc(p.id) + '\', \'resume\', this.dataset.handoffId)">完成接管</button>'
       : '';
     const actBtns = resumeBtn + (p.running
       ? '<button class="btn btn-sm" onclick="doAct(\'' + esc(p.id) + '\', \'focus\')">置顶</button>' +
@@ -715,22 +758,32 @@ function syncPoolRowState() {
   }
 }
 
-async function doAct(id, action) {
+async function doAct(id, action, occurrence = "") {
   closeRowMenu();
   const tips = {
     start: '正在启动 ' + id + '...',
     stop: '正在停止 ' + id + '...',
     restart: '正在重启 ' + id + '...',
-    focus: '已置顶 ' + id + ' 窗口',
+    focus: '已打开 ' + id + ' 窗口',
     activate: '已将 ' + id + ' 设为默认路由',
     resume: '已完成接管并恢复 ' + id,
     'force-release': '已释放 ' + id + ' 的租约锁',
     'open-check': '已在 ' + id + ' 中打开自检页'
   };
   try {
-    if (tips[action]) toast(tips[action]);
-    await api('api/profiles/' + encodeURIComponent(id) + '/' + action, { method: 'POST', body: '{}' });
+    if (action === 'resume' && !occurrence) {
+      toast('请刷新并确认当前接管请求后重试');
+      return;
+    }
+    const body = action === 'resume' ? JSON.stringify({ handoff_id: occurrence }) : '{}';
+    const result = await api('api/profiles/' + encodeURIComponent(id) + '/' + action, { method: 'POST', body });
+    if (action === 'focus' && result.ok === false) {
+      toast('当前无法打开该窗口，请确认工作区仍在运行');
+    } else if (tips[action]) {
+      toast(tips[action]);
+    }
     await loadProfiles();
+    if (action === 'resume' || action === 'focus') void pollHandoffInbox();
   } catch (e) {
     toast(e.message);
   }
@@ -762,7 +815,7 @@ function openRowMenu(ev, id) {
   items.push('<button class="ctx-item" onclick="closeRowMenu();openEditor(\'' + esc(id) + '\')"><span>编辑配置</span></button>');
   items.push('<button class="ctx-item" onclick="doAct(\'' + esc(id) + '\', \'open-check\')"><span>打开指纹自检页</span></button>');
   if (p.handoff && p.handoff.state === 'pending') {
-    items.push('<button class="ctx-item" onclick="doAct(\'' + esc(id) + '\', \'resume\')"><span>完成人工接管</span></button>');
+    items.push('<button class="ctx-item" data-handoff-id="' + esc(p.handoff.handoff_id || '') + '" onclick="doAct(\'' + esc(id) + '\', \'resume\', this.dataset.handoffId)"><span>完成人工接管</span></button>');
   }
   if (p.lease || p.availability === 'verifying' || p.availability === 'busy_implicit') {
     items.push('<button class="ctx-item" onclick="doAct(\'' + esc(id) + '\', \'force-release\')"><span>强制释放租约</span></button>');

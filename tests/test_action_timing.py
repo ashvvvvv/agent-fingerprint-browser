@@ -65,3 +65,17 @@ def test_receipt_keeps_gate_without_publishing_refs_or_screenshot(monkeypatch):
     assert cdp.last_compliance_reason == "captcha_challenge"
     assert not any(call.args[0] == "Page.captureScreenshot" for call in cdp.send.call_args_list)
     cull.assert_not_awaited()
+
+
+def test_mcp_action_defaults_to_receipt_but_explicit_snapshot_survives():
+    from fp_browser_mcp import DualFramingStdioServer
+
+    server = DualFramingStdioServer()
+    server.core.act = AsyncMock(return_value=("fixture result", None, {}))
+    args = {"env_id": "env-01", "actions": [{"type": "wait", "ms": 100}]}
+    result = asyncio.run(server._dispatch_tool_call("fp_act", args))
+    assert not result["isError"]
+    server.core.act.assert_awaited_once_with("env-01", args["actions"], observe_after="receipt", include_timing=False)
+    server.core.act.reset_mock()
+    asyncio.run(server._dispatch_tool_call("fp_act", {**args, "observe_after": "compact", "include_timing": True}))
+    server.core.act.assert_awaited_once_with("env-01", args["actions"], observe_after="compact", include_timing=True)

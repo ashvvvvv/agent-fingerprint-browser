@@ -129,6 +129,11 @@ __FP_CONSOLE_CSS__
       </div>
     </header>
 
+    <div id="handoffInbox" class="handoff-inbox" aria-label="待处理的人工接管" hidden>
+      <span id="handoffInboxStatus" role="status" aria-live="polite"></span>
+      <div id="handoffInboxItems"></div>
+    </div>
+
     <div id="filterBar" class="filter-bar">
       <div class="seg-tabs" role="tablist" aria-label="环境状态筛选">
         <button type="button" class="seg-tab active" data-status="all" onclick="setStatusFilter('all')">

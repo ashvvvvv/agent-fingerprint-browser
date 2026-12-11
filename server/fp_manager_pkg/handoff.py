@@ -60,7 +60,6 @@ class HandoffMixin:
         reason_label = cfg.HANDOFF_REASON_LABELS.get(reason, "人工协助")
         message = str(payload.get("message") or f"请人工处理：{reason_label}").strip()[:80]
         lease_action = str(payload.get("lease_action") or "pause").strip().lower()
-        want_focus = bool(payload.get("focus", True))
         req_lid = (req_lease_id or payload.get("lease_id") or "").strip()
 
         async with self.state_lock:
@@ -108,10 +107,13 @@ class HandoffMixin:
                     ex["handoff_max_expires_mono"] = now_mono + 1800.0
 
             cur_h = self.handoffs.get(env_id) or {"seq": 0, "last_resolved_at": None}
-            new_seq = int(cur_h.get("seq", 0)) + 1 if cur_h.get("state") != "pending" else int(cur_h.get("seq", 1))
+            reuse_occurrence = cur_h.get("state") == "pending" and cur_h.get("reason") == reason
+            new_seq = int(cur_h.get("seq", 0)) + (0 if reuse_occurrence else 1)
+            handoff_id = (cur_h.get("handoff_id") if reuse_occurrence else None) or secrets.token_urlsafe(16)
             h_state = {
                 "state": "pending",
                 "seq": new_seq,
+                "handoff_id": handoff_id,
                 "reason": reason,
                 "reason_label": reason_label,
                 "message": message,
@@ -123,7 +125,6 @@ class HandoffMixin:
             self._get_handoff_event(env_id).clear()
             if env_id not in self.handoff_queue:
                 self.handoff_queue.append(env_id)
-            is_queue_head = self.handoff_queue[0] == env_id
             active_id = self.state.get("agent_active_id") or ""
             rt_cur = self.runtimes.get(env_id)
             already_running = rt_cur is not None and rt_cur.proc.returncode is None
@@ -133,31 +134,24 @@ class HandoffMixin:
         if not already_running and not prof_lock.locked():
             await self.start_profile(env_id, focus_window=False, from_agent=True)
 
-        focused = False
-        suppressed_reason = None
-        if want_focus:
-            if is_queue_head:
-                focused = await self.focus_profile_window(env_id)
-            else:
-                suppressed_reason = "queued_behind_active_handoff"
-        x11_ok = await self._sync_handoff_x11(focus_head=bool(want_focus and is_queue_head))
-        if want_focus and is_queue_head and x11_ok:
-            focused = True
+        # Treat legacy focus requests as notification-only. Only the separate
+        # authenticated operator Focus action may activate a browser window.
+        await self._sync_handoff_x11()
 
         prof_out = await self.serialize_profile(prof, active_id, include_tabs=False)
         res = {
             "ok": True,
             "env_id": env_id,
-            "focused": focused,
+            "focused": False,
             "queue_position": (self.handoff_queue.index(env_id) + 1) if env_id in self.handoff_queue else 1,
             "handoff": h_state,
             "profile": prof_out,
         }
-        if suppressed_reason:
-            res["suppressed_reason"] = suppressed_reason
         return res
 
-    async def _resume_handoff_internal(self, env_id: str, require_agent_perm: bool) -> dict:
+    async def _resume_handoff_internal(
+        self, env_id: str, require_agent_perm: bool, expected_handoff_id: str | None = None
+    ) -> dict:
         next_focus_eid: str | None = None
         async with self.state_lock:
             now_mono = time.monotonic()
@@ -170,13 +164,18 @@ class HandoffMixin:
                     raise KeyError(f"工作区 '{env_id}' 不存在")
             prof = dict(prof_ref)
 
+            cur_h = self.handoffs.get(env_id) or {"seq": 0}
+            if expected_handoff_id is not None and (
+                cur_h.get("state") != "pending" or cur_h.get("handoff_id") != expected_handoff_id
+            ):
+                raise cfg.ConflictError("此接管请求已变更，请刷新后查看。", "STALE_HANDOFF")
+
             was_head = bool(self.handoff_queue and self.handoff_queue[0] == env_id)
             if env_id in self.handoff_queue:
                 self.handoff_queue = [x for x in self.handoff_queue if x != env_id]
             if was_head and self.handoff_queue:
                 next_focus_eid = self.handoff_queue[0]
 
-            cur_h = self.handoffs.get(env_id) or {"seq": 0}
             resolved_iso = cfg.utc_now_iso()
             h_state = {
                 "state": "none",
@@ -197,12 +196,7 @@ class HandoffMixin:
                 ex["expires_mono"] = now_mono + max(int(ex.get("ttl_sec", 120)), 90)
             active_id = self.state.get("agent_active_id") or ""
 
-        next_focused = False
-        if next_focus_eid:
-            next_focused = await self.focus_profile_window(next_focus_eid)
-        x11_next_ok = await self._sync_handoff_x11(focus_head=bool(next_focus_eid))
-        if next_focus_eid and x11_next_ok:
-            next_focused = True
+        await self._sync_handoff_x11()
 
         prof_out = await self.serialize_profile(prof, active_id, include_tabs=True)
         return {
@@ -211,7 +205,7 @@ class HandoffMixin:
             "resolved": True,
             "handoff": h_state,
             "next_handoff_env_id": next_focus_eid,
-            "next_handoff_focused": next_focused,
+            "next_handoff_focused": False,
             "profile": prof_out,
         }
 
@@ -221,9 +215,8 @@ class HandoffMixin:
             self._require_agent_profile_locked(env_id)
             cur_h = self.handoffs.get(env_id) or {"state": "none", "seq": 0}
             ev = self._get_handoff_event(env_id)
-            already_done = (cur_h.get("state") != "pending") or (
-                seq > 0 and int(cur_h.get("seq", 0)) > seq and cur_h.get("state") != "pending"
-            )
+            stale = seq > 0 and int(cur_h.get("seq", 0)) != seq
+            already_done = cur_h.get("state") != "pending" or stale
 
         if not already_done:
             try:
@@ -234,7 +227,8 @@ class HandoffMixin:
         async with self.state_lock:
             prof = dict(self._require_agent_profile_locked(env_id))
             h_after = self._public_handoff_locked(env_id)
-            resolved = h_after.get("state") != "pending"
+            stale = seq > 0 and int(h_after.get("seq", 0)) != seq
+            resolved = h_after.get("state") != "pending" and not stale
             active_id = self.state.get("agent_active_id") or ""
 
         prof_out = await self.serialize_profile(prof, active_id, include_tabs=resolved)
@@ -242,12 +236,31 @@ class HandoffMixin:
             "ok": True,
             "env_id": env_id,
             "resolved": resolved,
+            "stale": stale,
             "handoff": h_after,
             "profile": prof_out,
         }
 
-    async def admin_resume_profile(self, env_id: str) -> dict:
-        return await self._resume_handoff_internal(env_id, require_agent_perm=False)
+    async def admin_resume_profile(self, env_id: str, expected_handoff_id: str | None = None) -> dict:
+        return await self._resume_handoff_internal(
+            env_id, require_agent_perm=False, expected_handoff_id=expected_handoff_id
+        )
+
+    async def serialize_handoff_inbox(self) -> dict:
+        """Small, admin-only list for notifications, independent of profile rendering."""
+        async with self.state_lock:
+            self._sweep_expired_locked(time.monotonic())
+            items = []
+            for eid in self.handoff_queue:
+                h = self.handoffs.get(eid) or {}
+                if h.get("state") == "pending":
+                    items.append({
+                        "env_id": eid,
+                        "handoff_id": h.get("handoff_id"),
+                        "reason_label": h.get("reason_label", ""),
+                        "requested_at": h.get("requested_at"),
+                    })
+            return {"items": items[:32], "total": len(items)}
 
     async def admin_handoff_profile(self, env_id: str, payload: dict) -> dict:
         return await self._trigger_handoff_internal(env_id, payload, None, require_agent_perm=False)

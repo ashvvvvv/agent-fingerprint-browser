@@ -545,7 +545,9 @@ def test_pluggable_chromium_engine_adapter_end_to_end() -> None:
                 assert decor_state["wm_classes"] == ["custom-chromium-fork", "chromium-browser"]
 
                 env.fp_manager._x11_sync_handoff_sync.reset_mock()
-                await env.mgr._sync_handoff_x11(focus_head=False)
+                await env.mgr._sync_handoff_x11()
+                args = env.fp_manager._x11_sync_handoff_sync.call_args.args
+                assert args[0] is None and args[2] is False
                 assert env.fp_manager._x11_sync_handoff_sync.call_args.kwargs["wm_classes"] == (
                     b"custom-chromium-fork",
                     b"chromium-browser",
