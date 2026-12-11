@@ -19,22 +19,30 @@ from . import config as cfg
 from . import constants as const
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class AsyncHTTPClient:
     def __init__(self) -> None:
-        self._aio_session: Any = None
+        self._aio_sessions: dict[bool, Any] = {}
         self._ssl_ctx = ssl.create_default_context()
 
-    async def _ensure_aio(self) -> Any:
+    async def _ensure_aio(self, use_env_proxy: bool) -> Any:
         if aiohttp is None:
             return None
-        if self._aio_session is None or self._aio_session.closed:
-            self._aio_session = aiohttp.ClientSession()
-        return self._aio_session
+        sess = self._aio_sessions.get(use_env_proxy)
+        if sess is None or sess.closed:
+            sess = aiohttp.ClientSession(trust_env=use_env_proxy)
+            self._aio_sessions[use_env_proxy] = sess
+        return sess
 
     async def close(self) -> None:
-        if self._aio_session is not None and not self._aio_session.closed:
-            await self._aio_session.close()
-        self._aio_session = None
+        for sess in self._aio_sessions.values():
+            if not sess.closed:
+                await sess.close()
+        self._aio_sessions.clear()
 
     async def request_json(
         self,
@@ -59,7 +67,11 @@ class AsyncHTTPClient:
         max_attempts = max(1, retries + 1)
         for attempt in range(max_attempts):
             try:
-                status, text = await self._do_once(method, url, raw_bytes, req_headers, timeout)
+                status, text = await self._do_once(
+                    method, url, raw_bytes, req_headers, timeout, bool(gw and gw.use_env_proxy)
+                )
+                if 300 <= status < 400:
+                    raise const.HarnessError("Unexpected gateway redirect; redirects are not followed.", "GATEWAY_REDIRECT", 502)
                 if status in (502, 503, 504) and attempt + 1 < max_attempts:
                     delay = const.BACKOFF_DELAYS[min(attempt, len(const.BACKOFF_DELAYS) - 1)]
                     await asyncio.sleep(delay)
@@ -89,8 +101,9 @@ class AsyncHTTPClient:
         body: bytes | None,
         headers: dict[str, str],
         timeout: float,
+        use_env_proxy: bool,
     ) -> tuple[int, str]:
-        sess = await self._ensure_aio()
+        sess = await self._ensure_aio(use_env_proxy)
         if sess is not None:
             try:
                 async with sess.request(
@@ -98,6 +111,7 @@ class AsyncHTTPClient:
                     url,
                     data=body,
                     headers=headers,
+                    allow_redirects=False,
                     timeout=aiohttp.ClientTimeout(total=timeout),
                 ) as resp:
                     return resp.status, await resp.text(errors="replace")
@@ -107,7 +121,11 @@ class AsyncHTTPClient:
         def _sync_req() -> tuple[int, str]:
             req = urllib.request.Request(url, data=body, headers=headers, method=method.upper())
             try:
-                with urllib.request.urlopen(req, timeout=timeout, context=self._ssl_ctx) as r:
+                proxy_handler = urllib.request.ProxyHandler() if use_env_proxy else urllib.request.ProxyHandler({})
+                opener = urllib.request.build_opener(
+                    proxy_handler, _NoRedirect(), urllib.request.HTTPSHandler(context=self._ssl_ctx)
+                )
+                with opener.open(req, timeout=timeout) as r:
                     return int(r.status), r.read().decode("utf-8", errors="replace")
             except urllib.error.HTTPError as he:
                 err_body = he.read().decode("utf-8", errors="replace") if he.fp else ""

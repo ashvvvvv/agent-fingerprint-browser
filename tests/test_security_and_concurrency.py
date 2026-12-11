@@ -1617,10 +1617,11 @@ async def test_5_8_races_5_7_8_9_10_11_gateway_and_manager_races() -> None:
                 call_count = 0
 
                 async def _drop_first_claim_response(
-                    method: str, url: str, body: bytes | None, headers: dict[str, str], timeout: float
+                    method: str, url: str, body: bytes | None, headers: dict[str, str], timeout: float,
+                    use_env_proxy: bool,
                 ) -> tuple[int, str]:
                     nonlocal call_count
-                    st, txt = await orig_do_once(method, url, body, headers, timeout)
+                    st, txt = await orig_do_once(method, url, body, headers, timeout, use_env_proxy)
                     if method.upper() == "POST" and url.endswith("/claim"):
                         call_count += 1
                         seen_idem_headers.append(headers.get("Idempotency-Key") or headers.get("idempotency-key") or "")
@@ -5658,7 +5659,7 @@ console.log("FP_SSO_NODE_OK");
         )
 
     req_txt = (MCP_DIR / "requirements.txt").read_text(encoding="utf-8")
-    assert "websockets>=14.0" in req_txt
+    assert "websockets>=15.0" in req_txt  # explicit WebSocket proxy selection
 
     # Live gateway /{token}/health endpoint (200 valid token, 403 invalid token)
     async with ClusterTestEnv() as env:

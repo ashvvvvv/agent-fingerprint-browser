@@ -117,6 +117,10 @@ def load_gateway_config() -> const.GatewayEndpointConfig:
     def_env_id = raw_def_env if (raw_def_env and const.ENV_ID_RE.fullmatch(raw_def_env)) else ""
     def_tags = tuple(normalize_tags(os.environ.get("FP_BROWSER_TAGS", "")))
 
+    proxy_mode = os.environ.get("FP_BROWSER_PROXY_MODE", "direct").strip().lower()
+    if proxy_mode not in ("direct", "env"):
+        raise const.HarnessError("FP_BROWSER_PROXY_MODE must be direct or env.", error_code="CONFIG_INVALID")
+
     return const.GatewayEndpointConfig(
         http_base=http_root,
         ws_base=ws_root,
@@ -125,6 +129,7 @@ def load_gateway_config() -> const.GatewayEndpointConfig:
         token=token,
         default_env_id=def_env_id,
         default_tags=def_tags,
+        use_env_proxy=proxy_mode == "env",
     )
 
 

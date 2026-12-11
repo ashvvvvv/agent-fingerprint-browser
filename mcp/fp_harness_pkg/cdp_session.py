@@ -20,6 +20,15 @@ from . import config as cfg
 from . import constants as const
 
 
+if websockets is not None:
+    class _GatewayConnect(websockets.connect):
+        def process_redirect(self, exc: Exception) -> Exception:
+            # Gateway URL paths contain credentials. Never follow a redirect.
+            return exc
+else:
+    _GatewayConnect = None
+
+
 class NativeCDPSession:
     """Persistent lightweight CDP browser+target multiplexed WebSocket client."""
 
@@ -107,13 +116,14 @@ class NativeCDPSession:
         return self._reader_task is not None and not self._reader_task.done()
 
     async def connect(self, timeout: float = 15.0) -> None:
-        if websockets is None:
+        if _GatewayConnect is None:
             raise const.HarnessError("Python 'websockets' package is required.", error_code="DEPENDENCY_MISSING")
         ssl_ctx = ssl.create_default_context() if self.ws_url.startswith("wss://") else None
         try:
             self._ws = await asyncio.wait_for(
-                websockets.connect(
+                _GatewayConnect(
                     self.ws_url,
+                    proxy=True if self.gw.use_env_proxy else None,
                     ssl=ssl_ctx,
                     max_size=None,
                     ping_interval=20.0,

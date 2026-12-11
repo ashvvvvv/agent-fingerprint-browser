@@ -265,6 +265,11 @@ python -m venv $HOME\.fp-browser-venv
 
 网关地址读取优先级：`FP_BROWSER_CDP_URL` -> `BROWSER_CDP_URL` -> `~/.hermes/config.yaml` 里的 `browser.cdp_url`。配套的助手操作说明在 [`skills/remote-shared-browser/SKILL.md`](skills/remote-shared-browser/SKILL.md)，复制到对应客户端的技能目录即可。
 
+MCP 客户端默认直连网关。如果运行 MCP 的主机要通过系统代理访问网关，设置 `FP_BROWSER_PROXY_MODE=env`（HTTP 和 WebSocket 均读取各自标准代理环境变量及 `NO_PROXY`，详见客户端库支持的代理类型）。这只影响 MCP 到网关的流量，不改变被控浏览器访问网站的网络配置。`FP_BROWSER_PROXY_MODE=direct` 明确关闭 MCP 代理。两种模式都不会跟随网关重定向；请配置最终 HTTPS 网关地址。
+
+可在空白测试工作区用 `python scripts/bench_mcp_clicks.py --env-id <测试工作区> --samples 30` 做端到端基准。脚本走真正的 MCP 入口，自建离线按钮页，核对最终点击次数，测完关闭测试页并释放租约。输出中位数、P95 和分段耗时。
+
+
 <details>
 <summary>Hermes / Claude Code / Codex / Cursor 挂载配置示例</summary>
 

@@ -156,6 +156,7 @@ class GatewayEndpointConfig:
     token: str              # extracted path token (may be empty on local dev)
     default_env_id: str = ""
     default_tags: tuple[str, ...] = ()
+    use_env_proxy: bool = False
 
 
 @dataclass

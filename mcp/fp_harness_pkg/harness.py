@@ -271,8 +271,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         full_ax: bool = False,
         max_elements: int = 80,
         max_retries: int = 3,
+        action_session: tuple[cdp_session.NativeCDPSession, const.LeaseRecord] | None = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
-        """Internal unlocked observe; caller MUST hold self._op_lock_for(env_id)."""
+        """Observe under the workspace lock; reuse a live action session on the first attempt only."""
         eff_mode = str(mode or "compact").strip().lower()
         if eff_mode not in ("compact", "som", "raw", "raw_image", "receipt"):
             eff_mode = "compact"
@@ -284,11 +285,18 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
         for attempt in range(total_attempts):
             try:
-                cdp, lease = await self._get_exclusive_session(env_id)
-                st, pdata = await self._http.request_json(
-                    "GET", f"{gw.http_base}/profiles/{urllib.parse.quote(env_id, safe='')}", gw=gw, retries=1
-                )
-                env_meta = pdata.get("profile") if st == 200 and isinstance(pdata, dict) else None
+                if attempt == 0 and action_session is not None and action_session[0].is_open:
+                    cdp, lease = action_session
+                else:
+                    cdp, lease = await self._get_exclusive_session(env_id)
+                # A receipt gets its gate signals from a fresh page read and does
+                # not publish profile metadata. Authorization stays at the gateway.
+                env_meta = None
+                if eff_mode != "receipt":
+                    st, pdata = await self._http.request_json(
+                        "GET", f"{gw.http_base}/profiles/{urllib.parse.quote(env_id, safe='')}", gw=gw, retries=1
+                    )
+                    env_meta = pdata.get("profile") if st == 200 and isinstance(pdata, dict) else None
 
                 text, img_bytes, meta = await self._capture_once_on_session(
                     cdp,
@@ -697,7 +705,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         async with self._op_lock_for(clean_eid):
             session_start = clock() if include_timing else 0
             try:
-                cdp, _ = await self._get_exclusive_session(clean_eid)
+                cdp, action_lease = await self._get_exclusive_session(clean_eid)
                 if not cdp.active_session_id or not cdp.active_target_id:
                     await cdp.ensure_active_page()
 
@@ -990,7 +998,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                 obs_text, obs_img, obs_meta = "", None, {}
                 if obs_mode != "none":
                     obs_text, obs_img, obs_meta = await self._observe_unlocked(
-                        clean_eid, mode=obs_mode, max_retries=max_retries
+                        clean_eid, mode=obs_mode, max_retries=max_retries, action_session=(cdp, action_lease)
                     )
                 if include_timing:
                     end = clock()
