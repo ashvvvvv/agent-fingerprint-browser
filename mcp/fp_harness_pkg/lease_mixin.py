@@ -451,33 +451,56 @@ class HarnessLeaseMixin:
             seq = int(h_obj.get("seq") or 0)
 
         out = cfg.sanitize_public_dict(data, gw)
-        if wait_for_resume:
-            deadline = time.monotonic() + max(1, min(300, int(wait_timeout_sec)))
-            resolved = False
-            while time.monotonic() < deadline:
-                chunk_wait = max(1, min(25, int(round(deadline - time.monotonic()))))
-                qs = urllib.parse.urlencode({"seq": str(seq), "timeout": str(chunk_wait)})
-                wst, wdata = await self._http.request_json(
-                    "GET",
-                    f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid, safe='')}/wait-resume?{qs}",
-                    timeout=chunk_wait + 8.0,
-                    gw=gw,
-                    retries=1,
-                )
-                if wst >= 400:
-                    self._raise_gateway_http_error(wst, wdata, clean_eid)
-                if wdata.get("stale"):
-                    out["wait_resume"] = cfg.sanitize_public_dict(wdata, gw)
-                    break
-                if wdata.get("resolved"):
-                    resolved = True
-                    if rec:
-                        rec.paused_by_handoff = False
-                        rec.expires_mono = time.monotonic() + max(rec.ttl_sec, 90)
-                    out["wait_resume"] = cfg.sanitize_public_dict(wdata, gw)
-                    break
-            out["resumed"] = resolved
+        if wait_for_resume and seq > 0:
+            progress = await self.wait_handoff(clean_eid, seq=seq, timeout_sec=wait_timeout_sec)
+            out["wait_resume"] = progress
+            out["resumed"] = progress["resolved"]
         return out
+
+    async def wait_handoff(self, env_id: str, *, seq: int, timeout_sec: int = 25) -> dict[str, Any]:
+        """Wait for an existing occurrence without reissuing it or holding the workspace lock."""
+        clean_eid = cfg._validate_env_id(env_id, allow_auto=False)
+        if isinstance(seq, bool) or not isinstance(seq, int) or seq < 1:
+            raise const.HarnessError("seq must identify a positive handoff occurrence.", "BAD_REQUEST", 400)
+        gw = self._get_gw()
+        deadline = time.monotonic() + min(300, max(1, int(timeout_sec)))
+        state = "pending"
+        current_seq = seq
+        while time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            chunk = max(0.1, min(25.0, remaining))
+            qs = urllib.parse.urlencode({"seq": seq, "timeout": f"{chunk:.2f}", "view": "status"})
+            status, data = await self._http.request_json(
+                "GET",
+                f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid, safe='')}/wait-resume?{qs}",
+                timeout=chunk + 8.0,
+                gw=gw,
+                retries=0,
+            )
+            if status >= 400:
+                self._raise_gateway_http_error(status, data, clean_eid)
+            h_obj = data.get("handoff") if isinstance(data.get("handoff"), dict) else {}
+            observed = h_obj.get("seq")
+            if not isinstance(observed, int) or isinstance(observed, bool):
+                raise const.HarnessError("Gateway returned no handoff sequence.", "HANDOFF_STATUS_INVALID", 502)
+            current_seq = observed
+            if data.get("stale") or current_seq != seq:
+                state = "stale"
+                break
+            if data.get("resolved") is True and h_obj.get("state") == "none":
+                state = "resolved"
+                break
+        # The next operation must revalidate the existing lease via the gateway;
+        # never mark a paused local lease as live solely from this long poll.
+        return {
+            "ok": True, "env_id": clean_eid, "seq": seq, "current_seq": current_seq,
+            "state": state, "resolved": state == "resolved", "stale": state == "stale",
+            "next_action": {
+                "pending": "wait_handoff",
+                "resolved": "observe_fresh_page",
+                "stale": "check_current_handoff",
+            }[state],
+        }
 
     async def shutdown(self) -> None:
         gw = self._get_gw() if self._gw is not None else None

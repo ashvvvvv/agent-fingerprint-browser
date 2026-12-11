@@ -1589,3 +1589,5 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+
+.handoff-inbox-actions { display: inline-flex; gap: .35rem; align-items: center; flex-wrap: wrap; }

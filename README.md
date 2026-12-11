@@ -258,7 +258,8 @@ python -m venv $HOME\.fp-browser-venv
 | `fp_observe` | 获取当前页面状态头、可交互元素列表（`@eN`）及可选离屏编号截图（`compact` / `som` / `raw`） |
 | `fp_act` | 执行单步或批量操作；默认返回轻量回执。需要新元素引用时传 `observe_after: "compact"`，需要截图时显式传 `som` 或 `raw`。传 `include_timing: true` 返回分段耗时。 |
 | `fp_verify_readonly` | 临时以只读租约抓一次页面快照，不改页面也不抢焦点 |
-| `fp_request_handoff` | 遇到登录失效、2FA 或验证码时暂停自动化，红框提醒人工处理 |
+| `fp_request_handoff` | 静默暂停工作区、通知管理台，返回此次接管的序号 `seq` |
+| `fp_wait_handoff` | 用同一个 `seq` 等待人工完成。超时可继续等，不会重复发起或抢焦点；恢复后先观察新页面，不重放操作 |
 | `fp_release_env` | 结束任务并释放环境锁 |
 
 默认回执报告此批动作的执行和现有验证门禁，不等同于业务结果已经成功，也不生成新的元素引用。下一个独立批次若需要 `@eN`，先调用 `fp_observe`，或在本批显式要求 `observe_after: "compact"`。从页面采集到的验证状态仍会检查；不要在接管期间继续交互。计时默认关闭，打开后仅返回数字（毫秒）。`settle_ms` 是 `execution_ms` 的子集，计直接动作等待；导航内部等待计入执行耗时，网络传输和模型等待未计入。

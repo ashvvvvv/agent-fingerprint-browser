@@ -24,7 +24,8 @@ Always prefer the **`fp_browser` MCP tools** (registered in Hermes as `mcp__fp_b
 | `fp_observe` | `mcp__fp_browser__fp_observe` | Read-only workspace snapshot returning a 5-line HUD header, `@eN` interactive refs, and optional out-of-band `[N]` visual marks (`mode="som"`). |
 | `fp_act` | `mcp__fp_browser__fp_act` | Execute single or batched native actions (`click`, `type`, `fill`, `press`, `scroll`, `navigate`, `switch_tab`, `back_or_close_popup`) with automatic micro-settle and popup tab following. |
 | `fp_verify_readonly` | `mcp__fp_browser__fp_verify_readonly` | Independent hardware-enforced read-only inspection (`mode="som"`), automatically acquiring and releasing a short-lived `readonly` lease. |
-| `fp_request_handoff` | `mcp__fp_browser__fp_request_handoff` | Pause automation on `env_id`, focus its color-coded window (with a `#DC2626` pending border), and request human assistance on the remote desktop. |
+| `fp_request_handoff` | `mcp__fp_browser__fp_request_handoff` | Quietly pause the workspace and queue an operator notification in the management console without focusing a window. Returns the occurrence sequence. |
+| `fp_wait_handoff` | `mcp__fp_browser__fp_wait_handoff` | Wait for that exact sequence without opening a window, creating another request, or reading the page. |
 | `fp_release_env` | `mcp__fp_browser__fp_release_env` | Release the exclusive workspace lease when your task finishes. |
 
 ### Prohibited Legacy Operations
@@ -70,7 +71,8 @@ If an intermediate step triggers a top-level navigation, opens a new `target="_b
 2. **Verification Challenges, 2FA, Login Expiry & High-Impact Actions**:
    - When the HUD header reports `[COMPLIANCE_GATE: handoff_required (reason=...)]` (such as a human verification challenge / CAPTCHA / Turnstile, 2FA/OTP prompt, or expired login session), **never** attempt to click, solve, wait out, or work around the challenge.
    - Likewise, pause before irreversible high-impact operations (payments, account/security changes, deletions).
-   - Immediately call `fp_request_handoff(env_id=..., reason=..., message=...)` and inform the user which workspace (`env_id` and window border color) is awaiting their action on the shared remote desktop (via Web noVNC or RDP). Once the user finishes and clicks **"完成接管"**, resume normal inspection.
+   - Immediately call `fp_request_handoff(env_id=..., reason=..., message=...)` and tell the operator which workspace is waiting in the management console. They can choose **打开** to focus only that workspace (via Web noVNC or RDP), complete the manual step, then choose **完成接管**.
+   - Save the returned `handoff.seq` and call `fp_wait_handoff(env_id=..., seq=...)` when ready to wait. If pending, repeat the wait with the same sequence, not the request. If stale, check the current occurrence instead of assuming it was resolved. After a confirmed resolution, run `fp_observe` again; never replay an interrupted batch or use its old references.
    - While a workspace is in `handoff_pending`, automated read/write and screenshot requests to that workspace return `423 ENV_HANDOFF_PENDING` to protect credential entry privacy and keyboard focus, while other workspaces (`env-02`, etc.) continue operating normally in the background.
 
 ---

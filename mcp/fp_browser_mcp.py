@@ -325,9 +325,9 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "name": "fp_request_handoff",
         "description": (
             "Pause automated operations on env_id and request human assistance on the shared remote "
-            "desktop (e.g. for login expiration, 2FA/OTP entry, human verification challenges, or "
-            "high-impact confirmation). Highlights the workspace window border in red, displays a "
-            "status badge, and optionally waits for the operator to click '完成接管'."
+            "desktop (e.g. for login expiry, 2FA, human verification, or high-impact confirmation). "
+            "Queues a quiet dashboard notification and returns a handoff sequence without focusing a window. "
+            "Use fp_wait_handoff to wait later without creating another request."
         ),
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
         "inputSchema": {
@@ -365,6 +365,27 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
             },
             "required": ["env_id", "reason"],
+        },
+    },
+    {
+        "name": "fp_wait_handoff",
+        "description": (
+            "Check or wait for an existing handoff sequence without opening windows, triggering "
+            "another handoff, or reading page content. If resolved, observe the fresh page before "
+            "issuing any new actions; never replay an interrupted batch."
+        ),
+        "annotations": {"readOnlyHint": True, "destructiveHint": False},
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "env_id": {"type": "string", "description": "Workspace ID."},
+                "seq": {"type": "integer", "minimum": 1, "description": "Sequence returned by fp_request_handoff."},
+                "timeout_sec": {
+                    "type": "integer", "minimum": 1, "maximum": 300, "default": 25,
+                    "description": "How long to wait before returning pending. Call again with the same sequence.",
+                },
+            },
+            "required": ["env_id", "seq"],
         },
     },
     {
@@ -510,7 +531,7 @@ class DualFramingStdioServer:
                 h_obj = res.get("handoff") if isinstance(res.get("handoff"), dict) else {}
                 summary = (
                     f"[HANDOFF_REQUESTED: env={env_id} ({prof.get('name', env_id)}) | "
-                    f"border={prof.get('color', 'red')} (#DC2626 pending) | "
+                    f"seq={h_obj.get('seq', 0)} | status={res.get('wait_resume', {}).get('state', 'pending')} | "
                     f"reason={h_obj.get('reason', args.get('reason'))} | "
                     f"queue_pos={res.get('queue_position', 1)} | "
                     f"focused={res.get('focused', False)}]\n"
@@ -520,6 +541,13 @@ class DualFramingStdioServer:
                     "content": self._build_content_blocks(summary),
                     "isError": False,
                 }
+
+            if name == "fp_wait_handoff":
+                env_id = _validate_mcp_env_id(args.get("env_id"), allow_auto=False)
+                res = await self.core.wait_handoff(
+                    env_id, seq=args.get("seq"), timeout_sec=int(args.get("timeout_sec") or 25)
+                )
+                return {"content": self._build_content_blocks(json.dumps(res, ensure_ascii=False)), "isError": False}
 
             if name == "fp_release_env":
                 env_id = _validate_mcp_env_id(args.get("env_id"), allow_auto=False)

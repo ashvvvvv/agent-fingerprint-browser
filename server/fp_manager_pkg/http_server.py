@@ -461,7 +461,10 @@ class AsyncHTTPServer:
                         tmo_val = float((qmap.get("timeout") or ["25"])[0] or 25.0)
                     except ValueError as exc:
                         raise ValueError("seq 或 timeout 参数格式无效") from exc
-                    await self._send_json(writer, 200, await self.mgr.agent_wait_resume(rest[0], seq=seq_val, timeout_sec=tmo_val))
+                    status_only = qmap.get("view") == ["status"]
+                    await self._send_json(writer, 200, await self.mgr.agent_wait_resume(
+                        rest[0], seq=seq_val, timeout_sec=tmo_val, status_only=status_only
+                    ))
                 elif len(rest) == 2 and method == "POST":
                     payload = self._parse_json_body(raw_body)
                     res = await self.mgr.agent_profile_action(

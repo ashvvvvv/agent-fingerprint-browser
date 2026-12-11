@@ -209,7 +209,9 @@ class HandoffMixin:
             "profile": prof_out,
         }
 
-    async def agent_wait_resume(self, env_id: str, seq: int = 0, timeout_sec: float = 25.0) -> dict:
+    async def agent_wait_resume(
+        self, env_id: str, seq: int = 0, timeout_sec: float = 25.0, *, status_only: bool = False
+    ) -> dict:
         wait_s = max(0.1, min(28.0, float(timeout_sec)))
         async with self.state_lock:
             self._require_agent_profile_locked(env_id)
@@ -225,12 +227,19 @@ class HandoffMixin:
                 pass
 
         async with self.state_lock:
-            prof = dict(self._require_agent_profile_locked(env_id))
+            prof = self._require_agent_profile_locked(env_id)
+            if not status_only:
+                prof = dict(prof)
             h_after = self._public_handoff_locked(env_id)
             stale = seq > 0 and int(h_after.get("seq", 0)) != seq
             resolved = h_after.get("state") != "pending" and not stale
             active_id = self.state.get("agent_active_id") or ""
 
+        if status_only:
+            return {
+                "ok": True, "env_id": env_id, "stale": stale, "resolved": resolved,
+                "handoff": {"state": h_after["state"], "seq": h_after["seq"]},
+            }
         prof_out = await self.serialize_profile(prof, active_id, include_tabs=resolved)
         return {
             "ok": True,

@@ -107,6 +107,7 @@ let isAuthed = false;
 let pollTimer = null;
 let handoffPollBusy = false;
 let handoffInboxSignature = "";
+let handoffPendingCount = 0;
 let authEpoch = 0;
 
 function esc(v) {
@@ -132,7 +133,8 @@ function syncPageTitle() {
     document.title = '登录 · 指纹控制台';
     return;
   }
-  document.title = (curView === 'api') ? '指纹控制台 · 网关接口' : '指纹控制台';
+  const title = (curView === 'api') ? '指纹控制台 · 网关接口' : '指纹控制台';
+  document.title = (handoffPendingCount ? '(' + handoffPendingCount + ' 待接管) ' : '') + title;
 }
 
 function toggleLoginPw() {
@@ -152,6 +154,7 @@ function enterLoginView(errMsg = '') {
   isAuthed = false;
   authEpoch += 1;
   handoffInboxSignature = '';
+  handoffPendingCount = 0;
   const inbox = document.getElementById('handoffInbox');
   if (inbox) inbox.hidden = true;
   csrfToken = '';
@@ -340,6 +343,8 @@ async function pollHandoffInbox() {
     const signature = JSON.stringify([data.total, items]);
     if (signature === handoffInboxSignature) return;
     handoffInboxSignature = signature;
+    handoffPendingCount = Number(data.total) || items.length;
+    syncPageTitle();
     const inbox = document.getElementById('handoffInbox');
     const status = document.getElementById('handoffInboxStatus');
     const list = document.getElementById('handoffInboxItems');
@@ -348,12 +353,28 @@ async function pollHandoffInbox() {
     status.textContent = items.length ? '待人工接管：' + (data.total || items.length) + ' 个工作区' : '';
     list.replaceChildren();
     for (const item of items) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'btn btn-sm';
-      button.textContent = '打开 ' + item.env_id + ' · ' + (item.reason_label || '待处理');
-      button.addEventListener('click', () => doAct(item.env_id, 'focus'));
-      list.append(button);
+      const row = document.createElement('div');
+      row.className = 'handoff-inbox-actions';
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'btn btn-sm';
+      open.textContent = '打开 ' + item.env_id + ' · ' + (item.reason_label || '待处理');
+      open.addEventListener('click', () => doAct(item.env_id, 'focus'));
+      row.append(open);
+      if (item.handoff_id) {
+        const done = document.createElement('button');
+        done.type = 'button';
+        done.className = 'btn btn-sm btn-primary';
+        done.textContent = '完成接管';
+        done.setAttribute('aria-label', '完成 ' + item.env_id + ' 的人工接管');
+        done.addEventListener('click', async () => {
+          done.disabled = true;
+          try { await doAct(item.env_id, 'resume', item.handoff_id); }
+          finally { done.disabled = false; }
+        });
+        row.append(done);
+      }
+      list.append(row);
     }
   } catch {
     // The existing profile list remains a fallback during rollout or a
@@ -782,10 +803,11 @@ async function doAct(id, action, occurrence = "") {
     } else if (tips[action]) {
       toast(tips[action]);
     }
-    await loadProfiles();
     if (action === 'resume' || action === 'focus') void pollHandoffInbox();
+    await loadProfiles();
   } catch (e) {
     toast(e.message);
+    if (action === 'resume') void pollHandoffInbox();
   }
 }
 

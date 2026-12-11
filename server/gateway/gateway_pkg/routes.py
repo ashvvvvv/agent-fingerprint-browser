@@ -176,7 +176,11 @@ async def api_wait_resume(request: web.Request) -> web.Response:
     seq = request.query.get("seq", "0")
     timeout_s = request.query.get("timeout", "25")
     session: aiohttp.ClientSession = request.app["session"]
-    qs = urllib.parse.urlencode({"seq": seq, "timeout": timeout_s})
+    wait_query = {"seq": seq, "timeout": timeout_s}
+    status_only = request.query.get("view") == "status"
+    if status_only:
+        wait_query["view"] = "status"
+    qs = urllib.parse.urlencode(wait_query)
     url = f"{mgr_client._mgr_base(request.app)}/api/agent/profiles/{urllib.parse.quote(env_id, safe='')}/wait-resume?{qs}"
     async with session.get(
         url,
@@ -187,7 +191,15 @@ async def api_wait_resume(request: web.Request) -> web.Response:
         if resp.status >= 400:
             mgr_client._raise_for_manager_error(resp.status, raw)
         data = json.loads(raw)
-        if isinstance(data.get("profile"), dict):
+        if status_only:
+            # Also keep the response small during a rolling manager upgrade.
+            handoff = data.get("handoff") or {}
+            data = {
+                "ok": bool(data.get("ok")), "env_id": env_id, "stale": bool(data.get("stale")),
+                "resolved": bool(data.get("resolved")),
+                "handoff": {"state": handoff.get("state"), "seq": handoff.get("seq")},
+            }
+        elif isinstance(data.get("profile"), dict):
             vp, wb = await mgr_client.probe_viewport_for_profile(request.app, data["profile"])
             data["profile"] = cfg.sanitize_profile_for_agent(data["profile"], viewport=vp, window_bounds=wb, request=request)
         return web.json_response(data, status=200)
