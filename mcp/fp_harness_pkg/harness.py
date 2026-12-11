@@ -10,7 +10,7 @@ import os
 import random
 import re
 import time
-from typing import Any
+from typing import Any, Awaitable, Callable
 import urllib.parse
 
 from PIL import Image
@@ -61,39 +61,19 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         mode: str,
         full_ax: bool,
         max_elements: int,
+        load_profile_meta: Callable[[], Awaitable[dict[str, Any] | None]] | None = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
-        """Execute single-RTT C++ read-only pipeline + out-of-band Pillow SoM."""
+        """Overlap independent observation reads; build the view after all finish."""
         if not cdp.active_session_id or not cdp.active_target_id:
             await cdp.ensure_active_page()
         sid = cdp.active_session_id
         want_image = mode in ("som", "raw", "raw_image")
 
-        coros: list[Any] = [
-            cdp.send("Page.getLayoutMetrics", session_id=sid, timeout=10.0),
-            cdp.send("Accessibility.getFullAXTree", session_id=sid, timeout=12.0),
-            cdp.send(
-                "DOMSnapshot.captureSnapshot",
-                {
-                    "computedStyles": ["display", "visibility", "opacity", "pointer-events", "cursor"],
-                    "includePaintOrder": True,
-                    "includeDOMRects": True,
-                },
-                session_id=sid,
-                timeout=12.0,
-            ),
-            cdp.refresh_tab_list(),
-        ]
-        if want_image:
-            coros.append(
-                cdp.send(
-                    "Page.captureScreenshot",
-                    {"format": "png", "captureBeyondViewport": False},
-                    session_id=sid,
-                    timeout=15.0,
-                )
-            )
-
-        results = await asyncio.gather(*coros)
+        results = await obs.capture_read_bundle(
+            cdp, sid, want_image=want_image, load_profile_meta=load_profile_meta
+        )
+        if load_profile_meta is not None:
+            env_meta = results.pop()
         metrics_res = results[0]
         ax_res = results[1]
         snap_res = results[2]
@@ -292,20 +272,22 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     cdp, lease = await self._get_exclusive_session(env_id)
                 # A receipt gets its gate signals from a fresh page read and does
                 # not publish profile metadata. Authorization stays at the gateway.
-                env_meta = None
-                if eff_mode != "receipt":
+                async def load_profile_meta() -> dict[str, Any] | None:
                     st, pdata = await self._http.request_json(
                         "GET", f"{gw.http_base}/profiles/{urllib.parse.quote(env_id, safe='')}", gw=gw, retries=1
                     )
-                    env_meta = pdata.get("profile") if st == 200 and isinstance(pdata, dict) else None
+                    val = pdata.get("profile") if st == 200 and isinstance(pdata, dict) else None
+                    return val if isinstance(val, dict) else None
 
+                capture_options = {} if eff_mode == "receipt" else {"load_profile_meta": load_profile_meta}
                 text, img_bytes, meta = await self._capture_once_on_session(
                     cdp,
                     lease=lease,
-                    env_meta=env_meta,
+                    env_meta=None,
                     mode=eff_mode,
                     full_ax=full_ax,
                     max_elements=max(10, min(150, int(max_elements))),
+                    **capture_options,
                 )
                 transient_reason = self._is_transient_page_failure(
                     meta["url"], meta["title"], meta["total_dom_nodes"]
@@ -981,8 +963,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             stopped_reason = "navigation_or_popup"
                             break
 
+                executed_steps = sum(step.get("status") != "blocked_by_compliance_gate" for step in step_results)
                 summary_obj: dict[str, Any] = {
-                    "executed_steps": len(step_results),
+                    "executed_steps": executed_steps,
                     "total_steps": len(actions),
                     "steps": step_results,
                 }
@@ -990,9 +973,14 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     summary_obj["stopped_at_step"] = stopped_at_step
                     summary_obj["reason"] = stopped_reason
 
-                summary_line = f"[BATCH_ACT: executed={len(step_results)}/{len(actions)}"
+                if stopped_reason and stopped_reason.startswith("compliance_gate_blocked"):
+                    summary_obj["next_action"] = "notify_user_in_chat"
+
+                summary_line = f"[BATCH_ACT: executed={executed_steps}/{len(actions)}"
                 if stopped_at_step is not None:
                     summary_line += f" | stopped_at_step={stopped_at_step} reason={stopped_reason}"
+                if summary_obj.get("next_action") == "notify_user_in_chat":
+                    summary_line += " | next_action=notify_user_in_chat"
                 summary_line += f" | steps={json.dumps(step_results, ensure_ascii=False)}]"
 
                 observation_start = clock() if include_timing else 0

@@ -79,3 +79,32 @@ def test_mcp_action_defaults_to_receipt_but_explicit_snapshot_survives():
     server.core.act.reset_mock()
     asyncio.run(server._dispatch_tool_call("fp_act", {**args, "observe_after": "compact", "include_timing": True}))
     server.core.act.assert_awaited_once_with("env-01", args["actions"], observe_after="compact", include_timing=True)
+
+
+def test_detected_gate_requests_chat_not_takeover(monkeypatch):
+    """Detection is not a request to change workspace state."""
+    core = harness.BrowserHarnessCore()
+    page = SimpleNamespace(
+        active_session_id="session", active_target_id="target", active_loader_id="document",
+        active_url="https://example.test/gate", active_title="Policy test", _last_compliance_url="",
+        last_ax_texts=[], ref_table={}, last_compliance_gate="clear",
+    )
+    core._get_exclusive_session = AsyncMock(return_value=(page, None))
+    core.request_handoff = AsyncMock(side_effect=AssertionError("must not create a handoff"))
+    core._http.request_json = AsyncMock(side_effect=AssertionError("must not change workspace state"))
+    click = AsyncMock(side_effect=AssertionError("must not dispatch input"))
+    monkeypatch.setattr(harness.inp, "dispatch_mouse_click_sequence", click)
+    monkeypatch.setattr(harness.obs, "detect_passive_compliance_gate", lambda *args: (
+        "handoff_required", "captcha_challenge",
+    ))
+
+    text, image, report = asyncio.run(core.act(
+        "env-01", [{"type": "click", "x": 20, "y": 20, "coord_space": "viewport_css"}], observe_after="none"
+    ))
+    assert image is None
+    assert report["executed_steps"] == 0
+    assert report["next_action"] == "notify_user_in_chat"
+    assert "next_action=notify_user_in_chat" in text
+    click.assert_not_awaited()
+    core.request_handoff.assert_not_awaited()
+    core._http.request_json.assert_not_awaited()

@@ -171,3 +171,42 @@ def test_receipt_reconnects_for_observation_only_after_transient_disconnect(monk
     assert out[2]["retries_used"] == 1
     assert [call.args[0] for call in core._capture_once_on_session.await_args_list] == [old, new]
     old.close.assert_awaited_once()
+
+
+def test_metadata_request_overlaps_read_only_capture(monkeypatch):
+    async def verify():
+        core = harness.BrowserHarnessCore()
+        gw = constants.GatewayEndpointConfig(
+            "https://gateway", "wss://gateway", "https://gateway", "wss://gateway", ""
+        )
+        core._gw = gw
+        cdp = cdp_session.NativeCDPSession("env-01", "wss://gateway", "exclusive", gw)
+        cdp.active_target_id = "fixture-target"
+        cdp.active_session_id = "fixture-session"
+        cdp.active_url = "about:blank"
+        cdp.refresh_tab_list = AsyncMock(return_value=([], 1))
+        meta_started, capture_started = asyncio.Event(), asyncio.Event()
+
+        async def send(*a, **k):
+            capture_started.set()
+            await meta_started.wait()
+            return {}
+
+        async def profile(*a, **k):
+            meta_started.set()
+            await capture_started.wait()
+            return 200, {"profile": {"name": "Fixture workspace"}}
+
+        cdp.send = send
+        core._http.request_json = profile
+        core._get_exclusive_session = AsyncMock(return_value=(cdp, SimpleNamespace(
+            env_id="env-01", owner="tester", mode="exclusive", expires_mono=0,
+        )))
+        monkeypatch.setattr(harness.obs, "_extract_candidates_from_snapshot", lambda *a, **k: ([], {}, 5))
+        response, image, _ = await asyncio.wait_for(
+            core._observe_unlocked("env-01", mode="compact"), timeout=2
+        )
+        assert "Fixture workspace" in response
+        assert image is None
+
+    asyncio.run(verify())

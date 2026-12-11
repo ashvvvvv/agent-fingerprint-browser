@@ -4,10 +4,58 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from . import cdp_session
 from . import constants as const
+
+
+async def capture_read_bundle(
+    cdp: cdp_session.NativeCDPSession,
+    sid: str,
+    *,
+    want_image: bool,
+    load_profile_meta: Callable[[], Awaitable[dict[str, Any] | None]] | None = None,
+) -> list[Any]:
+    """Collect fresh read-only CDP data and optional HTTP metadata together."""
+    coros: list[Any] = [
+        cdp.send("Page.getLayoutMetrics", session_id=sid, timeout=10.0),
+        cdp.send("Accessibility.getFullAXTree", session_id=sid, timeout=12.0),
+        cdp.send(
+            "DOMSnapshot.captureSnapshot",
+            {
+                "computedStyles": ["display", "visibility", "opacity", "pointer-events", "cursor"],
+                "includePaintOrder": True,
+                "includeDOMRects": True,
+            },
+            session_id=sid,
+            timeout=12.0,
+        ),
+        cdp.refresh_tab_list(),
+    ]
+    if want_image:
+        coros.append(
+            cdp.send(
+                "Page.captureScreenshot",
+                {"format": "png", "captureBeyondViewport": False},
+                session_id=sid,
+                timeout=15.0,
+            )
+        )
+
+    if load_profile_meta is not None:
+        coros.append(load_profile_meta())
+    tasks = [asyncio.create_task(coro) for coro in coros]
+    try:
+        results = await asyncio.gather(*tasks)
+    except BaseException:
+        # Don't let an orphaned read mutate session metadata after this
+        # attempt exits and a later attempt takes the workspace lock.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    return results
 
 
 def _s_get(strings: list[str], idx: Any) -> str:
