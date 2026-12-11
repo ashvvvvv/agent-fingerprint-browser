@@ -137,3 +137,77 @@ def test_insert_rejects_control_keys_before_any_input():
     with pytest.raises(constants.HarnessError):
         asyncio.run(core.act("env-01", [{"type": "fill", "text_mode": "insert", "text": "a\tb"}]))
     core._get_exclusive_session.assert_not_awaited()
+
+
+def test_checkpoint_overlaps_independent_reads():
+    page = fixture_page("Confirmed order")
+
+    async def run():
+        reading_ax, reading_tabs = asyncio.Event(), asyncio.Event()
+
+        async def ax(*args, **kwargs):
+            reading_ax.set()
+            await reading_tabs.wait()
+            return {"nodes": [{"name": {"value": "Confirmed order"}}]}
+
+        async def tabs():
+            reading_tabs.set()
+            await reading_ax.wait()
+
+        page.send = ax
+        page.refresh_tab_list = tabs
+        return await asyncio.wait_for(checkpoints.check_page(page, {
+            "accessible_text_contains": "Confirmed order",
+        }, refresh=True), timeout=1)
+
+    assert asyncio.run(run()).code is None
+
+
+@pytest.mark.parametrize("change", ["url", "loader", "tab_closed", "dialog"])
+def test_parallel_checkpoint_rejects_mixed_page_data(change):
+    page = fixture_page("Confirmed order")
+
+    async def refresh():
+        if change == "url":
+            page.active_url = "https://example.test/other"
+        elif change == "loader":
+            page.active_loader_id = "new-loader"
+        elif change == "tab_closed":
+            page.known_pages.clear()
+        else:
+            page.open_dialogs.append({"type": "alert"})
+
+    page.refresh_tab_list = refresh
+    result = asyncio.run(checkpoints.check_page(page, {
+        "accessible_text_contains": "Confirmed order",
+    }, refresh=True))
+    assert result.code == ("js_dialog_opened" if change == "dialog" else "checkpoint_page_changed")
+
+
+def test_failed_ax_read_cancels_tab_refresh_before_returning():
+    page = fixture_page("Confirmed order")
+
+    async def run():
+        refresh_started = asyncio.Event()
+        refresh_drained = asyncio.Event()
+
+        async def ax(*args, **kwargs):
+            await refresh_started.wait()
+            raise TimeoutError("AX unavailable")
+
+        async def tabs():
+            refresh_started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                refresh_drained.set()
+
+        page.send = ax
+        page.refresh_tab_list = tabs
+        with pytest.raises(TimeoutError, match="AX unavailable"):
+            await asyncio.wait_for(checkpoints.check_page(page, {
+                "accessible_text_contains": "Confirmed order",
+            }, refresh=True), timeout=1)
+        assert refresh_drained.is_set()
+
+    asyncio.run(run())

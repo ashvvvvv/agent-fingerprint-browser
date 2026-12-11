@@ -1,6 +1,7 @@
 """Restrained read-only assertions for explicit, short action batches."""
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -75,23 +76,38 @@ def collect_checkpoints(actions: list[dict[str, Any]]) -> dict[int, dict[str, st
 
 
 async def check_page(cdp, spec: dict[str, str], *, refresh: bool) -> CheckpointResult:
-    if refresh:
-        await cdp.refresh_tab_list()
+    def identity():
+        return (cdp.active_session_id, cdp.active_target_id, cdp.active_loader_id, cdp.active_url)
+
     if cdp.open_dialogs:
         return CheckpointResult("js_dialog_opened")
-    sid = cdp.active_session_id
-    target = cdp.active_target_id
-    loader = cdp.active_loader_id
-    url = cdp.active_url
+    sid, target, loader, url = initial = identity()
     if not sid or not target or target not in cdp.known_pages:
+        if refresh:
+            await cdp.refresh_tab_list()
+            return await check_page(cdp, spec, refresh=False)
         return CheckpointResult("checkpoint_no_active_page")
-    # Use a normal read-only CDP command, not injected JavaScript or a screenshot.
-    snapshot = await cdp.send("Accessibility.getFullAXTree", session_id=sid, timeout=8.0)
+
+    # Read-only: request the tab metadata and AX tree in the same round trip.
+    # Never match AX from one document against the URL/title of another.
+    async def read_ax():
+        return await cdp.send("Accessibility.getFullAXTree", session_id=sid, timeout=8.0)
+
+    if refresh:
+        tasks = [asyncio.create_task(read_ax()), asyncio.create_task(cdp.refresh_tab_list())]
+        try:
+            snapshot, _ = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+    else:
+        snapshot = await read_ax()
+
     if cdp.open_dialogs:
         return CheckpointResult("js_dialog_opened")
-    if (sid, target, loader, url) != (
-        cdp.active_session_id, cdp.active_target_id, cdp.active_loader_id, cdp.active_url
-    ):
+    if initial != identity() or target not in cdp.known_pages:
         return CheckpointResult("checkpoint_page_changed")
     _, labels = obs._parse_ax_map(snapshot)
     gate, reason = obs.detect_passive_compliance_gate(url, cdp.active_title, labels, [])

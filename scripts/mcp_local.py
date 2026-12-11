@@ -16,8 +16,11 @@ def main() -> None:
     parser.add_argument("--gateway-port", type=int, default=9224, help="Local published port of fp-gateway.")
     parser.add_argument("--benchmark-env", help="Run the benchmark on an explicitly selected disposable workspace.")
     parser.add_argument("--samples", type=int, default=30)
-    parser.add_argument("--mode", choices=("receipt", "compact"), default="receipt")
+    parser.add_argument("--mode", choices=("receipt", "compact", "none"), default="receipt")
+    parser.add_argument("--checkpoint", action="store_true", help="Verify each benchmark click.")
     args = parser.parse_args()
+    if args.checkpoint and not args.benchmark_env:
+        parser.error("--checkpoint requires --benchmark-env.")
     if not 1 <= args.gateway_port <= 65535:
         parser.error("--gateway-port must be between 1 and 65535")
     token = os.environ.get("CDP_TOKEN", "")
@@ -29,6 +32,8 @@ def main() -> None:
     if args.benchmark_env:
         argv = [str(ROOT / "scripts/bench_mcp_clicks.py"), "--env-id", args.benchmark_env,
                 "--samples", str(args.samples), "--mode", args.mode]
+        if args.checkpoint:
+            argv.append("--checkpoint")
     else:
         argv = [str(ROOT / "mcp/fp_browser_mcp.py")]
     os.execve(sys.executable, [sys.executable, *argv], env)

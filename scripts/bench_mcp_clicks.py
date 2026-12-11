@@ -14,11 +14,11 @@ import time
 FIXTURE = b"""<!doctype html><meta charset=utf-8><title>MCP click benchmark</title>
 <style>body{margin:0}button{position:absolute;top:24px;left:24px;width:210px;height:80px}</style>
 <button id=b>MCP fixture count 0</button>
-<script>let n=0;b.onclick=()=>b.textContent='MCP fixture count '+(++n);</script>"""
+<script>let n=0;b.onclick=()=>b.textContent='MCP fixture count '+(++n)+' done';</script>"""
 ENTRYPOINT = Path(__file__).resolve().parents[1] / "mcp" / "fp_browser_mcp.py"
 
 
-async def bench(env_id: str, samples: int, mode: str) -> dict:
+async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = False) -> dict:
     process = await asyncio.create_subprocess_exec(
         sys.executable, "-u", str(ENTRYPOINT),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -78,8 +78,12 @@ async def bench(env_id: str, samples: int, mode: str) -> dict:
             fixture_confirmed = True
             click = {"type": "click", "x": 100, "y": 55, "coord_space": "viewport_css"}
             for i in range(samples + 2):
+                # Include the suffix so the assertion rejects e.g. 10 when expecting 1.
+                action = {**click, "expect": {
+                    "accessible_text_contains": f"MCP fixture count {i + 1} done",
+                }} if checkpoint else click
                 start = time.monotonic()
-                result = await tool("fp_act", actions=[click], include_timing=True, observe_after=mode)
+                result = await tool("fp_act", actions=[action], include_timing=True, observe_after=mode)
                 wall_ms = (time.monotonic() - start) * 1000
                 match = re.search(r"\[TIMING: (\{.*\})\]", result)
                 if "[BATCH_ACT: executed=1/1" not in result or "stopped_at_step=" in result or not match:
@@ -103,7 +107,7 @@ async def bench(env_id: str, samples: int, mode: str) -> dict:
         raise RuntimeError("fixture or lease cleanup was not confirmed")
     wall = sorted(sample["wall_ms"] for sample in timings)
     return {
-        "mode": mode, "warmup": 2, "samples": len(timings),
+        "mode": mode, "checkpoint": checkpoint, "warmup": 2, "samples": len(timings),
         "wall_p95_ms": round(wall[math.ceil(0.95 * len(wall)) - 1], 1),
         "median_ms": {key: round(statistics.median(x[key] for x in timings), 1) for key in timings[0]},
         "clicks_verified": samples + 2, "fixture_closed": fixture_closed, "lease_released": released,
@@ -114,12 +118,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-id", required=True, help="Explicit disposable test workspace; never use a real account.")
     parser.add_argument("--samples", type=int, default=30)
-    parser.add_argument("--mode", choices=("receipt", "compact"), default="receipt")
+    parser.add_argument("--mode", choices=("receipt", "compact", "none"), default="receipt")
+    parser.add_argument("--checkpoint", action="store_true", help="Verify the updated counter after every click.")
     args = parser.parse_args()
+    if args.mode == "none" and not args.checkpoint:
+        parser.error("--mode none requires --checkpoint to verify each click.")
     if not 1 <= args.samples <= 100:
         parser.error("--samples must be between 1 and 100")
     try:
-        print(json.dumps(asyncio.run(bench(args.env_id, args.samples, args.mode)), indent=2))
+        print(json.dumps(asyncio.run(bench(args.env_id, args.samples, args.mode, checkpoint=args.checkpoint)), indent=2))
     except RuntimeError as err:
         raise SystemExit(str(err)) from None
     except (TimeoutError, OSError, ValueError):
