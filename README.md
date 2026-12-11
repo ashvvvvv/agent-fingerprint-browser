@@ -264,7 +264,7 @@ python -m venv $HOME\.fp-browser-venv
 
 默认回执报告此批动作的执行和现有验证门禁，不等同于业务结果已经成功，也不生成新的元素引用。下一个独立批次若需要 `@eN`，先调用 `fp_observe`，或在本批显式要求 `observe_after: "compact"`。从页面采集到的验证状态仍会检查；不要在接管期间继续交互。计时默认关闭，打开后仅返回数字（毫秒）。`settle_ms` 是 `execution_ms` 的子集，计直接动作等待；导航内部等待计入执行耗时，网络传输和模型等待未计入。
 
-如果已有下一步需要的引用或坐标，可在一个 `fp_act` 批次里填写、点击和核对结果。给动作加 `expect` 可断言执行后页面的 `origin`（精确匹配）、`title_contains` 或 `accessible_text_contains`。不匹配、出现对话框或检查时页面切换都会停止后续步骤；已完成的动作不回滚也不自动重放。检查只读取当前页面的无障碍信息，不注入脚本。对普通文本框，`text_mode: "insert"` 可以一次插入可打印文本；依赖逐键事件或快捷键的控件继续使用默认行为。
+如果已有下一步需要的引用或坐标，可在一个 `fp_act` 批次里填写、点击和核对结果。给动作加 `expect` 可断言执行后页面的 `origin`（精确匹配）、`title_contains` 或 `accessible_text_contains`。不匹配、出现对话框或检查时页面切换都会停止后续步骤；已完成的动作不回滚也不自动重放。检查只读取当前页面的无障碍信息，不注入脚本。对普通文本框，`text_mode: "insert"` 可以一次插入可打印文本；依赖逐键事件或快捷键的控件继续使用默认行为。普通文本框已有新鲜的 `ref` 时，可同时传 `focus_mode: "element"`：客户端直接聚焦，并确认该元素确实获得焦点后才输入，不会补做一次鼠标点击。只支持顶层页面可编辑的文本框；焦点被页面抢走时停止，不把内容写进别的字段。需要先点开或依赖鼠标事件的控件继续用默认 `pointer`。
 
 网关地址读取优先级：`FP_BROWSER_CDP_URL` -> `BROWSER_CDP_URL` -> `~/.hermes/config.yaml` 里的 `browser.cdp_url`。配套的助手操作说明在 [`skills/remote-shared-browser/SKILL.md`](skills/remote-shared-browser/SKILL.md)，复制到对应客户端的技能目录即可。
 

@@ -772,15 +772,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                     elif kind in ("type", "fill"):
                         txt = str(step.get("text") if step.get("text") is not None else (step.get("value") or ""))
-                        has_target = any(k in step for k in ("ref", "mark", "x", "y"))
-                        bnid: int | None = None
-                        qx_used: int | float | None = None
-                        qy_used: int | float | None = None
-                        if has_target:
-                            qx_used, qy_used, ref_entry = await self._resolve_action_target(cdp, step)
-                            bnid = ref_entry.backend_node_id if ref_entry else None
-                            await inp.dispatch_mouse_click_sequence(cdp, qx_used, qy_used, button="left", click_count=1)
-                            await asyncio.sleep(0.03)
+                        qx_used, qy_used, bnid = await inp.prepare_text_target(cdp, step, self._resolve_action_target)
                         clear_flag = bool(step.get("clear", kind == "fill"))
                         await inp.dispatch_text_input(
                             cdp, txt, backend_node_id=bnid, clear_first=clear_flag,

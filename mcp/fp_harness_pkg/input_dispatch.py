@@ -384,6 +384,55 @@ async def dispatch_key_chord(cdp: cdp_session.NativeCDPSession, key_spec: str) -
         )
 
 
+async def prepare_text_target(cdp, step, resolve_target):
+    """Use the ordinary target resolver even when pointer dispatch is unnecessary."""
+    if not any(k in step for k in ("ref", "mark", "x", "y")):
+        return None, None, None
+    x, y, ref = await resolve_target(cdp, step)
+    if step.get("focus_mode", "pointer") == "element":
+        await focus_verified_text_field(cdp, ref)
+        # Focus has already been checked. Do not send a second best-effort focus.
+        return None, None, None
+    await dispatch_mouse_click_sequence(cdp, x, y, button="left", click_count=1)
+    await asyncio.sleep(0.03)
+    return x, y, ref.backend_node_id if ref else None
+
+
+async def focus_verified_text_field(cdp: cdp_session.NativeCDPSession, ref: const.InteractiveRef | None) -> None:
+    if (
+        ref is None or not ref.backend_node_id or ref.in_subframe or
+        ref.tag.lower() not in ("input", "textarea") or ref.role.lower() not in ("textbox", "searchbox") or
+        any(flag in ref.states for flag in ("disabled", "readonly"))
+    ):
+        raise const.HarnessError("Element focus needs an editable top-level text field reference.", "FIELD_FOCUS_UNSAFE", 400)
+    sid = cdp.active_session_id
+    target = cdp.active_target_id
+    loader = cdp.active_loader_id
+    url = cdp.active_url
+    if not sid or not target or cdp.open_dialogs:
+        raise const.HarnessError("No unobstructed active page for element focus.", "FIELD_FOCUS_UNSAFE", 409)
+    params = {"backendNodeId": ref.backend_node_id}
+    await cdp.send("DOM.focus", params, session_id=sid, timeout=4.0)
+    ax = await cdp.send(
+        "Accessibility.getPartialAXTree", {**params, "fetchRelatives": False}, session_id=sid, timeout=4.0,
+    )
+    if cdp.open_dialogs or (sid, target, loader, url) != (
+        cdp.active_session_id, cdp.active_target_id, cdp.active_loader_id, cdp.active_url
+    ):
+        raise const.HarnessError("The page changed while focusing; no text was sent.", "FIELD_FOCUS_UNSAFE", 409)
+    nodes = ax.get("nodes")
+    for node in nodes if isinstance(nodes, list) else []:
+        if not isinstance(node, dict) or node.get("ignored") or node.get("backendDOMNodeId") != ref.backend_node_id:
+            continue
+        if (node.get("role") or {}).get("value", "").lower() not in ("textbox", "searchbox"):
+            continue
+        props = {p.get("name"): (p.get("value") or {}).get("value") for p in (node.get("properties") or [])
+                 if isinstance(p, dict)}
+        if props.get("focused") is True and not props.get("disabled") and not props.get("readonly"):
+            return
+    raise const.HarnessError("The requested text field did not retain focus; no text was sent.", "FIELD_FOCUS_UNSAFE", 409)
+
+
 async def dispatch_text_input(
     cdp: cdp_session.NativeCDPSession,
     text: str,

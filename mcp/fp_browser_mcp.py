@@ -239,6 +239,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                 "type": "string",
                                 "description": "Text to enter for 'type' or 'fill' actions.",
                             },
+                            "focus_mode": {
+                                "type": "string", "enum": ["pointer", "element"], "default": "pointer",
+                                "description": "Optional direct focus of a known editable field. Requires a fresh ref and text_mode=insert. Fails if focus cannot be verified.",
+                            },
                             "text_mode": {
                                 "type": "string", "enum": ["keys", "insert"], "default": "keys",
                                 "description": "Use insert only for plain text in a known field. Does not emit per-key events; use keys if the app depends on them.",

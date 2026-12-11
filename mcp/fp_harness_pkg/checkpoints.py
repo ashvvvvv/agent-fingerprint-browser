@@ -37,9 +37,21 @@ def collect_checkpoints(actions: list[dict[str, Any]]) -> dict[int, dict[str, st
     for i, step in enumerate(actions):
         if not isinstance(step, dict):
             continue
+        kind = str(step.get("type") or step.get("action") or "").strip().lower()
+        if "focus_mode" in step:
+            focus = step["focus_mode"]
+            if kind not in ("fill", "type") or focus not in ("pointer", "element") or (
+                focus == "element" and (
+                    step.get("text_mode") != "insert" or not step.get("ref") or
+                    any(key in step for key in ("x", "y", "coord_space", "mark"))
+                )
+            ):
+                raise const.HarnessError(
+                    f"Invalid focus_mode at action {i + 1}; element requires a field ref and text_mode=insert.",
+                    "BAD_REQUEST", 400,
+                )
         if "text_mode" in step:
             inp = step.get("text") if step.get("text") is not None else (step.get("value") or "")
-            kind = str(step.get("type") or step.get("action") or "").strip().lower()
             mode = step["text_mode"]
             if kind not in ("type", "fill") or mode not in ("keys", "insert") or (
                 mode == "insert" and any(ord(ch) < 32 or ord(ch) == 127 for ch in str(inp))

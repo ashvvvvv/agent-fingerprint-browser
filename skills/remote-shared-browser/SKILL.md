@@ -65,7 +65,10 @@ When the next steps already have safe targets, bundle them with an `expect` chec
 (`origin`, `title_contains`, or `accessible_text_contains`) on an action whose result must be verified.
 If a checkpoint fails, inspect the current state; do not retry an already executed step by default.
 For ordinary text fields, `text_mode: "insert"` avoids per-key traffic; leave the default for
-widgets whose behavior depends on key events.
+widgets whose behavior depends on key events. If a freshly observed top-level text field
+does not require a pointer click, use `focus_mode: "element"` with its `ref` and
+`text_mode: "insert"`. If focus cannot be verified, observe again instead of sending
+text to the previously focused element.
 
 ---
 
