@@ -53,6 +53,7 @@ class NativeCDPSession:
         self._reader_task: asyncio.Task | None = None
         self._next_id: int = 1
         self._pending: dict[int, asyncio.Future] = {}
+        self._pending_page_input: set[int] = set()
         self._closed_code: int | None = None
         self._closed_reason: str = ""
 
@@ -400,8 +401,18 @@ class NativeCDPSession:
                     "type": str(params.get("type") or "alert"),
                     "message": str(params.get("message") or "")[:200],
                 }]
+                # A synchronous page modal can hold a CDP input reply until
+                # after it is dismissed. Unblock the batch without replaying it.
+                for req_id in self._pending_page_input:
+                    pending = self._pending.get(req_id)
+                    if pending is not None and not pending.done():
+                        pending.set_exception(self._dialog_input_error())
             elif method == "Page.javascriptDialogClosed":
                 self.open_dialogs.clear()
+
+    @staticmethod
+    def _dialog_input_error():
+        return const.HarnessError("A page dialog has paused input; observe before continuing.", "PAGE_DIALOG_INPUT", 409)
 
     async def send(
         self,
@@ -430,6 +441,9 @@ class NativeCDPSession:
         if not self.is_open:
             raise self._build_disconnect_error()
 
+        page_input = domain == "Input" and bool(session_id) and session_id == self.active_session_id
+        if page_input and self.open_dialogs:
+            raise self._dialog_input_error()
         req_id = self._next_id
         self._next_id += 1
         pkt: dict[str, Any] = {"id": req_id, "method": method}
@@ -441,15 +455,17 @@ class NativeCDPSession:
         loop = asyncio.get_running_loop()
         fut: asyncio.Future = loop.create_future()
         self._pending[req_id] = fut
+        if page_input:
+            self._pending_page_input.add(req_id)
         try:
             await self._ws.send(json.dumps(pkt, ensure_ascii=False))
             resp = await asyncio.wait_for(fut, timeout=timeout)
         except asyncio.TimeoutError:
             self._pending.pop(req_id, None)
             raise TimeoutError(f"CDP command '{method}' timed out after {timeout:.1f}s") from None
-        except Exception:
+        finally:
             self._pending.pop(req_id, None)
-            raise
+            self._pending_page_input.discard(req_id)
 
         if "error" in resp:
             err_obj = resp["error"] if isinstance(resp["error"], dict) else {"message": str(resp["error"])}

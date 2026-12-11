@@ -1021,6 +1021,11 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                 return f"{obs_text}\n{summary_line}", obs_img, obs_meta
 
             except const.HarnessError as he:
+                if he.error_code == "PAGE_DIALOG_INPUT":
+                    text, _, meta = dialogs.receipt(cdp) if cdp.open_dialogs else ("", None, {})
+                    meta["batch"] = {"executed_steps": len(step_results), "total_steps": len(actions),
+                                     "steps": step_results, "stopped_at_step": idx, "reason": "js_dialog_opened"}
+                    return text + f"[BATCH_ACT: executed={len(step_results)}/{len(actions)} | stopped_at_step={idx} reason=js_dialog_opened]", None, meta
                 if he.error_code == "ENV_HANDOFF_PENDING":
                     broken = self._sessions.pop(clean_eid, None)
                     if broken is not None:

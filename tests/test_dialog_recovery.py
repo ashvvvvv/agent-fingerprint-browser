@@ -56,3 +56,31 @@ def test_verification_gate_prevents_dismissal():
     with pytest.raises(const.HarnessError):
         asyncio.run(dialogs.dismiss(page, {"dialog_id":token}))
     page.send.assert_not_awaited()
+
+
+def test_synchronous_dialog_unblocks_pending_input_without_waiting_for_ack():
+    page = fixture_page("Editable")
+    del page.send
+    sent = []
+
+    class WS:
+        state = "OPEN"
+
+        async def send(self, payload):
+            sent.append(payload)
+            open_confirm(page)
+
+    page._ws = WS()
+
+    async def check():
+        with pytest.raises(const.HarnessError) as err:
+            await asyncio.wait_for(
+                page.send("Input.dispatchMouseEvent", {}, session_id="session"), timeout=1,
+            )
+        assert err.value.error_code == "PAGE_DIALOG_INPUT"
+        with pytest.raises(const.HarnessError):
+            await page.send("Input.dispatchMouseEvent", {}, session_id="session")
+
+    asyncio.run(check())
+    assert len(sent) == 1
+    assert not page._pending and not page._pending_page_input
