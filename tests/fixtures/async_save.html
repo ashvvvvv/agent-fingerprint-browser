@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>Async save test</title>
+<style>button{position:absolute;left:40px;width:210px;height:40px}#save{top:40px}#next{top:95px}h2{position:absolute;top:155px}</style>
+<button id="save">Simulate delayed save</button><button id="next">Continue</button>
+<h2 id="status_text">Ready</h2>
+<script>
+let count=0;
+save.onclick=()=>{
+  const number=++count;
+  status_text.textContent='Saving '+number;
+  setTimeout(()=>{if(count===number)status_text.textContent='Saved '+number;}, 1300);
+};
+next.onclick=()=>{status_text.textContent='Continued after '+count+' saves';};
+</script>

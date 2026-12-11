@@ -61,6 +61,12 @@ def collect_checkpoints(actions: list[dict[str, Any]]) -> dict[int, dict[str, st
                     f"Invalid text_mode at action {i + 1}; insert is for printable text only.",
                     "BAD_REQUEST", 400,
                 )
+        if "expect_timeout_ms" in step:
+            timeout = step["expect_timeout_ms"]
+            if "expect" not in step or type(timeout) is not int or not 0 <= timeout <= 8000:
+                raise const.HarnessError(
+                    f"Invalid expect_timeout_ms at action {i + 1}; use 0–8000 ms with expect.", "BAD_REQUEST", 400,
+                )
         if "expect" not in step:
             continue
         spec = step["expect"]
@@ -129,3 +135,35 @@ async def check_page(cdp, spec: dict[str, str], *, refresh: bool) -> CheckpointR
     ):
         missing.append("accessible_text_contains")
     return CheckpointResult("checkpoint_mismatch" if missing else None, unmatched=tuple(missing))
+
+
+
+async def wait_for_page(cdp, spec: dict[str, str], *, refresh: bool, timeout_ms: int = 0) -> CheckpointResult:
+    """Retry only the observation, never the action that preceded it."""
+    if timeout_ms == 0:
+        return await check_page(cdp, spec, refresh=refresh)
+
+    def identity():
+        return cdp.active_session_id, cdp.active_target_id, cdp.active_loader_id, cdp.active_url
+
+    initial = identity()
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_ms / 1000
+    unmatched: tuple[str, ...] = ()
+    while (remaining := deadline - loop.time()) > 0:
+        if cdp.open_dialogs:
+            return CheckpointResult("js_dialog_opened")
+        if initial != identity():
+            return CheckpointResult("checkpoint_page_changed")
+        try:
+            result = await asyncio.wait_for(check_page(cdp, spec, refresh=refresh), timeout=remaining)
+        except TimeoutError:
+            break
+        if initial != identity():
+            return CheckpointResult("checkpoint_page_changed")
+        if result.code != "checkpoint_mismatch" or "origin" in result.unmatched:
+            return result
+        unmatched = result.unmatched
+        refresh = True  # detect changes between polls, not just during a poll
+        await asyncio.sleep(min(0.18, max(0, deadline - loop.time())))
+    return CheckpointResult("checkpoint_timeout", unmatched=unmatched)

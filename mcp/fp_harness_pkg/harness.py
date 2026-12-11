@@ -966,8 +966,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             break
 
                     if idx in expected:
-                        check = await checkpoints.check_page(
-                            cdp, expected[idx], refresh=idx + 1 == len(actions) or kind == "navigate"
+                        check = await checkpoints.wait_for_page(
+                            cdp, expected[idx], refresh=idx + 1 == len(actions) or kind == "navigate",
+                            timeout_ms=step.get("expect_timeout_ms", 0),
                         )
                         step_results[-1]["checkpoint"] = {"ok": not check.code, "unmatched": check.unmatched}
                         if check.code:

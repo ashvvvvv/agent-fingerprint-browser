@@ -18,3 +18,5 @@
 [鼠标动作测试页](../tests/fixtures/common_mouse_actions.html) · [卡片拖放测试页](../tests/fixtures/pointer_drag_board.html)
 
 对话框设计参考 [Playwright 的对话框指南](https://playwright.dev/docs/dialogs) 和 [Chrome 的 Page 协议](https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-handleJavaScriptDialog)。网页模态框打开时，不继续猜测后面的控件；使用当前编号处理并再次观察，避免把旧指令作用在新弹窗上。
+
+异步结果可用 `expect_timeout_ms` 在期限内重复**读取**结果，不重做点击或拖放。机制参考 [Playwright 的重试断言](https://playwright.dev/docs/test-assertions#auto-retrying-assertions)。

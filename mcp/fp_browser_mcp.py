@@ -306,6 +306,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                 "type": "string", "pattern": "^[0-9a-f]{12}$",
                                 "description": "Required for dismiss_dialog: ID of the current observed webpage JavaScript dialog. Cancels confirmation/prompt; never accepts them.",
                             },
+                            "expect_timeout_ms": {
+                                "type": "integer", "minimum": 0, "maximum": 8000,
+                                "description": "Optional maximum wait for an expect condition. Retries only reads, not the action. Default 0 (one check).",
+                            },
                             "expect": {
                                 "type": "object",
                                 "additionalProperties": False,

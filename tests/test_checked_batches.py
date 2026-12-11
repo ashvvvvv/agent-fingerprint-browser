@@ -211,3 +211,71 @@ def test_failed_ax_read_cancels_tab_refresh_before_returning():
         assert refresh_drained.is_set()
 
     asyncio.run(run())
+
+
+def test_async_checkpoint_waits_for_status_without_repeating_click(monkeypatch):
+    core = harness.BrowserHarnessCore()
+    page = fixture_page("Pending")
+    page.send.side_effect = [
+        {"nodes": [{"name": {"value": "Pending"}}]},
+        {"nodes": [{"name": {"value": "Confirmed"}}]},
+    ]
+    core._get_exclusive_session = AsyncMock(return_value=(page, None))
+    core._resolve_action_target = AsyncMock(return_value=(10, 10, None))
+    click = AsyncMock()
+    monkeypatch.setattr(harness.inp, "dispatch_mouse_click_sequence", click)
+    _, _, result = asyncio.run(core.act("env-01", [{
+        "type": "click", "x": 10, "y": 10, "coord_space": "viewport_css",
+        "expect": {"accessible_text_contains": "Confirmed"}, "expect_timeout_ms": 1000,
+    }], observe_after="none"))
+    assert result["steps"][0]["checkpoint"]["ok"]
+    assert page.send.await_count == 2
+    click.assert_awaited_once()
+
+
+@pytest.mark.parametrize("wait_value", [-1, 8001, True, 2.5])
+def test_bad_expect_timeout_is_rejected_before_actions(wait_value):
+    core = harness.BrowserHarnessCore()
+    core._get_exclusive_session = AsyncMock()
+    with pytest.raises(constants.HarnessError) as err:
+        asyncio.run(core.act("env-01", [{"type": "click"}, {"type": "wait", "expect_timeout_ms": wait_value}]))
+    assert err.value.error_code == "BAD_REQUEST"
+    core._get_exclusive_session.assert_not_awaited()
+
+
+def test_async_checkpoint_times_out_without_more_input():
+    page = fixture_page("Pending")
+    result = asyncio.run(checkpoints.wait_for_page(
+        page, {"accessible_text_contains": "Confirmed"}, refresh=True, timeout_ms=30,
+    ))
+    assert result.code == "checkpoint_timeout"
+    assert result.unmatched == ("accessible_text_contains",)
+
+
+def test_async_checkpoint_stops_on_navigation_between_polls(monkeypatch):
+    page = fixture_page("Pending")
+
+    async def nav(_):
+        page.active_loader_id = "new document"
+
+    monkeypatch.setattr(checkpoints.asyncio, "sleep", nav)
+    result = asyncio.run(checkpoints.wait_for_page(
+        page, {"accessible_text_contains": "Confirmed"}, refresh=True, timeout_ms=1000,
+    ))
+    assert result.code == "checkpoint_page_changed"
+    page.send.assert_awaited_once()
+
+
+def test_async_checkpoint_never_waits_through_a_live_verification_gate(monkeypatch):
+    page = fixture_page("Pending")
+    page.send.side_effect = [
+        {"nodes": [{"name": {"value": "Pending"}}]},
+        {"nodes": [{"name": {"value": "Verify you are human"}}]},
+    ]
+    monkeypatch.setattr(checkpoints.asyncio, "sleep", AsyncMock())
+    result = asyncio.run(checkpoints.wait_for_page(
+        page, {"accessible_text_contains": "Confirmed"}, refresh=True, timeout_ms=1000,
+    ))
+    assert result.code == "compliance_gate_blocked"
+    assert page.last_compliance_gate == "handoff_required"
+    assert page.send.await_count == 2

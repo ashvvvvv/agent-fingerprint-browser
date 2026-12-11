@@ -8,7 +8,7 @@ import re
 
 from . import checkpoints, constants as const
 
-_FIELDS = {"type", "action", "ref", "target_ref", "expect"}
+_FIELDS = {"type", "action", "ref", "target_ref", "expect", "expect_timeout_ms"}
 _REF = re.compile(r"@e[1-9][0-9]{0,2}")
 _MOVE_PAUSE = (0.008, 0.020)
 
