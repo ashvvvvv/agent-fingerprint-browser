@@ -1,0 +1,22 @@
+# 表单流程延迟基准
+
+相同提交、同一 Chromium 和一次性测试工作区上，分别跑两条路径；不要同时抢同一个工作区。两次都排除前两轮预热，建议保留 30 轮样本。测试页完全离线，每次输入唯一测试字符串，点击后校验计数与该字符串，不会重按。
+
+远端 MCP 客户端，按已经配置的授权网关环境变量运行：
+
+```bash
+python scripts/bench_mcp_clicks.py --env-id env-test --scenario form --samples 30 --mode none
+```
+
+在浏览器宿主机运行：仅使用现有回环地址。通过进程环境提供网关的 `CDP_TOKEN`，不要放进命令行：
+
+```bash
+python scripts/mcp_local.py --benchmark-env env-test --scenario form --samples 30 --mode none
+```
+
+- `fixture_open_ms`：首次打开测试页，包含启动 CDP 和首个动作的成本，不混入热路径。
+- `median_ms.initial_observe_ms`：每轮先找可用元素引用。
+- `median_ms.wall_ms`、`wall_p95_ms`：观察 → 输入 → 点击 → 核对的总耗时。
+- `median_ms` 也分别记录会话、操作和回执，可排查慢在网络还是页面等待。受 [Playwright Trace Viewer](https://playwright.dev/docs/trace-viewer) 将动作与耗时关联的做法启发。
+- `--mode none` 仍会检查结果；它只不额外抓取回执。不要拿不同 mode 或样本数的结果直接比较。
+- 不含大模型思考、人工输入或远程桌面帧率。无论远端跑得多快，都不能用它冒充同机或 Dot 原生实测。

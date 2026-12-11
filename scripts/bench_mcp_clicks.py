@@ -7,6 +7,7 @@ import json
 import math
 from pathlib import Path
 import re
+import secrets
 import statistics
 import sys
 import time
@@ -18,7 +19,15 @@ FIXTURE = b"""<!doctype html><meta charset=utf-8><title>MCP click benchmark</tit
 ENTRYPOINT = Path(__file__).resolve().parents[1] / "mcp" / "fp_browser_mcp.py"
 
 
-async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = False) -> dict:
+async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = False, scenario: str = 'click') -> dict:
+    if scenario not in ("click", "form"):
+        raise ValueError("Unknown benchmark scenario")
+    is_form = scenario == "form"
+    checkpoint = checkpoint or is_form
+    title = f"MCP form benchmark {secrets.token_hex(5)}"
+    fixture = ((ENTRYPOINT.parents[1] / "tests" / "fixtures" / "bench_form.html").read_bytes()
+               .replace(b"__BENCH_TITLE__", title.encode())) if is_form else FIXTURE
+
     process = await asyncio.create_subprocess_exec(
         sys.executable, "-u", str(ENTRYPOINT),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -72,25 +81,53 @@ async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = Fals
             await rpc("notifications/initialized", notification=True)
             await tool("fp_claim_env", owner="mcp-click-benchmark", ttl_sec=90)
             claimed = True
-            html_url = "data:text/html;base64," + base64.b64encode(FIXTURE).decode()
+            html_url = "data:text/html;base64," + base64.b64encode(fixture).decode()
+            start = time.monotonic()
             await tool("fp_act", actions=[{"type": "new_tab", "url": html_url}])
-            verify_count(await tool("fp_observe", mode="compact", max_elements=10), 0)
-            fixture_confirmed = True
+            fixture_open_ms = (time.monotonic() - start) * 1000
+            initial = await tool("fp_observe", mode="compact", max_elements=10, full_ax=is_form)
+            if is_form:
+                fixture_confirmed = title in initial
+                if not fixture_confirmed or "MCP form count 0 ready" not in initial:
+                    raise RuntimeError("form fixture identity not confirmed")
+            else:
+                verify_count(initial, 0)
+                fixture_confirmed = True
             click = {"type": "click", "x": 100, "y": 55, "coord_space": "viewport_css"}
             for i in range(samples + 2):
-                # Include the suffix so the assertion rejects e.g. 10 when expecting 1.
-                action = {**click, "expect": {
-                    "accessible_text_contains": f"MCP fixture count {i + 1} done",
-                }} if checkpoint else click
                 start = time.monotonic()
-                result = await tool("fp_act", actions=[action], include_timing=True, observe_after=mode)
+                initial_observe_ms = 0.0
+                expected = f"MCP fixture count {i + 1} done"
+                actions = [click]
+                if is_form:
+                    observed = await tool("fp_observe", mode="compact", max_elements=10)
+                    initial_observe_ms = (time.monotonic() - start) * 1000
+                    field = re.search(r'(@e\d+) \[textbox\] "Benchmark text"', observed)
+                    save = re.search(r'(@e\d+) \[button\] "Benchmark save"', observed)
+                    if title not in observed or not field or not save:
+                        raise RuntimeError("missing observed form controls")
+                    value = f"entry-{i + 1}"
+                    expected = f"MCP form count {i + 1} saved {value} done"
+                    actions = [
+                        {"type": "type", "ref": field[1], "text": value, "text_mode": "insert", "focus_mode": "element"},
+                        {"type": "click", "ref": save[1]},
+                    ]
+                if checkpoint:
+                    actions[-1] = {**actions[-1], "expect": {"accessible_text_contains": expected}}
+                result = await tool("fp_act", actions=actions, include_timing=True, observe_after=mode)
                 wall_ms = (time.monotonic() - start) * 1000
                 match = re.search(r"\[TIMING: (\{.*\})\]", result)
-                if "[BATCH_ACT: executed=1/1" not in result or "stopped_at_step=" in result or not match:
-                    raise RuntimeError("one completed, timed click was not confirmed")
+                if (f"[BATCH_ACT: executed={len(actions)}/{len(actions)}" not in result
+                        or "stopped_at_step=" in result or not match):
+                    raise RuntimeError("timed workflow completion was not confirmed")
                 if i >= 2:
-                    timings.append({**json.loads(match[1]), "wall_ms": wall_ms})
-            verify_count(await tool("fp_observe", mode="compact", max_elements=10), samples + 2)
+                    timings.append({**json.loads(match[1]), "initial_observe_ms": initial_observe_ms, "wall_ms": wall_ms})
+            final = await tool("fp_observe", mode="compact", max_elements=10, full_ax=True)
+            if is_form:
+                if not any(expected in line and "data:" not in line for line in final.splitlines()):
+                    raise RuntimeError("final form value or counter not confirmed")
+            else:
+                verify_count(final, samples + 2)
         finally:
             try:
                 if fixture_confirmed:
@@ -107,7 +144,7 @@ async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = Fals
         raise RuntimeError("fixture or lease cleanup was not confirmed")
     wall = sorted(sample["wall_ms"] for sample in timings)
     return {
-        "mode": mode, "checkpoint": checkpoint, "warmup": 2, "samples": len(timings),
+        "scenario": scenario, "mode": mode, "checkpoint": checkpoint, "fixture_open_ms": round(fixture_open_ms, 1), "warmup": 2, "samples": len(timings),
         "wall_p95_ms": round(wall[math.ceil(0.95 * len(wall)) - 1], 1),
         "median_ms": {key: round(statistics.median(x[key] for x in timings), 1) for key in timings[0]},
         "clicks_verified": samples + 2, "fixture_closed": fixture_closed, "lease_released": released,
@@ -120,13 +157,14 @@ def main():
     parser.add_argument("--samples", type=int, default=30)
     parser.add_argument("--mode", choices=("receipt", "compact", "none"), default="receipt")
     parser.add_argument("--checkpoint", action="store_true", help="Verify the updated counter after every click.")
+    parser.add_argument("--scenario", choices=("click", "form"), default="click")
     args = parser.parse_args()
-    if args.mode == "none" and not args.checkpoint:
+    if args.mode == "none" and not args.checkpoint and args.scenario != "form":
         parser.error("--mode none requires --checkpoint to verify each click.")
     if not 1 <= args.samples <= 100:
         parser.error("--samples must be between 1 and 100")
     try:
-        print(json.dumps(asyncio.run(bench(args.env_id, args.samples, args.mode, checkpoint=args.checkpoint)), indent=2))
+        print(json.dumps(asyncio.run(bench(args.env_id, args.samples, args.mode, checkpoint=args.checkpoint, scenario=args.scenario)), indent=2))
     except RuntimeError as err:
         raise SystemExit(str(err)) from None
     except (TimeoutError, OSError, ValueError):

@@ -18,9 +18,10 @@ def main() -> None:
     parser.add_argument("--samples", type=int, default=30)
     parser.add_argument("--mode", choices=("receipt", "compact", "none"), default="receipt")
     parser.add_argument("--checkpoint", action="store_true", help="Verify each benchmark click.")
+    parser.add_argument("--scenario", choices=("click", "form"), default="click")
     args = parser.parse_args()
-    if args.checkpoint and not args.benchmark_env:
-        parser.error("--checkpoint requires --benchmark-env.")
+    if (args.checkpoint or args.scenario != "click") and not args.benchmark_env:
+        parser.error("--checkpoint and --scenario form require --benchmark-env.")
     if not 1 <= args.gateway_port <= 65535:
         parser.error("--gateway-port must be between 1 and 65535")
     token = os.environ.get("CDP_TOKEN", "")
@@ -31,7 +32,7 @@ def main() -> None:
     env.pop("CDP_TOKEN", None)
     if args.benchmark_env:
         argv = [str(ROOT / "scripts/bench_mcp_clicks.py"), "--env-id", args.benchmark_env,
-                "--samples", str(args.samples), "--mode", args.mode]
+                "--samples", str(args.samples), "--mode", args.mode, "--scenario", args.scenario]
         if args.checkpoint:
             argv.append("--checkpoint")
     else:

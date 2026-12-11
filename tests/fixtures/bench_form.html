@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>__BENCH_TITLE__</title>
+<style>input,button{display:block;width:220px;height:34px;margin:10px}</style>
+<label>Benchmark text <input id="field" autocomplete="off"></label>
+<button id="save" type="button">Benchmark save</button>
+<h2 id="status_text">MCP form count 0 ready</h2>
+<script>
+let count=0;
+save.onclick=()=>{
+  const text=field.value;
+  ++count;
+  status_text.textContent='MCP form count '+count+' saved '+text+' done';
+  field.value='';
+};
+</script>
