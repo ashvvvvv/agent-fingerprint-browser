@@ -1,0 +1,17 @@
+<!doctype html><meta charset=utf-8><title>Card drag fixture</title>
+<style>#card,#zone{position:absolute;width:135px;height:60px;border:1px solid;user-select:none}#card{left:60px;top:380px}#zone{left:500px;top:55px}#zone #card{position:static;width:auto;height:auto;margin:4px}</style>
+<div id=card role=button aria-label="Card to move" data-fp-drag-source>Card to move</div>
+<div id=zone role=button aria-label="Done column" data-fp-drop-target>Done column</div>
+<h2 id=drop_result>Card not moved</h2>
+<script>
+let down=false,moved=false;
+card.addEventListener('pointerdown',()=>{down=true;});
+document.addEventListener('pointermove',e=>{if(down && e.buttons===1)moved=true;});
+document.addEventListener('pointerup',e=>{
+  if(down && moved && zone.contains(document.elementFromPoint(e.clientX,e.clientY))){
+    zone.appendChild(card);
+    drop_result.textContent = zone.contains(card) ? 'Card moved to Done' : 'Card not moved';
+  }
+  down=false;
+});
+</script>

@@ -268,6 +268,10 @@ python -m venv $HOME\.fp-browser-venv
 
 普通 HTML 横向范围滑块可用 `drag_slider`，例如 `{"type":"drag_slider","ref":"@e4","from_percent":20,"to_percent":75}`。百分比是滑轨从左到右的位置，不是精确值；需要核对实际结果时回读页面或加 `expect`。要求滑块完整可见、能通过命中检查；不做任意坐标拖拽、跨控件拖放或验证码操作。
 
+卡片可以用 `drag_to` 从一个可见元素拖到另一个，例如
+`{"type":"drag_to","ref":"@e4","target_ref":"@e9","expect":{"accessible_text_contains":"已移入完成列"}}`。
+应用在可被无障碍观察找到的拖动源和落点上分别声明 `data-fp-drag-source`、`data-fp-drop-target`。两端必须属于同一顶层页面，且中心可命中。该动作发送指针事件，适用于由 pointer/mouse 事件驱动的应用内拖放；不合成 HTML5 DataTransfer，不支持桌面文件、跨窗口或未声明的目标。请让页面在落点接受时更新可访问状态，供 `expect` 核对；失败不会自动重放。 可以先打开 [卡片拖放测试页](tests/fixtures/pointer_drag_board.html) 试用。
+
 网关地址读取优先级：`FP_BROWSER_CDP_URL` -> `BROWSER_CDP_URL` -> `~/.hermes/config.yaml` 里的 `browser.cdp_url`。配套的助手操作说明在 [`skills/remote-shared-browser/SKILL.md`](skills/remote-shared-browser/SKILL.md)，复制到对应客户端的技能目录即可。
 
 MCP 客户端默认直连网关。如果运行 MCP 的主机要通过系统代理访问网关，设置 `FP_BROWSER_PROXY_MODE=env`（HTTP 和 WebSocket 均读取各自标准代理环境变量及 `NO_PROXY`，详见客户端库支持的代理类型）。这只影响 MCP 到网关的流量，不改变被控浏览器访问网站的网络配置。`FP_BROWSER_PROXY_MODE=direct` 明确关闭 MCP 代理。两种模式都不会跟随网关重定向；请配置最终 HTTPS 网关地址。

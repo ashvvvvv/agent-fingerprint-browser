@@ -204,6 +204,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                     "press",
                                     "scroll",
                                     "drag_slider",
+                                    "drag_to",
                                     "navigate",
                                     "reload",
                                     "back",
@@ -218,6 +219,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             "ref": {
                                 "type": "string",
                                 "description": "Tier 1 element reference from fp_observe (e.g. '@e5').",
+                            },
+                            "target_ref": {
+                                "type": "string",
+                                "description": "For drag_to: fresh destination @eN in an app-owned drop zone. Requires source ref and an expect checkpoint.",
                             },
                             "mark": {
                                 "type": "integer",

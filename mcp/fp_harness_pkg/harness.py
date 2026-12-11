@@ -24,8 +24,10 @@ from . import input_dispatch as inp
 from . import lease_mixin
 from . import observation as obs
 from . import som_renderer as som
-from . import slider
+from . import slider, dragdrop
 
+
+_DRAG_ACTIONS = {"drag_slider": (slider.validate, slider.drag_slider), "drag_to": (dragdrop.validate, dragdrop.drag_to)}
 
 class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
     def __init__(self, default_owner: str | None = None) -> None:
@@ -654,7 +656,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
     @staticmethod
     def _step_depends_on_page_coords_or_refs(step: dict[str, Any]) -> bool:
         kind = str(step.get("type") or step.get("action") or "").strip().lower()
-        if kind in ("click", "double_click", "right_click", "hover", "type", "fill", "scroll", "drag_slider"):
+        if kind in ("click", "double_click", "right_click", "hover", "type", "fill", "scroll", "drag_slider", "drag_to"):
             return True
         return any(k in step for k in ("ref", "mark", "x", "y"))
 
@@ -676,8 +678,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             raise const.HarnessError("'actions' must be a non-empty list of action objects.", "BAD_REQUEST", 400)
 
         for step in actions:
-            if isinstance(step, dict) and str(step.get("type") or step.get("action") or "").strip().lower() == "drag_slider":
-                slider.validate(step)
+            if isinstance(step, dict) and (handler := _DRAG_ACTIONS.get(str(step.get("type") or step.get("action") or "").strip().lower())):
+                handler[0](step)
         expected = checkpoints.collect_checkpoints(actions)
         obs_mode = str(observe_after or "receipt").strip().lower()
         if obs_mode not in ("receipt", "compact", "som", "raw", "none"):
@@ -732,7 +734,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         raise const.HarnessError(f"Action at index {idx} missing 'type'.", "BAD_REQUEST", 400)
 
                     if pre_gate == "handoff_required" and pre_reason == "captcha_challenge" and kind in (
-                        "click", "double_click", "right_click", "type", "fill", "press", "drag_slider"
+                        "click", "double_click", "right_click", "type", "fill", "press", "drag_slider", "drag_to"
                     ):
                         stopped_at_step = idx
                         stopped_reason = f"compliance_gate_blocked ({pre_reason})"
@@ -774,8 +776,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         )
                         step_results.append({"step": idx, "type": kind, "x": qx, "y": qy})
 
-                    elif kind == "drag_slider":
-                        if reason := await slider.drag_slider(cdp, step):
+                    elif kind in _DRAG_ACTIONS:
+                        if reason := await _DRAG_ACTIONS[kind][1](cdp, step):
                             stopped_at_step, stopped_reason = idx, f"compliance_gate_blocked ({reason})"
                             step_results.append({"step": idx, "type": kind, "status": "blocked_by_compliance_gate", "reason": reason})
                             break
@@ -943,7 +945,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     else:
                         raise const.HarnessError(
                             f"Unsupported action type '{kind}'. Supported: click, double_click, right_click, hover, "
-                            "type, fill, press, scroll, drag_slider, navigate, reload, back, forward, switch_tab, "
+                            "type, fill, press, scroll, drag_slider, drag_to, navigate, reload, back, forward, switch_tab, "
                             "back_or_close_popup, new_tab, wait.",
                             "BAD_REQUEST",
                             400,
