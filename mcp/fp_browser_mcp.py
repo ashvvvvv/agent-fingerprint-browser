@@ -197,6 +197,8 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                 "enum": [
                                     "click",
                                     "double_click",
+                                    "triple_click",
+                                    "middle_click",
                                     "right_click",
                                     "hover",
                                     "type",
@@ -215,6 +217,11 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                     "wait",
                                 ],
                                 "description": "Action type to perform.",
+                            },
+                            "modifiers": {
+                                "type": "array", "uniqueItems": True,
+                                "items": {"type": "string", "enum": ["Alt", "Control", "Meta", "Shift"]},
+                                "description": "Modifiers for click, double_click, triple_click, right_click or middle_click.",
                             },
                             "ref": {
                                 "type": "string",
@@ -285,6 +292,14 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             "amount": {
                                 "type": "integer",
                                 "description": "Scroll distance in CSS pixels (default 480).",
+                            },
+                            "delta_x": {
+                                "type": "integer", "minimum": -20000, "maximum": 20000,
+                                "description": "Explicit horizontal wheel delta in CSS pixels. If either delta is set, the other defaults to zero.",
+                            },
+                            "delta_y": {
+                                "type": "integer", "minimum": -20000, "maximum": 20000,
+                                "description": "Explicit vertical wheel delta in CSS pixels. Positive is down.",
                             },
                             "expect": {
                                 "type": "object",

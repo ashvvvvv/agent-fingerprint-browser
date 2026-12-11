@@ -656,7 +656,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
     @staticmethod
     def _step_depends_on_page_coords_or_refs(step: dict[str, Any]) -> bool:
         kind = str(step.get("type") or step.get("action") or "").strip().lower()
-        if kind in ("click", "double_click", "right_click", "hover", "type", "fill", "scroll", "drag_slider", "drag_to"):
+        if kind in inp.MOUSE_CLICKS or kind in ("hover", "type", "fill", "scroll", "drag_slider", "drag_to"):
             return True
         return any(k in step for k in ("ref", "mark", "x", "y"))
 
@@ -678,8 +678,11 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             raise const.HarnessError("'actions' must be a non-empty list of action objects.", "BAD_REQUEST", 400)
 
         for step in actions:
-            if isinstance(step, dict) and (handler := _DRAG_ACTIONS.get(str(step.get("type") or step.get("action") or "").strip().lower())):
-                handler[0](step)
+            if isinstance(step, dict):
+                kind = str(step.get("type") or step.get("action") or "").strip().lower()
+                inp.validate_mouse_action(kind, step)
+                if handler := _DRAG_ACTIONS.get(kind):
+                    handler[0](step)
         expected = checkpoints.collect_checkpoints(actions)
         obs_mode = str(observe_after or "receipt").strip().lower()
         if obs_mode not in ("receipt", "compact", "som", "raw", "none"):
@@ -734,7 +737,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         raise const.HarnessError(f"Action at index {idx} missing 'type'.", "BAD_REQUEST", 400)
 
                     if pre_gate == "handoff_required" and pre_reason == "captcha_challenge" and kind in (
-                        "click", "double_click", "right_click", "type", "fill", "press", "drag_slider", "drag_to"
+                        *inp.MOUSE_CLICKS, "type", "fill", "press", "drag_slider", "drag_to"
                     ):
                         stopped_at_step = idx
                         stopped_reason = f"compliance_gate_blocked ({pre_reason})"
@@ -760,15 +763,12 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         cdp.clear_compliance_state()
                         pre_gate, pre_reason = "clear", ""
 
-                    elif kind in ("click", "double_click", "right_click", "hover"):
+                    elif kind in inp.MOUSE_CLICKS or kind == "hover":
                         qx, qy, _ = await self._resolve_action_target(cdp, step)
+                        button, count = inp.MOUSE_CLICKS.get(kind, ("left", 1))
+                        options = {"modifiers": inp.mouse_modifiers(step)} if "modifiers" in step else {}
                         await inp.dispatch_mouse_click_sequence(
-                            cdp,
-                            qx,
-                            qy,
-                            button="right" if kind == "right_click" else "left",
-                            click_count=2 if kind == "double_click" else 1,
-                            hover_only=(kind == "hover"),
+                            cdp, qx, qy, button=button, click_count=count, hover_only=(kind == "hover"), **options,
                         )
                         await timed_settle(
                             base_wait_ms=80 if kind == "hover" else 160,
@@ -823,27 +823,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         else:
                             qx = inp.quantize_coord(cdp.css_w / 2.0, cdp.css_w, cdp.dpr)
                             qy = inp.quantize_coord(cdp.css_h / 2.0, cdp.css_h, cdp.dpr)
-                        direction = str(step.get("direction") or "down").lower()
-                        amount = int(step.get("amount") or 480)
-                        dx = int(step.get("delta_x") or (amount if direction == "right" else (-amount if direction == "left" else 0)))
-                        dy = int(step.get("delta_y") or (amount if direction == "down" else (-amount if direction == "up" else 0)))
-                        ticks = 3
-                        for t_i in range(ticks):
-                            step_dx = int(round(dx / float(ticks))) if t_i < ticks - 1 else (dx - int(round(dx / float(ticks))) * (ticks - 1))
-                            step_dy = int(round(dy / float(ticks))) if t_i < ticks - 1 else (dy - int(round(dy / float(ticks))) * (ticks - 1))
-                            await cdp.send(
-                                "Input.dispatchMouseEvent",
-                                {
-                                    "type": "mouseWheel",
-                                    "x": qx,
-                                    "y": qy,
-                                    "deltaX": step_dx,
-                                    "deltaY": step_dy,
-                                    "pointerType": "mouse",
-                                },
-                                session_id=cdp.active_session_id,
-                            )
-                            await asyncio.sleep(0.025)
+                        dx, dy = await inp.dispatch_scroll(cdp, qx, qy, step)
                         await timed_settle(base_wait_ms=100, max_settle_ms=1500)
                         step_results.append({"step": idx, "type": "scroll", "delta_x": dx, "delta_y": dy})
 
@@ -944,7 +924,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                     else:
                         raise const.HarnessError(
-                            f"Unsupported action type '{kind}'. Supported: click, double_click, right_click, hover, "
+                            f"Unsupported action type '{kind}'. Supported: click, double_click, triple_click, right_click, middle_click, hover, "
                             "type, fill, press, scroll, drag_slider, drag_to, navigate, reload, back, forward, switch_tab, "
                             "back_or_close_popup, new_tab, wait.",
                             "BAD_REQUEST",

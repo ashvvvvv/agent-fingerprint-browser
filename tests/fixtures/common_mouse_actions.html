@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf-8><title>Common mouse actions fixture</title>
+<style>body{margin:0}button,p,#scroller{position:absolute;left:40px;width:250px;height:40px}button{top:40px}p{top:100px;margin:0;font:20px/40px sans-serif}#scroller{top:175px;overflow:auto}#scroller>div{width:1200px;height:200px}h2{position:absolute;top:270px;left:40px}</style>
+<button id=controls>Check modifiers and middle button</button>
+<p id=paragraph>Pick this whole sentence.</p>
+<div id=scroller><div>Scrollable content</div></div>
+<h2 id=result>Ready</h2>
+<script>
+controls.onclick=e=>{if(e.shiftKey && e.ctrlKey)result.textContent='Modified click verified';};
+controls.onauxclick=e=>{if(e.button===1)result.textContent='Middle click verified';};
+document.addEventListener('selectionchange',()=>{if(getSelection().toString().trim()===paragraph.textContent){result.textContent='Paragraph selected';}});
+let dx=0,dy=0;
+scroller.onwheel=e=>{dx+=e.deltaX;dy+=e.deltaY;if(dx===90 && dy===0)result.textContent='Horizontal wheel verified';};
+</script>

@@ -231,6 +231,53 @@ def _char_key_spec(ch: str) -> tuple[str, str, int, int]:
     return ch, "", ord(ch), 0
 
 
+MOUSE_CLICKS = {
+    "click": ("left", 1), "double_click": ("left", 2), "triple_click": ("left", 3),
+    "right_click": ("right", 1), "middle_click": ("middle", 1),
+}
+_MOUSE_MODIFIERS = {"Alt": 1, "Control": 2, "Meta": 4, "Shift": 8}
+
+
+def mouse_modifiers(step):
+    keys = step.get("modifiers", [])
+    if (not isinstance(keys, list) or len(keys) > 4
+            or any(not isinstance(key, str) or key not in _MOUSE_MODIFIERS for key in keys)
+            or len(set(keys)) != len(keys)):
+        raise const.HarnessError("Use unique mouse modifiers: Alt, Control, Meta, Shift.", "BAD_REQUEST", 400)
+    return sum(_MOUSE_MODIFIERS[key] for key in keys)
+
+
+def validate_mouse_action(kind, step):
+    if "modifiers" in step:
+        if kind not in MOUSE_CLICKS:
+            raise const.HarnessError("Mouse modifiers require a click action.", "BAD_REQUEST", 400)
+        mouse_modifiers(step)
+    if kind == "scroll":
+        for key in ("delta_x", "delta_y"):
+            if key in step and (type(step[key]) is not int or abs(step[key]) > 20000):
+                raise const.HarnessError("Scroll deltas must be integer CSS pixels in -20000..20000.", "BAD_REQUEST", 400)
+
+
+async def dispatch_scroll(cdp, x, y, step):
+    direction = str(step.get("direction") or "down").lower()
+    amount = int(step.get("amount") or 480)
+    exact = "delta_x" in step or "delta_y" in step
+    dx = step.get("delta_x", 0) if exact else amount * (int(direction == "right") - int(direction == "left"))
+    dy = step.get("delta_y", 0) if exact else amount * (int(direction == "down") - int(direction == "up"))
+    last_x = last_y = 0
+    for tick in range(1, 4):
+        next_x, next_y = round(dx * tick / 3), round(dy * tick / 3)
+        if (next_x, next_y) != (last_x, last_y):
+            await cdp.send("Input.dispatchMouseEvent", {
+                "type": "mouseWheel", "x": x, "y": y, "pointerType": "mouse",
+                "deltaX": next_x - last_x, "deltaY": next_y - last_y,
+            }, session_id=cdp.active_session_id)
+            if tick < 3:
+                await asyncio.sleep(0.025)
+        last_x, last_y = next_x, next_y
+    return dx, dy
+
+
 async def dispatch_mouse_click_sequence(
     cdp: cdp_session.NativeCDPSession,
     qx: int | float,
@@ -239,6 +286,7 @@ async def dispatch_mouse_click_sequence(
     button: str = "left",
     click_count: int = 1,
     hover_only: bool = False,
+    modifiers: int = 0,
 ) -> None:
     sid = cdp.active_session_id
     sx, sy = cdp.last_mouse_xy
@@ -256,6 +304,7 @@ async def dispatch_mouse_click_sequence(
                 "button": "none",
                 "buttons": 0,
                 "pointerType": "mouse",
+                **({"modifiers": modifiers} if modifiers else {}),
             },
             session_id=sid,
         )
@@ -280,6 +329,7 @@ async def dispatch_mouse_click_sequence(
                 "buttons": btn_mask,
                 "clickCount": c_idx,
                 "pointerType": "mouse",
+                **({"modifiers": modifiers} if modifiers else {}),
             },
             session_id=sid,
         )
@@ -294,6 +344,7 @@ async def dispatch_mouse_click_sequence(
                 "buttons": 0,
                 "clickCount": c_idx,
                 "pointerType": "mouse",
+                **({"modifiers": modifiers} if modifiers else {}),
             },
             session_id=sid,
         )
