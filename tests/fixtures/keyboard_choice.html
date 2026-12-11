@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>Keyboard choice offline fixture</title>
+<style>label{display:block;padding:12px}</style>
+<label><input id="check" type="checkbox"> Enable preview</label>
+<label><input id="one" type="radio" name="mode" checked> Basic mode</label>
+<label><input id="two" type="radio" name="mode"> Alternate mode</label>
+<h2 id="status_text">No choice changes</h2>
+<script>
+let changes=0, pointer=0;
+document.addEventListener('pointerdown',()=>{pointer++;});
+document.addEventListener('change',()=>{
+  status_text.textContent='Changes '+(++changes)+' checkbox '+check.checked+
+    ' alternate '+two.checked+' pointer input '+pointer+' done';
+});
+</script>

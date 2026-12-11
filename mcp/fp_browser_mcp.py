@@ -207,6 +207,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                     "scroll",
                                     "drag_slider",
                                     "drag_to",
+                                    "set_checked",
                                     "navigate",
                                     "reload",
                                     "back",
@@ -227,6 +228,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             "ref": {
                                 "type": "string",
                                 "description": "Tier 1 element reference from fp_observe (e.g. '@e5').",
+                            },
+                            "checked": {
+                                "type": "boolean",
+                                "description": "For set_checked, the intended state of a native checkbox or radio. Selecting a radio uses true. Requires a fresh ref.",
                             },
                             "target_ref": {
                                 "type": "string",

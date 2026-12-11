@@ -22,3 +22,6 @@
 异步结果可用 `expect_timeout_ms` 在期限内重复**读取**结果，不重做点击或拖放。机制参考 [Playwright 的重试断言](https://playwright.dev/docs/test-assertions#auto-retrying-assertions)。
 
 实际速度请测同一个流程：[表单流程延迟基准](form-benchmark.md)。
+
+无需鼠标的复选框、单选项：`{"type":"set_checked","ref":"@e4","checked":true}`。
+用最新观察中的原生控件引用。只在实际状态不符、且确认焦点落在正确控件时按一次空格，再读取状态核对；目标已正确则不触发事件。复选框可设 true/false，单选只选 true。混合状态、自绘控件或站点验证不适用。键盘习惯参考 [W3C Checkbox Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/checkbox/)。
