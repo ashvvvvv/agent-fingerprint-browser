@@ -481,3 +481,35 @@ def detect_passive_compliance_gate(
         return "handoff_required", "login_expired"
 
     return "clear", ""
+
+
+def build_action_receipt(cdp: cdp_session.NativeCDPSession, ax_texts: list[str],
+                         raw_refs: list[const.InteractiveRef], total_dom_nodes: int
+                         ) -> tuple[str, None, dict]:
+    # Keep the same live policy inputs, but don't build or publish a
+    # coordinate table. A later interaction needing refs must observe.
+    gate, reason = detect_passive_compliance_gate(
+        cdp.active_url, cdp.active_title, ax_texts, raw_refs
+    )
+    cdp.last_compliance_gate = gate
+    cdp.last_compliance_reason = reason
+    cdp.last_ax_texts = list(ax_texts[:160])
+    cdp._last_compliance_url = cdp.active_url.split("#", 1)[0]
+    cdp.ref_table = {}
+    cdp._prev_signatures = set()
+    cdp._prev_url_for_delta = ""
+    label = f"{gate} (reason={reason})" if reason else gate
+    status = f"[COMPLIANCE_GATE: {label}]"
+    if gate == "handoff_required":
+        status += "\nHuman handoff required; stop and call fp_request_handoff."
+    elif cdp.open_dialogs:
+        status += "\nA dialog is open; observe before continuing."
+    return status, None, {
+        "url": cdp.active_url,
+        "title": cdp.active_title,
+        "total_dom_nodes": total_dom_nodes,
+        "refs_count": 0,
+        "compliance_gate": gate,
+        "compliance_reason": reason,
+        "observation_mode": "receipt",
+    }

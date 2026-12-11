@@ -132,6 +132,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             layout_metrics=metrics_res,
         )
 
+        if mode == "receipt":
+            return obs.build_action_receipt(cdp, ax_texts, raw_refs, total_dom_nodes)
+
         refs = await obs.cull_occluded_refs(
             cdp,
             raw_refs,
@@ -271,7 +274,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         """Internal unlocked observe; caller MUST hold self._op_lock_for(env_id)."""
         eff_mode = str(mode or "compact").strip().lower()
-        if eff_mode not in ("compact", "som", "raw", "raw_image"):
+        if eff_mode not in ("compact", "som", "raw", "raw_image", "receipt"):
             eff_mode = "compact"
 
         gw = self._get_gw()
@@ -671,7 +674,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         env_id: str,
         actions: list[dict[str, Any]],
         *,
-        observe_after: str = "compact",
+        observe_after: str = "receipt",
         max_retries: int = 3,
         include_timing: bool = False,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
@@ -679,8 +682,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         if not isinstance(actions, list) or not actions:
             raise const.HarnessError("'actions' must be a non-empty list of action objects.", "BAD_REQUEST", 400)
 
-        obs_mode = str(observe_after or "compact").strip().lower()
-        if obs_mode not in ("compact", "som", "raw", "none"):
+        obs_mode = str(observe_after or "receipt").strip().lower()
+        if obs_mode not in ("receipt", "compact", "som", "raw", "none"):
             obs_mode = "compact"
 
         step_results: list[dict[str, Any]] = []

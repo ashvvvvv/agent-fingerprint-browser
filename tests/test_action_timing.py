@@ -34,3 +34,34 @@ def test_timing_is_opt_in_and_counts_phases(monkeypatch):
         "queue_ms": 1.0, "session_ms": 2.0, "execution_ms": 9.0,
         "settle_ms": 4.0, "observation_ms": 8.0, "total_ms": 20.0,
     }
+
+
+def test_receipt_keeps_gate_without_publishing_refs_or_screenshot(monkeypatch):
+    core = harness.BrowserHarnessCore()
+    cdp = SimpleNamespace(
+        active_session_id="session", active_target_id="target",
+        active_url="https://example.test/gate", active_title="Policy test",
+        css_w=100, css_h=100, dpr=1.0, open_dialogs=[],
+        ref_table={1: object()}, _prev_signatures={"stale"}, _prev_url_for_delta="old",
+        send=AsyncMock(return_value={}), refresh_tab_list=AsyncMock(return_value=([], 1)),
+    )
+    monkeypatch.setattr(harness.obs, "_parse_ax_map", lambda _data: ({}, ["fixture"]))
+    candidate = object()
+    monkeypatch.setattr(harness.obs, "_extract_candidates_from_snapshot", lambda *a, **kw: ([candidate], {}, 5))
+    cull = AsyncMock(side_effect=AssertionError("receipt should not hit-test candidate list"))
+    monkeypatch.setattr(harness.obs, "cull_occluded_refs", cull)
+
+    def classifier(url, title, labels, refs):
+        assert labels == ["fixture"] and refs == [candidate]
+        return "handoff_required", "captcha_challenge"
+
+    monkeypatch.setattr(harness.obs, "detect_passive_compliance_gate", classifier)
+    status, image, meta = asyncio.run(core._capture_once_on_session(
+        cdp, lease=None, env_meta=None, mode="receipt", full_ax=False, max_elements=80
+    ))
+    assert "Human handoff required" in status
+    assert image is None and meta["refs_count"] == 0 and not cdp.ref_table
+    assert cdp.last_compliance_gate == "handoff_required"
+    assert cdp.last_compliance_reason == "captcha_challenge"
+    assert not any(call.args[0] == "Page.captureScreenshot" for call in cdp.send.call_args_list)
+    cull.assert_not_awaited()

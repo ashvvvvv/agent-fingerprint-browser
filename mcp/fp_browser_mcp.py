@@ -282,9 +282,9 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "observe_after": {
                     "type": "string",
-                    "enum": ["compact", "som", "raw", "none"],
-                    "default": "compact",
-                    "description": "Observation mode to automatically return after executing the batch.",
+                    "enum": ["receipt", "compact", "som", "raw", "none"],
+                    "default": "receipt",
+                    "description": "Receipt (default) reports execution and compliance without image or fresh refs; use compact/som/raw for a fresh observation.",
                 },
             },
             "required": ["env_id", "actions"],
@@ -474,7 +474,7 @@ class DualFramingStdioServer:
                 text, img, _ = await self.core.act(
                     env_id,
                     actions,
-                    observe_after=str(args.get("observe_after") or "compact"),
+                    observe_after=str(args.get("observe_after") or "receipt"),
                     include_timing=args.get("include_timing") is True,
                 )
                 return {
