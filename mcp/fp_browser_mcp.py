@@ -188,7 +188,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "actions": {
                     "type": "array",
-                    "description": "Ordered list of actions to execute. Stops early if an intermediate step triggers navigation or a dialog.",
+                    "description": "Ordered actions. May stop early on navigation, dialog, human gate or a failed checkpoint.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -239,6 +239,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                 "type": "string",
                                 "description": "Text to enter for 'type' or 'fill' actions.",
                             },
+                            "text_mode": {
+                                "type": "string", "enum": ["keys", "insert"], "default": "keys",
+                                "description": "Use insert only for plain text in a known field. Does not emit per-key events; use keys if the app depends on them.",
+                            },
                             "clear": {
                                 "type": "boolean",
                                 "description": "Whether to clear existing field content before typing (default true for 'fill', false for 'type').",
@@ -263,6 +267,18 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             "amount": {
                                 "type": "integer",
                                 "description": "Scroll distance in CSS pixels (default 480).",
+                            },
+                            "expect": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "description": "Optional check after this action, before the next. Stop rather than replay on mismatch.",
+                                "properties": {
+                                    "origin": {"type": "string", "description": "Exact HTTP(S) origin, including nonstandard port."},
+                                    "title_contains": {"type": "string", "description": "Case-insensitive title substring."},
+                                    "accessible_text_contains": {
+                                        "type": "string", "description": "Case-insensitive substring in one live accessible label."
+                                    },
+                                },
                             },
                             "tab_index": {
                                 "type": "integer",

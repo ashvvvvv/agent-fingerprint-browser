@@ -1,0 +1,139 @@
+"""Checked action batches and the optional loopback MCP launcher."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import sys
+from unittest.mock import AsyncMock
+
+import pytest
+
+from test_security_and_concurrency import ClusterTestEnv, _async_test
+from fp_harness_pkg import cdp_session, checkpoints, constants, harness
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def fixture_page(text):
+    gw = constants.GatewayEndpointConfig("https://x", "wss://x", "https://x", "wss://x", "")
+    page = cdp_session.NativeCDPSession("env-01", "wss://x", "exclusive", gw)
+    page.active_session_id = "session"
+    page.active_target_id = "tab"
+    page.active_loader_id = "loader"
+    page.active_url = "https://example.test/receipt"
+    page.active_title = "My receipt"
+    page.known_pages = {"tab": {"type": "page"}}
+    page.send = AsyncMock(return_value={"nodes": [{"name": {"value": text}}]})
+    page.refresh_tab_list = AsyncMock(return_value=([], 1))
+    page.micro_settle = AsyncMock(return_value=False)
+    return page
+
+
+def test_checked_batch_stops_before_second_input_on_mismatch(monkeypatch):
+    core = harness.BrowserHarnessCore()
+    page = fixture_page("Not saved")
+    core._get_exclusive_session = AsyncMock(return_value=(page, None))
+    core._resolve_action_target = AsyncMock(return_value=(10, 10, None))
+    click = AsyncMock()
+    monkeypatch.setattr(harness.inp, "dispatch_mouse_click_sequence", click)
+    step = {"type": "click", "x": 10, "y": 10, "coord_space": "viewport_css"}
+    _, _, result = asyncio.run(core.act("env-01", [
+        {**step, "expect": {"origin": "https://example.test:443", "accessible_text_contains": "Confirmed"}},
+        step,
+    ], observe_after="none"))
+    assert result["executed_steps"] == 1
+    assert result["reason"] == "checkpoint_mismatch"
+    assert result["steps"][0]["checkpoint"]["unmatched"] == ("accessible_text_contains",)
+    click.assert_awaited_once()
+    page.send.assert_awaited_once()
+
+
+def test_successful_checkpoint_uses_same_active_page_and_accessible_labels():
+    page = fixture_page("Confirmed order")
+    result = asyncio.run(checkpoints.check_page(page, {
+        "origin": "https://example.test:443", "title_contains": "RECEIPT",
+        "accessible_text_contains": "confirmed",
+    }, refresh=True))
+    assert result.code is None
+    page.refresh_tab_list.assert_awaited_once()
+    page.send.assert_awaited_once_with("Accessibility.getFullAXTree", session_id="session", timeout=8.0)
+
+
+def test_invalid_checkpoint_prevents_earlier_actions():
+    core = harness.BrowserHarnessCore()
+    core._get_exclusive_session = AsyncMock()
+    with pytest.raises(constants.HarnessError) as err:
+        asyncio.run(core.act("env-01", [{"type": "click"}, {"type": "wait", "expect": {"script": "invalid"}}]))
+    assert err.value.error_code == "BAD_REQUEST"
+    core._get_exclusive_session.assert_not_awaited()
+
+
+def test_checkpoint_gate_only_reports_chat_without_creating_handoff(monkeypatch):
+    core = harness.BrowserHarnessCore()
+    page = fixture_page("Verify you are human")
+    core._get_exclusive_session = AsyncMock(return_value=(page, None))
+    core._resolve_action_target = AsyncMock(return_value=(10, 10, None))
+    core.request_handoff = AsyncMock(side_effect=AssertionError("no automatic takeover"))
+    click = AsyncMock()
+    monkeypatch.setattr(harness.inp, "dispatch_mouse_click_sequence", click)
+    step = {"type": "click", "x": 10, "y": 10, "coord_space": "viewport_css"}
+    _, _, result = asyncio.run(core.act("env-01", [
+        {**step, "expect": {"title_contains": "receipt"}}, step,
+    ], observe_after="none"))
+    assert result["executed_steps"] == 1
+    assert result["next_action"] == "notify_user_in_chat"
+    assert page.last_compliance_gate == "handoff_required"
+    core.request_handoff.assert_not_awaited()
+    click.assert_awaited_once()
+
+
+@_async_test
+async def test_loopback_launcher_through_existing_gateway():
+    async with ClusterTestEnv() as env:
+        launcher = ROOT / "scripts/mcp_local.py"
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-u", str(launcher), "--gateway-port", str(env.gw_port),
+            env=dict(os.environ, CDP_TOKEN=env.cdp_token, FP_BROWSER_PROXY_MODE="env",
+                     http_proxy="http://127.0.0.1:1", FP_BROWSER_CDP_URL="http://127.0.0.1:2/no"),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+
+        async def rpc(i, method, params):
+            req = {"jsonrpc": "2.0", "id": i, "method": method, "params": params}
+            proc.stdin.write((json.dumps(req) + "\n").encode())
+            await proc.stdin.drain()
+            data = json.loads(await asyncio.wait_for(proc.stdout.readline(), 10))
+            out = data["result"]
+            assert not out.get("isError"), out
+            return out
+
+        try:
+            init = await rpc(1, "initialize", {
+                "protocolVersion": "2024-11-05", "capabilities": {},
+                "clientInfo": {"name": "loopback-test", "version": "1"},
+            })
+            assert init["protocolVersion"]
+            for i, tool, args in (
+                (2, "fp_list_envs", {}),
+                (3, "fp_claim_env", {"env_id": "env-01", "owner": "loopback-test"}),
+                (4, "fp_observe", {"env_id": "env-01"}),
+                (5, "fp_release_env", {"env_id": "env-01"}),
+            ):
+                await rpc(i, "tools/call", {"name": tool, "arguments": args})
+        finally:
+            proc.stdin.close()
+            await asyncio.wait_for(proc.wait(), 10)
+
+
+def test_insert_mode_sends_one_insert_for_plain_text():
+    page = fixture_page("form")
+    asyncio.run(harness.inp.dispatch_text_input(page, "plain text", text_mode="insert"))
+    page.send.assert_awaited_once_with("Input.insertText", {"text": "plain text"}, session_id="session")
+
+
+def test_insert_rejects_control_keys_before_any_input():
+    core = harness.BrowserHarnessCore()
+    core._get_exclusive_session = AsyncMock()
+    with pytest.raises(constants.HarnessError):
+        asyncio.run(core.act("env-01", [{"type": "fill", "text_mode": "insert", "text": "a\tb"}]))
+    core._get_exclusive_session.assert_not_awaited()

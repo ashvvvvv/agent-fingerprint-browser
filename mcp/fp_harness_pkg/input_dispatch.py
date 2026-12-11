@@ -390,6 +390,7 @@ async def dispatch_text_input(
     *,
     backend_node_id: int | None = None,
     clear_first: bool = False,
+    text_mode: str = "keys",
 ) -> None:
     sid = cdp.active_session_id
     if backend_node_id:
@@ -405,6 +406,9 @@ async def dispatch_text_input(
         await asyncio.sleep(0.02)
 
     if not text:
+        return
+    if text_mode == "insert":
+        await cdp.send("Input.insertText", {"text": text}, session_id=sid)
         return
 
     is_ascii_printable = all((32 <= ord(c) < 127) or c in ("\n", "\t") for c in text)

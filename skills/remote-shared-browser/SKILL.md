@@ -61,6 +61,12 @@ Combine predictable form or search flows into one `fp_act` call to minimize roun
 ```
 If an intermediate step triggers a top-level navigation, opens a new `target="_blank"` tab (automatically followed via CDP `sessionId` without stealing X11 window focus), or triggers a dialog, `fp_act` safely halts remaining steps (`stopped_at_step`) and returns the new page snapshot.
 
+When the next steps already have safe targets, bundle them with an `expect` checkpoint
+(`origin`, `title_contains`, or `accessible_text_contains`) on an action whose result must be verified.
+If a checkpoint fails, inspect the current state; do not retry an already executed step by default.
+For ordinary text fields, `text_mode: "insert"` avoids per-key traffic; leave the default for
+widgets whose behavior depends on key events.
+
 ---
 
 ## 3. Network Resilience & Human-in-the-Loop Compliance

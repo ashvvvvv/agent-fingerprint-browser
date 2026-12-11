@@ -16,6 +16,7 @@ import urllib.parse
 from PIL import Image
 
 from . import cdp_session
+from . import checkpoints
 from . import config as cfg
 from . import constants as const
 from . import http_client
@@ -673,6 +674,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         if not isinstance(actions, list) or not actions:
             raise const.HarnessError("'actions' must be a non-empty list of action objects.", "BAD_REQUEST", 400)
 
+        expected = checkpoints.collect_checkpoints(actions)
         obs_mode = str(observe_after or "receipt").strip().lower()
         if obs_mode not in ("receipt", "compact", "som", "raw", "none"):
             obs_mode = "compact"
@@ -780,7 +782,10 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             await inp.dispatch_mouse_click_sequence(cdp, qx_used, qy_used, button="left", click_count=1)
                             await asyncio.sleep(0.03)
                         clear_flag = bool(step.get("clear", kind == "fill"))
-                        await inp.dispatch_text_input(cdp, txt, backend_node_id=bnid, clear_first=clear_flag)
+                        await inp.dispatch_text_input(
+                            cdp, txt, backend_node_id=bnid, clear_first=clear_flag,
+                            text_mode=step.get("text_mode", "keys"),
+                        )
                         if step.get("press_enter") or step.get("submit"):
                             await asyncio.sleep(0.03)
                             await inp.dispatch_key_chord(cdp, "Enter")
@@ -961,6 +966,18 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         if nav_changed and any(self._step_depends_on_page_coords_or_refs(s) for s in actions[idx + 1 :]):
                             stopped_at_step = idx
                             stopped_reason = "navigation_or_popup"
+                            break
+
+                    if idx in expected:
+                        check = await checkpoints.check_page(
+                            cdp, expected[idx], refresh=idx + 1 == len(actions) or kind == "navigate"
+                        )
+                        step_results[-1]["checkpoint"] = {"ok": not check.code, "unmatched": check.unmatched}
+                        if check.code:
+                            stopped_at_step = idx
+                            stopped_reason = check.code
+                            if check.gate_reason:
+                                stopped_reason += f" ({check.gate_reason})"
                             break
 
                 executed_steps = sum(step.get("status") != "blocked_by_compliance_gate" for step in step_results)

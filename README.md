@@ -249,7 +249,7 @@ python -m venv $HOME\.fp-browser-venv
 & "$HOME\.fp-browser-venv\Scripts\pip.exe" install -r mcp\requirements.txt
 ```
 
-提供的 7 个 MCP 工具：
+提供的 8 个 MCP 工具：
 
 | 工具名 | 作用 |
 | :--- | :--- |
@@ -264,12 +264,22 @@ python -m venv $HOME\.fp-browser-venv
 
 默认回执报告此批动作的执行和现有验证门禁，不等同于业务结果已经成功，也不生成新的元素引用。下一个独立批次若需要 `@eN`，先调用 `fp_observe`，或在本批显式要求 `observe_after: "compact"`。从页面采集到的验证状态仍会检查；不要在接管期间继续交互。计时默认关闭，打开后仅返回数字（毫秒）。`settle_ms` 是 `execution_ms` 的子集，计直接动作等待；导航内部等待计入执行耗时，网络传输和模型等待未计入。
 
+如果已有下一步需要的引用或坐标，可在一个 `fp_act` 批次里填写、点击和核对结果。给动作加 `expect` 可断言执行后页面的 `origin`（精确匹配）、`title_contains` 或 `accessible_text_contains`。不匹配、出现对话框或检查时页面切换都会停止后续步骤；已完成的动作不回滚也不自动重放。检查只读取当前页面的无障碍信息，不注入脚本。对普通文本框，`text_mode: "insert"` 可以一次插入可打印文本；依赖逐键事件或快捷键的控件继续使用默认行为。
+
 网关地址读取优先级：`FP_BROWSER_CDP_URL` -> `BROWSER_CDP_URL` -> `~/.hermes/config.yaml` 里的 `browser.cdp_url`。配套的助手操作说明在 [`skills/remote-shared-browser/SKILL.md`](skills/remote-shared-browser/SKILL.md)，复制到对应客户端的技能目录即可。
 
 MCP 客户端默认直连网关。如果运行 MCP 的主机要通过系统代理访问网关，设置 `FP_BROWSER_PROXY_MODE=env`（HTTP 和 WebSocket 均读取各自标准代理环境变量及 `NO_PROXY`，详见客户端库支持的代理类型）。这只影响 MCP 到网关的流量，不改变被控浏览器访问网站的网络配置。`FP_BROWSER_PROXY_MODE=direct` 明确关闭 MCP 代理。两种模式都不会跟随网关重定向；请配置最终 HTTPS 网关地址。
 
 可在空白测试工作区用 `python scripts/bench_mcp_clicks.py --env-id <测试工作区> --samples 30` 做端到端基准。脚本走真正的 MCP 入口，自建离线按钮页，核对最终点击次数，测完关闭测试页并释放租约。输出中位数、P95 和分段耗时。加 `--mode compact` 测带元素引用的观察模式；元资料与浏览器的只读快照会并行读取，轻量回执仍不请求这份额外资料。
 
+
+**浏览器宿主机运行 MCP（可选）**：如果 MCP 客户端也能在浏览器宿主机启动 stdio 进程，让它执行下面的入口。它只连接现有的回环网关（默认 `127.0.0.1:9224`），不开放新端口、不绕过令牌或租约，也不改浏览器访问外网的路径。请通过进程环境提供现有网关的 `CDP_TOKEN`，不要把值写进命令或日志。
+
+```bash
+python scripts/mcp_local.py --gateway-port 9224
+# 同机延迟对照：只指定可丢弃的测试工作区
+python scripts/mcp_local.py --gateway-port 9224 --benchmark-env env-test --samples 30
+```
 
 <details>
 <summary>Hermes / Claude Code / Codex / Cursor 挂载配置示例</summary>
