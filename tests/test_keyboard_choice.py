@@ -99,3 +99,62 @@ def test_non_boolean_rejected_before_first_batch_action():
     with pytest.raises(const.HarnessError):
         asyncio.run(core.act("env-01", [{"type": "click"}, {**STEP, "checked": "false"}]))
     core._get_exclusive_session.assert_not_awaited()
+
+
+def test_native_and_ax_preflight_overlap_after_page_gate():
+    async def exercise():
+        page, commands = fixture()
+        send = page.send
+        dom_started, ax_started = asyncio.Event(), asyncio.Event()
+
+        async def controlled(method, params=None, **kw):
+            if method == "DOM.describeNode":
+                assert [m for m, _ in commands] == ["Accessibility.getFullAXTree"]
+                dom_started.set()
+                await ax_started.wait()
+            elif method == "Accessibility.getPartialAXTree" and not ax_started.is_set():
+                ax_started.set()
+                await dom_started.wait()
+            return await send(method, params, **kw)
+
+        page.send = controlled
+        await asyncio.wait_for(choice.set_checked(page, STEP), timeout=1)
+        assert any(m == "Input.dispatchKeyEvent" for m, _ in commands)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("change", ["document", "dialog", "read_error"])
+def test_failed_parallel_preflight_never_focuses_or_leaves_inflight_read(change):
+    async def exercise():
+        page, commands = fixture()
+        send = page.send
+        ax_started, ax_retired = asyncio.Event(), asyncio.Event()
+
+        async def controlled(method, params=None, **kw):
+            if method == "Accessibility.getPartialAXTree":
+                ax_started.set()
+                try:
+                    if change == "read_error":
+                        await asyncio.Future()
+                    return await send(method, params, **kw)
+                finally:
+                    ax_retired.set()
+            if method == "DOM.describeNode":
+                await ax_started.wait()
+                if change == "read_error":
+                    raise const.HarnessError("DOM read failed", "CDP_ERROR", 409)
+                if change == "document":
+                    page.active_loader_id = "different document"
+                else:
+                    page.open_dialogs.append({"type": "alert"})
+            return await send(method, params, **kw)
+
+        page.send = controlled
+        with pytest.raises(const.HarnessError) as err:
+            await asyncio.wait_for(choice.set_checked(page, STEP), timeout=1)
+        assert err.value.error_code == ("CDP_ERROR" if change == "read_error" else "CHOICE_UNSAFE")
+        assert ax_retired.is_set()
+        assert not any(m == "DOM.focus" or m.startswith("Input.") for m, _ in commands)
+
+    asyncio.run(exercise())

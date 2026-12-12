@@ -30,3 +30,5 @@
 `{"type":"wait_until","expect":{"accessible_text_contains":"Saved"},"expect_timeout_ms":2000}`。
 它立即读取，满足就返回；默认 2 秒，最长 8 秒。只读当前标签页，不重做任何输入；
 条件未满足、页面切换、出现对话框或检测到人机验证时，批次停在该步，不执行下一步。
+
+`set_checked` 在页面检查通过后并行读取目标控件的 [DOM](https://chromedevtools.github.io/devtools-protocol/tot/DOM/#method-describeNode) 与[局部可访问性树](https://chromedevtools.github.io/devtools-protocol/tot/Accessibility/#method-getPartialAXTree)，省掉一次串行远程往返。聚焦、按键与结果核验仍按顺序进行。若页面切换、出现对话框或读取失败，不发送选择输入。
