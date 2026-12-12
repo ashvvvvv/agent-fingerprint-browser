@@ -196,7 +196,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             "type": {
                                 "type": "string",
                                 "enum": list(ACTION_TYPES),
-                                "description": "Action type to perform.",
+                                "description": "Action type. Prefer wait_until with expect for known page states, instead of a fixed delay.",
                             },
                             "modifiers": {
                                 "type": "array", "uniqueItems": True,
@@ -291,7 +291,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             },
                             "expect_timeout_ms": {
                                 "type": "integer", "minimum": 0, "maximum": 8000,
-                                "description": "Optional maximum wait for an expect condition. Retries only reads, not the action. Default 0 (one check).",
+                                "description": "Optional maximum wait for an expect condition. Retries only reads, not the action. Default 2000 ms for wait_until (requires a positive timeout); otherwise 0 (one check).",
                             },
                             "expect": {
                                 "type": "object",

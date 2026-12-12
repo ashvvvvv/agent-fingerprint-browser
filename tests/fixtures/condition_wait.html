@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Condition wait fixture</title>
+<style>button{position:absolute;left:40px;top:40px;width:210px;height:40px}</style>
+<button id="advance">Continue count 0</button>
+<p role="status">Ready for review</p>
+<script>
+  let n = 0;
+  document.querySelector('#advance').onclick = (ev) => {
+    ev.currentTarget.textContent = 'Continue count ' + (++n);
+  };
+  setTimeout(() => {
+    document.querySelector('[role=status]').textContent = 'Review complete';
+  }, 1300);
+</script>

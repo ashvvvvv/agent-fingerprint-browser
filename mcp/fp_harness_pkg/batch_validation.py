@@ -8,7 +8,7 @@ ACTION_TYPES = (
     "click", "double_click", "triple_click", "middle_click", "right_click", "hover",
     "type", "fill", "press", "scroll", "drag_slider", "drag_to", "set_checked",
     "navigate", "reload", "back", "forward", "switch_tab", "close_popup", "back_or_close_popup",
-    "new_tab", "wait", "dismiss_dialog",
+    "new_tab", "wait", "wait_until", "dismiss_dialog",
 )
 _POINTER_TARGETS = {"click", "double_click", "triple_click", "middle_click", "right_click", "hover",
                     "type", "fill", "scroll"}
@@ -35,6 +35,12 @@ def action_kind(step, index):
 
     if kind == "switch_tab" and not step.get("target_id") and step.get("tab_index") is None:
         raise bad("switch_tab requires 'target_id' or 'tab_index'.")
+    if kind == "wait_until":
+        timeout = step.get("expect_timeout_ms", const.DEFAULT_WAIT_UNTIL_MS)
+        if ("expect" not in step or type(timeout) is not int or not 1 <= timeout <= 8000
+                or set(step) - {"type", "action", "expect", "expect_timeout_ms"}):
+            raise bad("wait_until requires 'expect', an optional timeout of 1–8000 ms, and no input fields.")
+
     integer_fields = _INTEGER_FIELDS.get(kind, ())
     if kind in _POINTER_TARGETS - {"type", "fill", "scroll"}:
         integer_fields += ("max_settle_ms",)

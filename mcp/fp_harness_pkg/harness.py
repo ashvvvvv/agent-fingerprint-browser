@@ -753,7 +753,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     pre_tid = cdp.active_target_id
                     pre_url = self._url_without_hash(cdp.active_url)
                     pre_loader = cdp.active_loader_id
-                    cdp._action_window_until_mono = time.monotonic() + 0.90
+                    if kind != "wait_until":
+                        cdp._action_window_until_mono = time.monotonic() + 0.90
 
                     if kind == "navigate":
                         nav_url = str(step.get("url") or "").strip()
@@ -918,6 +919,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         await dialogs.dismiss(cdp, step)
                         step_results.append({"step": idx, "type": kind, "dismissed": True})
 
+                    elif kind == "wait_until":
+                        step_results.append({"step": idx, "type": kind})
+
                     elif kind == "wait":
                         ms = max(50, min(5000, int(step.get("ms") or 500)))
                         await asyncio.sleep(ms / 1000.0)
@@ -926,7 +930,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     else:
                         raise AssertionError(f"Validated action is not implemented: {kind}")
 
-                    if idx + 1 < len(actions) and kind != "navigate":
+                    if idx + 1 < len(actions) and kind not in ("navigate", "wait_until"):
                         await cdp.refresh_tab_list()
                         if (
                             not cdp.active_target_id
@@ -951,8 +955,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                     if idx in expected:
                         check = await checkpoints.wait_for_page(
-                            cdp, expected[idx], refresh=idx + 1 == len(actions) or kind == "navigate",
-                            timeout_ms=step.get("expect_timeout_ms", 0),
+                            cdp, expected[idx], refresh=idx + 1 == len(actions) or kind in ("navigate", "wait_until"),
+                            timeout_ms=step.get("expect_timeout_ms", const.DEFAULT_WAIT_UNTIL_MS if kind == "wait_until" else 0),
                         )
                         step_results[-1]["checkpoint"] = {"ok": not check.code, "unmatched": check.unmatched}
                         if check.code:

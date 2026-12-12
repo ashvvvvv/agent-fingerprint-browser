@@ -25,3 +25,8 @@
 
 无需鼠标的复选框、单选项：`{"type":"set_checked","ref":"@e4","checked":true}`。
 用最新观察中的原生控件引用。只在实际状态不符、且确认焦点落在正确控件时按一次空格，再读取状态核对；目标已正确则不触发事件。复选框可设 true/false，单选只选 true。混合状态、自绘控件或站点验证不适用。键盘习惯参考 [W3C Checkbox Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/checkbox/)。
+
+如果上一条工具调用已经触发了加载，可用独立的条件等待代替固定延时：
+`{"type":"wait_until","expect":{"accessible_text_contains":"Saved"},"expect_timeout_ms":2000}`。
+它立即读取，满足就返回；默认 2 秒，最长 8 秒。只读当前标签页，不重做任何输入；
+条件未满足、页面切换、出现对话框或检测到人机验证时，批次停在该步，不执行下一步。

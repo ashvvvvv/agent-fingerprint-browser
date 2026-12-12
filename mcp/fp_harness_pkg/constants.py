@@ -64,6 +64,7 @@ INTERACTIVE_HTML_TAGS: frozenset[str] = frozenset({
     "OPTION",
 })
 
+DEFAULT_WAIT_UNTIL_MS = 2000
 VALID_COORD_SPACES: frozenset[str] = frozenset({"norm_1000", "image_px", "viewport_css"})
 
 VALID_HANDOFF_REASONS: frozenset[str] = frozenset({
