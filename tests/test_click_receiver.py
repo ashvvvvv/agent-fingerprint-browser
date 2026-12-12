@@ -1,0 +1,78 @@
+"""A referenced click checks the current receiver after moving and before pressing."""
+import asyncio
+
+import pytest
+
+from fp_harness_pkg import constants as const, input_dispatch as inp
+from test_checked_batches import fixture_page
+
+REF = const.InteractiveRef(1, 21, "button", "button", "Continue", "", (30, 30, 40, 20), (50, 40))
+
+
+def fixture(hits, *, child=None, scroll=(0, 0), move_navigation=False):
+    page = fixture_page("form")
+    commands = []
+    hits = iter(hits)
+
+    async def send(method, params=None, **_):
+        commands.append((method, params))
+        if method == "Input.dispatchMouseEvent":
+            if move_navigation and params["type"] == "mouseMoved":
+                page.active_loader_id = "new document"
+            return {}
+        if method == "Page.getLayoutMetrics":
+            return {"cssVisualViewport": {"pageX": scroll[0], "pageY": scroll[1], "scale": 1}}
+        if method == "DOM.getNodeForLocation":
+            return {"backendNodeId": next(hits)}
+        assert method == "DOM.describeNode"
+        return {"node": {"backendNodeId": 21, "children": [{"backendNodeId": child}]}}
+    page.send = send
+    return page, commands
+
+
+def test_overlay_appearing_after_move_prevents_all_presses():
+    page, commands = fixture([42])
+    with pytest.raises(const.HarnessError) as err:
+        asyncio.run(inp.dispatch_mouse_click_sequence(page, 50, 40, target_ref=REF))
+    assert err.value.error_code == "POINTER_TARGET_BLOCKED"
+    assert err.value.details["completed_clicks"] == 0
+    assert [p["type"] for m, p in commands if m.startswith("Input.")] == ["mouseMoved"] * 3
+
+
+def test_button_child_is_allowed_and_document_viewport_coordinates_agree():
+    page, commands = fixture([42, 42], child=42, scroll=(5.25, 83.5))
+    asyncio.run(inp.dispatch_mouse_click_sequence(page, 50, 40, target_ref=REF))
+    assert [p for m, p in commands if m == "DOM.getNodeForLocation"] == [{"x": 55, "y": 124}] * 2
+    inputs = [p for m, p in commands if m.startswith("Input.")]
+    assert [p["type"] for p in inputs] == ["mouseMoved"] * 3 + ["mousePressed", "mouseReleased"]
+    assert [(p["x"], p["y"]) for p in inputs[-2:]] == [(49.75, 40.5)] * 2
+
+
+def test_second_press_is_stopped_when_first_click_covers_target():
+    page, commands = fixture([21, 42])
+    with pytest.raises(const.HarnessError) as err:
+        asyncio.run(inp.dispatch_mouse_click_sequence(page, 50, 40, target_ref=REF, click_count=2))
+    assert err.value.details["completed_clicks"] == 1
+    assert [p["type"] for m, p in commands if m.startswith("Input.")][-2:] == ["mousePressed", "mouseReleased"]
+
+
+def test_rehit_after_descendant_lookup_catches_changed_receiver():
+    page, commands = fixture([42, 77], child=42)
+    with pytest.raises(const.HarnessError) as err:
+        asyncio.run(inp.dispatch_mouse_click_sequence(page, 50, 40, target_ref=REF))
+    assert err.value.error_code == "POINTER_TARGET_BLOCKED"
+    assert all(p["type"] == "mouseMoved" for m, p in commands if m.startswith("Input."))
+
+
+def test_document_change_after_move_prevents_presses():
+    page, commands = fixture([], move_navigation=True)
+    with pytest.raises(const.HarnessError) as err:
+        asyncio.run(inp.dispatch_mouse_click_sequence(page, 50, 40, target_ref=REF))
+    assert err.value.error_code == "POINTER_TARGET_BLOCKED"
+    assert all(m == "Input.dispatchMouseEvent" and p["type"] == "mouseMoved" for m, p in commands)
+
+
+def test_hover_does_not_press_or_trigger_receiver_check():
+    page, commands = fixture([])
+    asyncio.run(inp.dispatch_mouse_click_sequence(page, 50, 40, target_ref=REF, hover_only=True))
+    assert all(m == "Input.dispatchMouseEvent" and p["type"] == "mouseMoved" for m, p in commands)

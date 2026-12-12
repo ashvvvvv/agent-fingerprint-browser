@@ -278,6 +278,71 @@ async def dispatch_scroll(cdp, x, y, step):
     return dx, dy
 
 
+async def verify_pointer_receiver(cdp, ref, qx, qy, *, identity, completed):
+    """Match the live Blink hit with the requested node or its DOM descendant."""
+    def blocked():
+        return const.HarnessError(
+            "Cannot confirm this point still reaches the referenced control. Observe before retrying.",
+            "POINTER_TARGET_BLOCKED", 409, {"completed_clicks": completed},
+        )
+
+    def guard():
+        if cdp.open_dialogs:
+            raise const.HarnessError("A page dialog has paused input; observe before continuing.", "PAGE_DIALOG_INPUT", 409)
+        if not identity[0] or identity != _pointer_identity(cdp):
+            raise blocked()
+
+    async def read(method, params=None):
+        guard()
+        try:
+            result = await cdp.send(method, params or {}, session_id=identity[0], timeout=4.0)
+        except const.HarnessError as exc:
+            guard()
+            if exc.error_code != "CDP_ERROR":
+                raise
+            raise blocked() from None
+        guard()
+        return result
+
+    # CDP hit testing takes integer *document* coordinates; input takes viewport
+    # CSS points. Use the same point in both systems, including on a scrolled page.
+    vp = (await read("Page.getLayoutMetrics")).get("cssVisualViewport") or {}
+    sx, sy = vp.get("pageX"), vp.get("pageY")
+    if (any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in (sx, sy))
+            or vp.get("scale", 1) != 1):
+        raise blocked()
+    x, y = round(qx + sx), round(qy + sy)
+    px, py = x - sx, y - sy
+    if not (0 <= px < cdp.css_w and 0 <= py < cdp.css_h):
+        raise blocked()
+    hit = (await read("DOM.getNodeForLocation", {"x": x, "y": y})).get("backendNodeId")
+    if hit == ref.backend_node_id:
+        return px, py
+    if not isinstance(hit, int) or hit <= 0:
+        raise blocked()
+
+    # Do not accept ancestors (which could be the page behind a disappeared
+    # control) or unrelated overlays. Fetch a bounded live subtree on mismatch.
+    root = (await read("DOM.describeNode", {"backendNodeId": ref.backend_node_id, "depth": 4})).get("node")
+    if not root or root.get("backendNodeId") != ref.backend_node_id:
+        raise blocked()
+    pending = list(root.get("children") or [])
+    while pending:
+        node = pending.pop()
+        if node.get("backendNodeId") == hit:
+            # A second read keeps a change during the subtree lookup from approving a different receiver.
+            again = (await read("DOM.getNodeForLocation", {"x": x, "y": y})).get("backendNodeId")
+            if again == hit:
+                return px, py
+            break
+        pending.extend(node.get("children") or [])
+    raise blocked()
+
+
+def _pointer_identity(cdp):
+    return cdp.active_session_id, cdp.active_target_id, cdp.active_loader_id, cdp.active_url
+
+
 async def dispatch_mouse_click_sequence(
     cdp: cdp_session.NativeCDPSession,
     qx: int | float,
@@ -287,8 +352,11 @@ async def dispatch_mouse_click_sequence(
     click_count: int = 1,
     hover_only: bool = False,
     modifiers: int = 0,
+    target_ref: const.InteractiveRef | None = None,
 ) -> None:
     sid = cdp.active_session_id
+    guarded = target_ref is not None and not target_ref.in_subframe and target_ref.frame_offset == (0.0, 0.0)
+    identity = _pointer_identity(cdp) if guarded else None
     sx, sy = cdp.last_mouse_xy
     steps = 3
     for i in range(1, steps + 1):
@@ -319,12 +387,14 @@ async def dispatch_mouse_click_sequence(
     btn_mask = {"left": 1, "right": 2, "middle": 4}[btn]
 
     for c_idx in range(1, click_count + 1):
+        px, py = (await verify_pointer_receiver(cdp, target_ref, qx, qy, identity=identity, completed=c_idx-1)
+                  if guarded else (qx, qy))
         await cdp.send(
             "Input.dispatchMouseEvent",
             {
                 "type": "mousePressed",
-                "x": qx,
-                "y": qy,
+                "x": px,
+                "y": py,
                 "button": btn,
                 "buttons": btn_mask,
                 "clickCount": c_idx,
@@ -338,8 +408,8 @@ async def dispatch_mouse_click_sequence(
             "Input.dispatchMouseEvent",
             {
                 "type": "mouseReleased",
-                "x": qx,
-                "y": qy,
+                "x": px,
+                "y": py,
                 "button": btn,
                 "buttons": 0,
                 "clickCount": c_idx,
@@ -461,7 +531,7 @@ async def prepare_text_target(cdp, step, resolve_target):
     if step.get("focus_mode", "pointer") == "element":
         verify = await focus_verified_text_field(cdp, ref)
         return None, None, None, verify
-    await dispatch_mouse_click_sequence(cdp, x, y, button="left", click_count=1)
+    await dispatch_mouse_click_sequence(cdp, x, y, button="left", click_count=1, target_ref=ref)
     await asyncio.sleep(0.03)
     return x, y, ref.backend_node_id if ref else None, None
 

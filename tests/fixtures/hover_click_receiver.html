@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Click receiver offline fixture</title>
+<style>
+  body { min-height: 2200px }
+  #controls { position: absolute; top: 100px; left: 80px }
+  #controls button { width: 240px; height: 66px }
+  #child { display:grid; height:100%; place-items:center; background:#eef }
+  #cover { position: absolute; inset:0; z-index: 99 }
+  #report { position: fixed; top: 10px; left: 20px; margin:0 }
+</style>
+<h2 id="report"></h2>
+<div id="controls">
+  <button id="proceed" aria-label="Continue"><span id="child" aria-hidden="true">◎</span></button>
+  <button id="cover" hidden>Cover</button>
+</div>
+<script>
+  const mode = location.hash.substring(1);
+  const el = (id) => document.getElementById(id);
+  let choices = 0, covered = 0;
+  function show() { el('report').textContent = 'Target ' + choices + ' Cover ' + covered + ' done'; }
+  el('proceed').addEventListener('click', () => { ++choices; show(); });
+  el('cover').addEventListener('click', () => { ++covered; show(); });
+  if (mode === 'occluded') {
+    el('proceed').addEventListener('pointerenter', () => { el('cover').hidden = false; }, {once:true});
+  }
+  if (mode === 'scrolled') {
+    el('controls').style.top = '700px';
+    scrollTo(0, 550);
+  }
+  show();
+</script>

@@ -766,9 +766,11 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         pre_gate, pre_reason = "clear", ""
 
                     elif kind in inp.MOUSE_CLICKS or kind == "hover":
-                        qx, qy, _ = await self._resolve_action_target(cdp, step)
+                        qx, qy, ref = await self._resolve_action_target(cdp, step)
                         button, count = inp.MOUSE_CLICKS.get(kind, ("left", 1))
                         options = {"modifiers": inp.mouse_modifiers(step)} if "modifiers" in step else {}
+                        if ref is not None and kind != "hover":
+                            options["target_ref"] = ref
                         await inp.dispatch_mouse_click_sequence(
                             cdp, qx, qy, button=button, click_count=count, hover_only=(kind == "hover"), **options,
                         )
