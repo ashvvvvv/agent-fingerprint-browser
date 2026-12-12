@@ -753,6 +753,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     if getattr(cdp, "open_dialogs", None) and kind != "dismiss_dialog":
                         stopped_at_step, stopped_reason = idx, "js_dialog_opened"
                         break
+                    step_start = clock() if include_timing else 0
                     pre_tid = cdp.active_target_id
                     pre_url = self._url_without_hash(cdp.active_url)
                     pre_loader = cdp.active_loader_id
@@ -937,6 +938,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     else:
                         raise AssertionError(f"Validated action is not implemented: {kind}")
 
+                    if include_timing:
+                        step_results[-1]["action_ms"] = round((clock() - step_start) / 1e6, 3)
                     if idx + 1 < len(actions) and kind not in ("navigate", "wait_until"):
                         await cdp.refresh_tab_list()
                         if (
@@ -961,11 +964,14 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             break
 
                     if idx in expected:
+                        check_start = clock() if include_timing else 0
                         check = await checkpoints.wait_for_page(
                             cdp, expected[idx], refresh=idx + 1 == len(actions) or kind in ("navigate", "wait_until"),
                             timeout_ms=step.get("expect_timeout_ms", const.DEFAULT_WAIT_UNTIL_MS if kind == "wait_until" else 0),
                         )
                         step_results[-1]["checkpoint"] = {"ok": not check.code, "unmatched": check.unmatched}
+                        if include_timing:
+                            step_results[-1]["checkpoint_ms"] = round((clock() - check_start) / 1e6, 3)
                         if check.code:
                             stopped_at_step = idx
                             stopped_reason = check.code

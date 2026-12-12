@@ -31,3 +31,21 @@ def test_form_flag_requires_explicit_disposable_workspace(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         launcher.main()
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("steps,expected", [
+    ('[{"type":"type","action_ms":12},{"type":"click","action_ms":25,"checkpoint_ms":9}]',
+     {"text_action_ms":12,"click_action_ms":25,"checkpoint_ms":9}),
+    ('[{"type":"type","action_ms":12},{"type":"click","action_ms":25}]', None),
+    ('[{"type":"type","action_ms":"no"},{"type":"click","action_ms":25,"checkpoint_ms":9}]', None),
+])
+def test_benchmark_reports_only_well_formed_phase_timings(steps, expected):
+    spec = importlib.util.spec_from_file_location("benchmark", ROOT / "scripts/bench_mcp_clicks.py")
+    benchmark = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(benchmark)
+    result = f"[BATCH_ACT: executed=2/2 | steps={steps}]\n[TIMING: {{}}]"
+    if expected is None:
+        with pytest.raises(RuntimeError):
+            benchmark.workflow_phases(result, 2, checkpoint=True, is_form=True)
+    else:
+        assert benchmark.workflow_phases(result, 2, checkpoint=True, is_form=True) == expected

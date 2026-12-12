@@ -19,6 +19,26 @@ FIXTURE = b"""<!doctype html><meta charset=utf-8><title>MCP click benchmark</tit
 ENTRYPOINT = Path(__file__).resolve().parents[1] / "mcp" / "fp_browser_mcp.py"
 
 
+def workflow_phases(result: str, expected_steps: int, *, checkpoint: bool, is_form: bool) -> dict:
+    match = re.search(r"(?m)^\[BATCH_ACT:[^\n]*? \| steps=(\[.*\])\]$", result)
+    if not match:
+        raise RuntimeError("benchmark batch phase timings were not returned")
+    steps = json.loads(match[1])
+    if len(steps) != expected_steps:
+        raise RuntimeError("benchmark batch has unexpected steps")
+    try:
+        times = {"click_action_ms": steps[-1]["action_ms"]}
+        if is_form:
+            times["text_action_ms"] = steps[0]["action_ms"]
+        if checkpoint:
+            times["checkpoint_ms"] = steps[-1]["checkpoint_ms"]
+    except KeyError:
+        raise RuntimeError("benchmark batch is missing phase timings") from None
+    if any(type(n) not in (int, float) or not math.isfinite(n) or n < 0 for n in times.values()):
+        raise RuntimeError("benchmark batch has invalid phase timings")
+    return times
+
+
 async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = False, scenario: str = 'click') -> dict:
     if scenario not in ("click", "form"):
         raise ValueError("Unknown benchmark scenario")
@@ -83,7 +103,7 @@ async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = Fals
             claimed = True
             html_url = "data:text/html;base64," + base64.b64encode(fixture).decode()
             start = time.monotonic()
-            await tool("fp_act", actions=[{"type": "new_tab", "url": html_url}])
+            await tool("fp_act", actions=[{"type": "new_tab", "url": html_url}], observe_after="none")
             fixture_open_ms = (time.monotonic() - start) * 1000
             initial = await tool("fp_observe", mode="compact", max_elements=10, full_ax=is_form)
             if is_form:
@@ -120,8 +140,10 @@ async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = Fals
                 if (f"[BATCH_ACT: executed={len(actions)}/{len(actions)}" not in result
                         or "stopped_at_step=" in result or not match):
                     raise RuntimeError("timed workflow completion was not confirmed")
+                phases = workflow_phases(result, len(actions), checkpoint=checkpoint, is_form=is_form)
                 if i >= 2:
-                    timings.append({**json.loads(match[1]), "initial_observe_ms": initial_observe_ms, "wall_ms": wall_ms})
+                    timings.append({**json.loads(match[1]), **phases,
+                                    "initial_observe_ms": initial_observe_ms, "wall_ms": wall_ms})
             final = await tool("fp_observe", mode="compact", max_elements=10, full_ax=True)
             if is_form:
                 if not any(expected in line and "data:" not in line for line in final.splitlines()):

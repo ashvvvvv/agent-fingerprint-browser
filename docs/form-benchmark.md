@@ -20,3 +20,7 @@ python scripts/mcp_local.py --benchmark-env env-test --scenario form --samples 3
 - `median_ms` 也分别记录会话、操作和回执，可排查慢在网络还是页面等待。受 [Playwright Trace Viewer](https://playwright.dev/docs/trace-viewer) 将动作与耗时关联的做法启发。
 - `--mode none` 仍会检查结果；它只不额外抓取回执。不要拿不同 mode 或样本数的结果直接比较。
 - 不含大模型思考、人工输入或远程桌面帧率。无论远端跑得多快，都不能用它冒充同机或 Dot 原生实测。
+
+开启计时的回执还会给出每步的 `action_ms`（该动作及其等待，不含步骤间的标签页检查）
+和 `checkpoint_ms`（如有，单独记录结果核验）。表单基准分别输出文字输入、点击与核验的中位数，
+无需把一个批次拆成多次工具调用，也不增加浏览器命令。各列中位数独立计算，不宜相加当作总中位数。

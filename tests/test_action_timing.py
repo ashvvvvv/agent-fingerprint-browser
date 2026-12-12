@@ -20,7 +20,7 @@ def test_timing_is_opt_in_and_counts_phases(monkeypatch):
     core._resolve_action_target = AsyncMock(return_value=(10, 10, None))
     core._observe_unlocked = AsyncMock(return_value=("view", None, {}))
     monkeypatch.setattr(harness.inp, "dispatch_mouse_click_sequence", AsyncMock())
-    ticks = iter(i * 1_000_000 for i in [0, 1, 3, 5, 9, 12, 20])
+    ticks = iter(i * 1_000_000 for i in [0, 1, 3, 3, 5, 9, 11, 12, 20])
     # Patch the module binding, not asyncio's shared time module.
     monkeypatch.setattr(harness, "time", SimpleNamespace(
         perf_counter_ns=lambda: next(ticks), monotonic=lambda: 0,
@@ -28,8 +28,10 @@ def test_timing_is_opt_in_and_counts_phases(monkeypatch):
     actions = [{"type": "click", "x": 10, "y": 10, "coord_space": "viewport_css"}]
     plain, _, plain_meta = asyncio.run(core.act("env-01", actions))
     assert "TIMING" not in plain and "timing" not in plain_meta["batch"]
+    assert "action_ms" not in plain_meta["batch"]["steps"][0]
     text, _, meta = asyncio.run(core.act("env-01", actions, include_timing=True))
     assert "[TIMING:" in text
+    assert meta["batch"]["steps"][0]["action_ms"] == 8.0
     assert meta["batch"]["timing"] == {
         "queue_ms": 1.0, "session_ms": 2.0, "execution_ms": 9.0,
         "settle_ms": 4.0, "observation_ms": 8.0, "total_ms": 20.0,

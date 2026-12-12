@@ -328,7 +328,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "include_timing": {
                     "type": "boolean",
                     "default": False,
-                    "description": "Include numeric batch phase timings; settle is a subset of execution.",
+                    "description": "Include batch phase timings and per-step action or checkpoint durations. Settle is a subset of execution.",
                 },
                 "observe_after": {
                     "type": "string",
