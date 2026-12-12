@@ -31,6 +31,7 @@ _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR))
 
+from fp_harness_pkg.batch_validation import ACTION_TYPES  # noqa: E402
 from fp_harness_core import (  # noqa: E402
     BrowserHarnessCore,
     HarnessError,
@@ -194,30 +195,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                         "properties": {
                             "type": {
                                 "type": "string",
-                                "enum": [
-                                    "click",
-                                    "double_click",
-                                    "triple_click",
-                                    "middle_click",
-                                    "right_click",
-                                    "hover",
-                                    "type",
-                                    "fill",
-                                    "press",
-                                    "scroll",
-                                    "drag_slider",
-                                    "drag_to",
-                                    "set_checked",
-                                    "navigate",
-                                    "reload",
-                                    "back",
-                                    "forward",
-                                    "switch_tab",
-                                    "back_or_close_popup",
-                                    "new_tab",
-                                    "wait",
-                                    "dismiss_dialog",
-                                ],
+                                "enum": list(ACTION_TYPES),
                                 "description": "Action type to perform.",
                             },
                             "modifiers": {

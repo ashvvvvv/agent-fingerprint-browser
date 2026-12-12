@@ -16,7 +16,7 @@ import urllib.parse
 from PIL import Image
 
 from . import cdp_session
-from . import checkpoints
+from . import batch_validation, checkpoints
 from . import config as cfg
 from . import constants as const
 from . import http_client
@@ -680,14 +680,13 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         if not isinstance(actions, list) or not actions:
             raise const.HarnessError("'actions' must be a non-empty list of action objects.", "BAD_REQUEST", 400)
 
-        for step in actions:
-            if isinstance(step, dict):
-                kind = str(step.get("type") or step.get("action") or "").strip().lower()
-                inp.validate_mouse_action(kind, step)
-                if kind == "dismiss_dialog":
-                    dialogs.validate(step)
-                if handler := _REF_ACTIONS.get(kind):
-                    handler[0](step)
+        kinds = [batch_validation.action_kind(step, i) for i, step in enumerate(actions)]
+        for kind, step in zip(kinds, actions):
+            inp.validate_mouse_action(kind, step)
+            if kind == "dismiss_dialog":
+                dialogs.validate(step)
+            if handler := _REF_ACTIONS.get(kind):
+                handler[0](step)
         expected = checkpoints.collect_checkpoints(actions)
         obs_mode = str(observe_after or "receipt").strip().lower()
         if obs_mode not in ("receipt", "compact", "som", "raw", "none"):
@@ -734,13 +733,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                 ):
                     pre_gate, pre_reason = cdp.last_compliance_gate, cdp.last_compliance_reason
 
-                for idx, step in enumerate(actions):
-                    if not isinstance(step, dict):
-                        raise const.HarnessError(f"Action at index {idx} must be an object.", "BAD_REQUEST", 400)
-                    kind = str(step.get("type") or step.get("action") or "").strip().lower()
-                    if not kind:
-                        raise const.HarnessError(f"Action at index {idx} missing 'type'.", "BAD_REQUEST", 400)
-
+                for idx, (kind, step) in enumerate(zip(kinds, actions)):
                     if pre_gate == "handoff_required" and pre_reason == "captcha_challenge" and kind in (
                         *inp.MOUSE_CLICKS, "type", "fill", "press", *_REF_ACTIONS
                     ):
@@ -764,8 +757,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                     if kind == "navigate":
                         nav_url = str(step.get("url") or "").strip()
-                        if not nav_url:
-                            raise const.HarnessError("navigate action requires 'url'.", "BAD_REQUEST", 400)
                         nav_info = await self._navigate_with_retry(cdp, nav_url, max_retries=max_retries)
                         step_results.append({"step": idx, "type": "navigate", **nav_info})
                         cdp.clear_compliance_state()
@@ -815,8 +806,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                     elif kind == "press":
                         key_name = str(step.get("key") or "").strip()
-                        if not key_name:
-                            raise const.HarnessError("press action requires 'key' (e.g. 'Enter', 'Tab', 'Escape').", "BAD_REQUEST", 400)
                         await inp.dispatch_key_chord(cdp, key_name)
                         await timed_settle(
                             base_wait_ms=150 if key_name.lower() in ("enter", "return") else 80,
@@ -935,13 +924,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         step_results.append({"step": idx, "type": "wait", "ms": ms})
 
                     else:
-                        raise const.HarnessError(
-                            f"Unsupported action type '{kind}'. Supported: click, double_click, triple_click, right_click, middle_click, hover, "
-                            "type, fill, press, scroll, drag_slider, drag_to, set_checked, navigate, reload, back, forward, switch_tab, "
-                            "back_or_close_popup, new_tab, dismiss_dialog, wait.",
-                            "BAD_REQUEST",
-                            400,
-                        )
+                        raise AssertionError(f"Validated action is not implemented: {kind}")
 
                     if idx + 1 < len(actions) and kind != "navigate":
                         await cdp.refresh_tab_list()

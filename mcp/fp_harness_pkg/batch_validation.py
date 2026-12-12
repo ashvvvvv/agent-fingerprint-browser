@@ -1,0 +1,57 @@
+"""Static validation of batch actions before acquiring a workspace or sending input."""
+
+import math
+
+from . import constants as const
+
+ACTION_TYPES = (
+    "click", "double_click", "triple_click", "middle_click", "right_click", "hover",
+    "type", "fill", "press", "scroll", "drag_slider", "drag_to", "set_checked",
+    "navigate", "reload", "back", "forward", "switch_tab", "close_popup", "back_or_close_popup",
+    "new_tab", "wait", "dismiss_dialog",
+)
+_POINTER_TARGETS = {"click", "double_click", "triple_click", "middle_click", "right_click", "hover",
+                    "type", "fill", "scroll"}
+_INTEGER_FIELDS = {"wait": ("ms",), "scroll": ("amount",), "switch_tab": ("tab_index",)}
+
+
+def action_kind(step, index):
+    def bad(message):
+        return const.HarnessError(f"Action {index + 1}: {message}", "BAD_REQUEST", 400,
+                                 {"action_index": index})
+
+    if not isinstance(step, dict):
+        raise bad("must be an object.")
+    value = step.get("type") or step.get("action")
+    if not isinstance(value, str) or not value.strip():
+        raise bad("missing or invalid 'type'.")
+    kind = value.strip().lower()
+    if kind not in ACTION_TYPES:
+        raise bad("unsupported action type; check the fp_act schema.")
+
+    for field in ({"press": ("key",), "navigate": ("url",)}.get(kind) or ()):
+        if not isinstance(step.get(field), str) or not step[field].strip():
+            raise bad(f"{kind} requires a non-empty '{field}'.")
+
+    if kind == "switch_tab" and not step.get("target_id") and step.get("tab_index") is None:
+        raise bad("switch_tab requires 'target_id' or 'tab_index'.")
+    integer_fields = _INTEGER_FIELDS.get(kind, ())
+    if kind in _POINTER_TARGETS - {"type", "fill", "scroll"}:
+        integer_fields += ("max_settle_ms",)
+    for field in integer_fields:
+        raw = step.get(field)
+        if raw is not None:
+            try:
+                int(raw)  # Keep legacy integer-string/coercion behavior.
+            except (TypeError, ValueError, OverflowError):
+                raise bad(f"'{field}' must be an integer.") from None
+
+    if kind in _POINTER_TARGETS and ("x" in step or "y" in step) and not (step.get("ref") or step.get("mark") is not None):
+        try:
+            valid = all(math.isfinite(float(step[axis])) for axis in ("x", "y"))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            valid = False
+        space = step.get("coord_space")
+        if not valid or not isinstance(space, str) or space.strip().lower() not in const.VALID_COORD_SPACES:
+            raise bad("coordinates require finite x, y and a valid coord_space.")
+    return kind

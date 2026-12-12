@@ -6,6 +6,7 @@ import importlib
 
 from . import (
     constants,
+    batch_validation,
     config,
     http_client,
     cdp_session,
@@ -23,6 +24,7 @@ from . import (
 
 SUBMODULES = (
     constants,
+    batch_validation,
     config,
     http_client,
     cdp_session,
