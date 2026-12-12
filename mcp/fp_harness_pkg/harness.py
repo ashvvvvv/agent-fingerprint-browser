@@ -681,8 +681,10 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             raise const.HarnessError("'actions' must be a non-empty list of action objects.", "BAD_REQUEST", 400)
 
         kinds = [batch_validation.action_kind(step, i) for i, step in enumerate(actions)]
-        for kind, step in zip(kinds, actions):
+        for i, (kind, step) in enumerate(zip(kinds, actions)):
             inp.validate_mouse_action(kind, step)
+            if kind == "press":
+                inp.validate_key_chord(step["key"], action_index=i)
             if kind == "dismiss_dialog":
                 dialogs.validate(step)
             if handler := _REF_ACTIONS.get(kind):

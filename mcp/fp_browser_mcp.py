@@ -262,7 +262,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             },
                             "key": {
                                 "type": "string",
-                                "description": "Key or chord for 'press' action (e.g. 'Enter', 'Tab', 'Escape', 'Control+a').",
+                                "description": "Named key or one printable ASCII key, optionally with unique modifiers (e.g. 'Enter', 'Shift+Tab', 'Control+a'). Unknown keys are rejected; use type or fill for text.",
                             },
                             "url": {
                                 "type": "string",

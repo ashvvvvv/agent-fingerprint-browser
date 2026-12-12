@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Strict key chord fixture</title>
+<label>First field <input id="first"></label>
+<label>Second field <input id="second" value="Keep"></label>
+<h2 id="report"></h2>
+<script>
+  const first = document.querySelector('#first');
+  const second = document.querySelector('#second');
+  const report = document.querySelector('#report');
+  function show() {
+    report.textContent = 'Value ' + second.value + ' focus ' + document.activeElement.id;
+  }
+  document.addEventListener('focusin', show);
+  document.addEventListener('input', show);
+  second.focus();
+  show();
+</script>

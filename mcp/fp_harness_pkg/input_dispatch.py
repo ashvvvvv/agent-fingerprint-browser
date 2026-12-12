@@ -352,29 +352,49 @@ async def dispatch_mouse_click_sequence(
             await asyncio.sleep(random.uniform(0.035, 0.065))
 
 
-async def dispatch_key_chord(cdp: cdp_session.NativeCDPSession, key_spec: str) -> None:
-    sid = cdp.active_session_id
-    parts = [p.strip() for p in str(key_spec).split("+") if p.strip()]
-    if not parts:
-        return
-    mods = 0
-    mod_downs: list[tuple[str, str, int]] = []
-    main_part = parts[-1]
-    for m in parts[:-1]:
-        ml = m.lower()
-        if ml in ("ctrl", "control"):
-            mods |= 2
-            mod_downs.append(("Control", "ControlLeft", 17))
-        elif ml == "alt":
-            mods |= 1
-            mod_downs.append(("Alt", "AltLeft", 18))
-        elif ml in ("meta", "cmd", "command", "super"):
-            mods |= 4
-            mod_downs.append(("Meta", "MetaLeft", 91))
-        elif ml == "shift":
-            mods |= 8
-            mod_downs.append(("Shift", "ShiftLeft", 16))
+_CHORD_MODIFIERS = {
+    alias: modifier
+    for aliases, modifier in (
+        (("ctrl", "control"), (2, "Control", "ControlLeft", 17)),
+        (("alt",), (1, "Alt", "AltLeft", 18)),
+        (("meta", "cmd", "command", "super"), (4, "Meta", "MetaLeft", 91)),
+        (("shift",), (8, "Shift", "ShiftLeft", 16)),
+    )
+    for alias in aliases
+}
 
+
+def validate_key_chord(key_spec, *, action_index=None):
+    """Parse the entire chord before sending any modifier-down events."""
+    def invalid():
+        return const.HarnessError(
+            "Unsupported key or malformed chord. Use a named key (e.g. Enter, Tab, Escape) "
+            "or a printable ASCII key, optionally with unique modifiers. Use type or fill for text.",
+            "BAD_REQUEST", 400, {"action_index": action_index} if action_index is not None else None,
+        )
+
+    if not isinstance(key_spec, str) or not key_spec.strip() or len(key_spec) > 80:
+        raise invalid()
+    raw = key_spec.strip()
+    parts = [raw] if raw == "+" else [part.strip() for part in raw.split("+")]
+    main_part = parts[-1]
+    if main_part.lower() not in _SPECIAL_KEYS and not (len(main_part) == 1 and 32 <= ord(main_part) < 127):
+        raise invalid()
+    mods = 0
+    mod_downs = []
+    for part in parts[:-1]:
+        info = _CHORD_MODIFIERS.get(part.lower())
+        if not info or mods & info[0]:
+            raise invalid()
+        flag, name, code, vk = info
+        mods |= flag
+        mod_downs.append((name, code, vk))
+    return main_part, mods, mod_downs
+
+
+async def dispatch_key_chord(cdp: cdp_session.NativeCDPSession, key_spec: str) -> None:
+    main_part, mods, mod_downs = validate_key_chord(key_spec)
+    sid = cdp.active_session_id
     for mk, mcode, mvk in mod_downs:
         await cdp.send(
             "Input.dispatchKeyEvent",
@@ -403,7 +423,7 @@ async def dispatch_key_chord(cdp: cdp_session.NativeCDPSession, key_spec: str) -
             {"type": "keyUp", "key": k, "code": code, "windowsVirtualKeyCode": vk, "modifiers": mods},
             session_id=sid,
         )
-    elif len(main_part) == 1 and ord(main_part) < 128:
+    else:  # single printable ASCII key, as validated above
         k, code, vk, ch_mod = _char_key_spec(main_part)
         eff_mods = mods | (ch_mod if not mods else 0)
         down_params = {
@@ -424,8 +444,6 @@ async def dispatch_key_chord(cdp: cdp_session.NativeCDPSession, key_spec: str) -
             {"type": "keyUp", "key": down_params["key"], "code": code, "windowsVirtualKeyCode": vk, "modifiers": eff_mods},
             session_id=sid,
         )
-    else:
-        await cdp.send("Input.insertText", {"text": main_part}, session_id=sid)
 
     for mk, mcode, mvk in reversed(mod_downs):
         await cdp.send(
