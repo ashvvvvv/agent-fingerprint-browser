@@ -358,7 +358,10 @@ async def dispatch_mouse_click_sequence(
     guarded = target_ref is not None and not target_ref.in_subframe and target_ref.frame_offset == (0.0, 0.0)
     identity = _pointer_identity(cdp) if guarded else None
     sx, sy = cdp.last_mouse_xy
-    steps = 3
+    # A referenced activation targets one control, not a cursor route.
+    # Skip intermediate hover events, but always deliver the destination move
+    # before checking the actual receiver. Keep explicit hover/coordinate paths.
+    steps = 1 if guarded and not hover_only else 3
     for i in range(1, steps + 1):
         frac = i / float(steps)
         ix = quantize_coord(float(sx) + (float(qx) - float(sx)) * frac, cdp.css_w, cdp.dpr)

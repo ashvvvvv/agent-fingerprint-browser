@@ -36,7 +36,7 @@ def test_overlay_appearing_after_move_prevents_all_presses():
         asyncio.run(inp.dispatch_mouse_click_sequence(page, 50, 40, target_ref=REF))
     assert err.value.error_code == "POINTER_TARGET_BLOCKED"
     assert err.value.details["completed_clicks"] == 0
-    assert [p["type"] for m, p in commands if m.startswith("Input.")] == ["mouseMoved"] * 3
+    assert [p["type"] for m, p in commands if m.startswith("Input.")] == ["mouseMoved"]
 
 
 def test_button_child_is_allowed_and_document_viewport_coordinates_agree():
@@ -44,7 +44,7 @@ def test_button_child_is_allowed_and_document_viewport_coordinates_agree():
     asyncio.run(inp.dispatch_mouse_click_sequence(page, 50, 40, target_ref=REF))
     assert [p for m, p in commands if m == "DOM.getNodeForLocation"] == [{"x": 55, "y": 124}] * 2
     inputs = [p for m, p in commands if m.startswith("Input.")]
-    assert [p["type"] for p in inputs] == ["mouseMoved"] * 3 + ["mousePressed", "mouseReleased"]
+    assert [p["type"] for p in inputs] == ["mouseMoved"] + ["mousePressed", "mouseReleased"]
     assert [(p["x"], p["y"]) for p in inputs[-2:]] == [(49.75, 40.5)] * 2
 
 
@@ -76,3 +76,14 @@ def test_hover_does_not_press_or_trigger_receiver_check():
     page, commands = fixture([])
     asyncio.run(inp.dispatch_mouse_click_sequence(page, 50, 40, target_ref=REF, hover_only=True))
     assert all(m == "Input.dispatchMouseEvent" and p["type"] == "mouseMoved" for m, p in commands)
+
+
+def test_verified_click_only_moves_at_destination_but_coordinate_click_keeps_path():
+    for ref, count in ((REF, 1), (None, 3)):
+        page, commands = fixture([21] if ref else [])
+        page.last_mouse_xy = (10, 10)
+        asyncio.run(inp.dispatch_mouse_click_sequence(page, 50, 40, target_ref=ref))
+        moves = [p for m, p in commands if m.startswith("Input.") and p["type"] == "mouseMoved"]
+        assert len(moves) == count
+        assert (moves[-1]["x"], moves[-1]["y"]) == (50, 40)
+        assert page.last_mouse_xy == (50, 40)
