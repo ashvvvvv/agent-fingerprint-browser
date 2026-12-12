@@ -563,8 +563,13 @@ async def prepare_text_target(cdp, step, resolve_target):
     """Use the ordinary target resolver even when pointer dispatch is unnecessary."""
     if not any(k in step for k in ("ref", "mark", "x", "y")):
         return None, None, None, None
+    element_focus = step.get("focus_mode") == "element"
+    document = _pointer_identity(cdp) if element_focus else None
     x, y, ref = await resolve_target(cdp, step)
-    if step.get("focus_mode", "pointer") == "element":
+    if element_focus:
+        if _pointer_identity(cdp) != document:
+            raise const.HarnessError("The page changed while preparing field focus; no text was sent.",
+                                     "FIELD_FOCUS_UNSAFE", 409)
         verify = await focus_verified_text_field(cdp, ref)
         return None, None, None, verify
     await dispatch_mouse_click_sequence(cdp, x, y, button="left", click_count=1, target_ref=ref)

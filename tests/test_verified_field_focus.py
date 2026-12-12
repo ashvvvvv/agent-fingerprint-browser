@@ -112,3 +112,45 @@ def test_verified_fill_stops_before_next_input_if_focus_or_page_changes(monkeypa
         _, _, result = asyncio.run(call)
         assert result["executed_steps"] == 1
     assert inputs == expected_inputs
+
+
+@pytest.mark.parametrize("scenario", ["normal", "navigation", "stale", "scroll_failed"])
+def test_element_typing_uses_live_scroll_and_focus_without_requiring_pointer_geometry(scenario):
+    page = fixture_page("form")
+    page.ref_table[1] = constants.InteractiveRef(
+        1, 45, "textbox", "input", "Name", "", (5, 5, 40, 20), (20, 12),
+    )
+    calls = []
+
+    async def send(method, params=None, **kw):
+        calls.append(method)
+        if method == "DOM.scrollIntoViewIfNeeded":
+            if scenario == "navigation":
+                page.active_loader_id = "other-document"
+            if scenario == "stale":
+                raise constants.HarnessError("No node with given id found", "CDP_ERROR")
+            if scenario == "scroll_failed":
+                raise constants.HarnessError("Could not scroll", "CDP_ERROR")
+        if method == "DOM.getContentQuads":
+            return {"quads": []}
+        if method == "Accessibility.getPartialAXTree":
+            return {"nodes": [{"backendDOMNodeId": 45, "role": {"value": "textbox"},
+                              "properties": [{"name": "focused", "value": {"value": True}}]}]}
+        return {}
+
+    core = harness.BrowserHarnessCore()
+    page.send = send
+    core._get_exclusive_session = AsyncMock(return_value=(page, None))
+    call = core.act("env-01", [{
+        "type": "type", "ref": "@e1", "focus_mode": "element", "text_mode": "insert", "text": "ordinary",
+    }], observe_after="none")
+    if scenario == "normal":
+        _, _, result = asyncio.run(call)
+        assert result["executed_steps"] == 1
+        assert calls == ["DOM.scrollIntoViewIfNeeded", "DOM.focus", "Accessibility.getPartialAXTree", "Input.insertText"]
+    else:
+        with pytest.raises(constants.HarnessError) as err:
+            asyncio.run(call)
+        assert err.value.error_code == ("FIELD_FOCUS_UNSAFE" if scenario == "navigation" else "STALE_REF")
+        assert "DOM.focus" not in calls and "Input.insertText" not in calls
+        assert ("DOM.getContentQuads" in calls) == (scenario == "scroll_failed")

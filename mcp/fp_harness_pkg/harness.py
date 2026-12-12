@@ -477,7 +477,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         self,
         cdp: cdp_session.NativeCDPSession,
         act: dict[str, Any],
-    ) -> tuple[int | float, int | float, const.InteractiveRef | None]:
+    ) -> tuple[int | float | None, int | float | None, const.InteractiveRef | None]:
         for bad_key in ("coord", "coords", "point", "position", "xy"):
             if bad_key in act:
                 raise const.CoordValidationError(
@@ -524,6 +524,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     session_id=sid,
                     timeout=4.0,
                 )
+                if act.get("focus_mode") == "element":
+                    return None, None, entry  # DOM focus must be verified; it never uses a pointer point.
             except const.HarnessError as he:
                 if he.error_code != "CDP_ERROR":
                     raise
