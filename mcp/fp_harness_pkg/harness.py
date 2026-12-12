@@ -28,7 +28,8 @@ from . import slider, dragdrop, dialogs, choice
 
 
 _REF_ACTIONS = {"drag_slider": (slider.validate, slider.drag_slider), "drag_to": (dragdrop.validate, dragdrop.drag_to),
-                "set_checked": (choice.validate, choice.set_checked)}
+                "set_checked": (choice.validate, choice.set_checked),
+                "move_select": (choice.validate_move_select, choice.move_select)}
 
 class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
     def __init__(self, default_owner: str | None = None) -> None:

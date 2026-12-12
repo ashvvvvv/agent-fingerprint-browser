@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Native select offline fixture</title>
+<label>Delivery speed
+  <select id="delivery">
+    <option value="e">Economy</option>
+    <option value="disabled" disabled>Unavailable</option>
+    <option value="s">Standard</option>
+    <option value="x">Express</option>
+  </select>
+</label>
+<h2 id="report"></h2>
+<script>
+  const delivery = document.querySelector('#delivery');
+  const report = document.querySelector('#report');
+  let changes=0, pointer=0;
+  function show() {
+    report.textContent = 'Value ' + delivery.options[delivery.selectedIndex].text +
+      ' changes ' + changes + ' pointer ' + pointer;
+  }
+  document.addEventListener('pointerdown', () => { ++pointer; show(); });
+  delivery.addEventListener('change', () => { ++changes; show(); });
+  show();
+</script>

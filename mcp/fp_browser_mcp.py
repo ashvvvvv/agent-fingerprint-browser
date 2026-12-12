@@ -211,6 +211,14 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                 "type": "boolean",
                                 "description": "For set_checked, the intended state of a native checkbox or radio. Selecting a radio uses true. Requires a fresh ref.",
                             },
+                            "select_move": {
+                                "type": "string", "enum": ["first", "last", "next", "previous"],
+                                "description": "For move_select only: send at most one navigation key to a closed native single-select.",
+                            },
+                            "expected_label": {
+                                "type": "string", "minLength": 1, "maxLength": 160,
+                                "description": "For move_select: exact displayed option label expected after the key. If already selected, no key is sent; if not confirmed, do not replay.",
+                            },
                             "target_ref": {
                                 "type": "string",
                                 "description": "For drag_to: fresh destination @eN in an app-owned drop zone. Requires source ref and an expect checkpoint.",

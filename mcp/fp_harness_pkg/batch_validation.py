@@ -6,7 +6,7 @@ from . import constants as const
 
 ACTION_TYPES = (
     "click", "double_click", "triple_click", "middle_click", "right_click", "hover",
-    "type", "fill", "press", "scroll", "drag_slider", "drag_to", "set_checked",
+    "type", "fill", "press", "scroll", "drag_slider", "drag_to", "set_checked", "move_select",
     "navigate", "reload", "back", "forward", "switch_tab", "close_popup", "back_or_close_popup",
     "new_tab", "wait", "wait_until", "dismiss_dialog",
 )
