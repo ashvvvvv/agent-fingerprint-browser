@@ -304,18 +304,51 @@ async def verify_pointer_receiver(cdp, ref, qx, qy, *, identity, completed):
         guard()
         return result
 
-    # CDP hit testing takes integer *document* coordinates; input takes viewport
-    # CSS points. Use the same point in both systems, including on a scrolled page.
-    vp = (await read("Page.getLayoutMetrics")).get("cssVisualViewport") or {}
-    sx, sy = vp.get("pageX"), vp.get("pageY")
-    if (any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in (sx, sy))
-            or vp.get("scale", 1) != 1):
-        raise blocked()
+    async def metrics():
+        vp = (await read("Page.getLayoutMetrics")).get("cssVisualViewport") or {}
+        sx, sy = vp.get("pageX"), vp.get("pageY")
+        if (any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in (sx, sy))
+                or vp.get("scale", 1) != 1):
+            raise blocked()
+        return sx, sy
+
+    async def hit_at(x, y, *, speculative=False):
+        try:
+            return (await read("DOM.getNodeForLocation", {"x": x, "y": y})).get("backendNodeId")
+        except const.HarnessError as exc:
+            guard()
+            if speculative and exc.error_code == "POINTER_TARGET_BLOCKED":
+                return None  # An outdated coordinate need not hit anything.
+            raise
+
+    # CDP uses document integers for hits and viewport CSS for input. A hint
+    # only starts the probe early; changed metrics require a fresh exact hit.
+    hint = cdp.pointer_viewport_hint if identity[2] else None
+    guessed = None
+    if hint is not None and hint[0] == identity:
+        gx, gy = hint[1]
+        point = round(qx + gx), round(qy + gy)
+        tasks = [asyncio.create_task(metrics()), asyncio.create_task(hit_at(*point, speculative=True))]
+        try:
+            offset, guessed = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        guard()
+        if offset != hint[1]:
+            guessed = None
+    else:
+        offset = await metrics()
+
+    cdp.pointer_viewport_hint = (identity, offset) if identity[2] else None
+    sx, sy = offset
     x, y = round(qx + sx), round(qy + sy)
     px, py = x - sx, y - sy
     if not (0 <= px < cdp.css_w and 0 <= py < cdp.css_h):
         raise blocked()
-    hit = (await read("DOM.getNodeForLocation", {"x": x, "y": y})).get("backendNodeId")
+    hit = guessed if guessed is not None else await hit_at(x, y)
     if hit == ref.backend_node_id:
         return px, py
     if not isinstance(hit, int) or hit <= 0:

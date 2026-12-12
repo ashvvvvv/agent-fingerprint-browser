@@ -87,6 +87,8 @@ class NativeCDPSession:
         self.shot_css_h: float = 860.0
         self.sent_img_w: int = 1280
         self.sent_img_h: int = 860
+        # Lead only for overlapping read-only pointer probes. Never used without fresh metrics.
+        self.pointer_viewport_hint: tuple[tuple[str, str, str, str], tuple[float, float]] | None = None
         self.last_mouse_xy: tuple[int | float, int | float] = (640, 430)
         self.ref_table: dict[int, const.InteractiveRef] = {}
         self._prev_url_for_delta: str = ""
