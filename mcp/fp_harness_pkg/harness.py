@@ -786,14 +786,16 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                     elif kind in ("type", "fill"):
                         txt = str(step.get("text") if step.get("text") is not None else (step.get("value") or ""))
-                        qx_used, qy_used, bnid = await inp.prepare_text_target(cdp, step, self._resolve_action_target)
+                        qx_used, qy_used, bnid, verify_focus = await inp.prepare_text_target(cdp, step, self._resolve_action_target)
                         clear_flag = bool(step.get("clear", kind == "fill"))
                         await inp.dispatch_text_input(
                             cdp, txt, backend_node_id=bnid, clear_first=clear_flag,
-                            text_mode=step.get("text_mode", "keys"),
+                            text_mode=step.get("text_mode", "keys"), verify_focus=verify_focus,
                         )
                         if step.get("press_enter") or step.get("submit"):
                             await asyncio.sleep(0.03)
+                            if verify_focus:
+                                await verify_focus("submit")
                             await inp.dispatch_key_chord(cdp, "Enter")
                             await timed_settle(base_wait_ms=160, max_settle_ms=2500)
                         else:

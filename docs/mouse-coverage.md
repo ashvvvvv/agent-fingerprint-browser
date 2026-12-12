@@ -32,3 +32,7 @@
 条件未满足、页面切换、出现对话框或检测到人机验证时，批次停在该步，不执行下一步。
 
 `set_checked` 在页面检查通过后并行读取目标控件的 [DOM](https://chromedevtools.github.io/devtools-protocol/tot/DOM/#method-describeNode) 与[局部可访问性树](https://chromedevtools.github.io/devtools-protocol/tot/Accessibility/#method-getPartialAXTree)，省掉一次串行远程往返。聚焦、按键与结果核验仍按顺序进行。若页面切换、出现对话框或读取失败，不发送选择输入。
+
+显式使用 `focus_mode:"element"` 填写普通文本框时，清空和提交之前会重新确认目标焦点。
+页面若把焦点移走，后续输入停止，不会自动重新聚焦或重做已发出的操作。
+若已进入清空或填写阶段，原输入框可能已改变；先观察，再决定是否继续。

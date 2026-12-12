@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Verified fill offline fixture</title>
+<label>Primary value <input id="primary" value="Old"></label>
+<label>Secondary value <input id="secondary" value="Keep"></label>
+<h2 id="report">Initial values</h2>
+<script>
+  const primary = document.querySelector('#primary');
+  const secondary = document.querySelector('#secondary');
+  const report = document.querySelector('#report');
+  const redirect = new URL(location.href).hash === '#redirect';
+  function show() {
+    report.textContent = 'Primary ' + (primary.value || 'empty') + ', secondary ' + secondary.value;
+  }
+  primary.addEventListener('input', () => {
+    if (redirect && !primary.value) secondary.focus();
+    show();
+  });
+  secondary.addEventListener('input', show);
+  show();
+</script>
