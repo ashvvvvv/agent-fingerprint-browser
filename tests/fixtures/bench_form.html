@@ -3,8 +3,12 @@
 <label>Benchmark text <input id="field" autocomplete="off"></label>
 <button id="save" type="button">Benchmark save</button>
 <h2 id="status_text">MCP form count 0 ready</h2>
+<p id="pointer_status">MCP form pointer downs 0</p>
 <script>
-let count=0;
+let count=0, pointerDowns=0;
+document.addEventListener('pointerdown', ()=>{
+  pointer_status.textContent='MCP form pointer downs '+(++pointerDowns);
+}, true);
 save.onclick=()=>{
   const text=field.value;
   ++count;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure a disposable, offline button fixture through the real MCP stdio entrypoint."""
+"""Measure a disposable, offline button or form fixture through the real MCP stdio entrypoint."""
 import argparse
 import asyncio
 import base64
@@ -19,15 +19,20 @@ FIXTURE = b"""<!doctype html><meta charset=utf-8><title>MCP click benchmark</tit
 ENTRYPOINT = Path(__file__).resolve().parents[1] / "mcp" / "fp_browser_mcp.py"
 
 
-def workflow_phases(result: str, expected_steps: int, *, checkpoint: bool, is_form: bool) -> dict:
+def workflow_phases(result: str, expected_steps: int, *, checkpoint: bool, is_form: bool, keyboard: bool = False) -> dict:
     match = re.search(r"(?m)^\[BATCH_ACT:[^\n]*? \| steps=(\[.*\])\]$", result)
     if not match:
         raise RuntimeError("benchmark batch phase timings were not returned")
     steps = json.loads(match[1])
     if len(steps) != expected_steps:
         raise RuntimeError("benchmark batch has unexpected steps")
+    if keyboard and [step.get("type") for step in steps] != ["type", "press", "activate_button"]:
+        raise RuntimeError("keyboard benchmark returned unexpected action types")
     try:
-        times = {"click_action_ms": steps[-1]["action_ms"]}
+        activation = "keyboard_activate_ms" if keyboard else "click_action_ms"
+        times = {activation: steps[-1]["action_ms"]}
+        if keyboard:
+            times["tab_action_ms"] = steps[1]["action_ms"]
         if is_form:
             times["text_action_ms"] = steps[0]["action_ms"]
         if checkpoint:
@@ -39,10 +44,27 @@ def workflow_phases(result: str, expected_steps: int, *, checkpoint: bool, is_fo
     return times
 
 
+def form_actions(field_ref: str, save_ref: str, value: str, *, keyboard: bool) -> list[dict]:
+    actions = [{"type": "type", "ref": field_ref, "text": value, "text_mode": "insert", "focus_mode": "element"}]
+    if keyboard:
+        actions.append({"type": "press", "key": "Tab"})
+    actions.append({"type": "activate_button" if keyboard else "click", "ref": save_ref})
+    return actions
+
+
+def verify_form_result(observation: str, title: str, expected: str, *, keyboard: bool) -> None:
+    lines = [line.strip() for line in observation.splitlines() if not line.startswith("[TAB:")]
+    if title not in observation or expected not in lines:
+        raise RuntimeError("final form identity, value or counter not confirmed")
+    if keyboard and "MCP form pointer downs 0" not in lines:
+        raise RuntimeError("keyboard benchmark did not confirm zero pointer presses")
+
+
 async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = False, scenario: str = 'click') -> dict:
-    if scenario not in ("click", "form"):
+    if scenario not in ("click", "form", "keyboard-form"):
         raise ValueError("Unknown benchmark scenario")
-    is_form = scenario == "form"
+    keyboard = scenario == "keyboard-form"
+    is_form = scenario != "click"
     checkpoint = checkpoint or is_form
     title = f"MCP form benchmark {secrets.token_hex(5)}"
     fixture = ((ENTRYPOINT.parents[1] / "tests" / "fixtures" / "bench_form.html").read_bytes()
@@ -128,10 +150,7 @@ async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = Fals
                         raise RuntimeError("missing observed form controls")
                     value = f"entry-{i + 1}"
                     expected = f"MCP form count {i + 1} saved {value} done"
-                    actions = [
-                        {"type": "type", "ref": field[1], "text": value, "text_mode": "insert", "focus_mode": "element"},
-                        {"type": "click", "ref": save[1]},
-                    ]
+                    actions = form_actions(field[1], save[1], value, keyboard=keyboard)
                 if checkpoint:
                     actions[-1] = {**actions[-1], "expect": {"accessible_text_contains": expected}}
                 result = await tool("fp_act", actions=actions, include_timing=True, observe_after=mode)
@@ -140,18 +159,20 @@ async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = Fals
                 if (f"[BATCH_ACT: executed={len(actions)}/{len(actions)}" not in result
                         or "stopped_at_step=" in result or not match):
                     raise RuntimeError("timed workflow completion was not confirmed")
-                phases = workflow_phases(result, len(actions), checkpoint=checkpoint, is_form=is_form)
+                phases = workflow_phases(result, len(actions), checkpoint=checkpoint, is_form=is_form, keyboard=keyboard)
                 if i >= 2:
                     timings.append({**json.loads(match[1]), **phases,
                                     "initial_observe_ms": initial_observe_ms, "wall_ms": wall_ms})
             final = await tool("fp_observe", mode="compact", max_elements=10, full_ax=True)
             if is_form:
-                if not any(expected in line and "data:" not in line for line in final.splitlines()):
-                    raise RuntimeError("final form value or counter not confirmed")
+                verify_form_result(final, title, expected, keyboard=keyboard)
             else:
                 verify_count(final, samples + 2)
         finally:
             try:
+                if fixture_confirmed and keyboard:
+                    current = await tool("fp_observe", mode="compact", max_elements=10)
+                    fixture_confirmed = title in current
                 if fixture_confirmed:
                     result = await tool("fp_act", actions=[{"type": "back_or_close_popup"}], observe_after="none")
                     fixture_closed = bool(re.search(r'"closed_popup":\s*true', result))
@@ -169,7 +190,8 @@ async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = Fals
         "scenario": scenario, "mode": mode, "checkpoint": checkpoint, "fixture_open_ms": round(fixture_open_ms, 1), "warmup": 2, "samples": len(timings),
         "wall_p95_ms": round(wall[math.ceil(0.95 * len(wall)) - 1], 1),
         "median_ms": {key: round(statistics.median(x[key] for x in timings), 1) for key in timings[0]},
-        "clicks_verified": samples + 2, "fixture_closed": fixture_closed, "lease_released": released,
+        **({"saves_verified": samples + 2, "pointer_presses": 0} if keyboard else {"clicks_verified": samples + 2}),
+        "fixture_closed": fixture_closed, "lease_released": released,
     }
 
 
@@ -179,9 +201,9 @@ def main():
     parser.add_argument("--samples", type=int, default=30)
     parser.add_argument("--mode", choices=("receipt", "compact", "none"), default="receipt")
     parser.add_argument("--checkpoint", action="store_true", help="Verify the updated counter after every click.")
-    parser.add_argument("--scenario", choices=("click", "form"), default="click")
+    parser.add_argument("--scenario", choices=("click", "form", "keyboard-form"), default="click")
     args = parser.parse_args()
-    if args.mode == "none" and not args.checkpoint and args.scenario != "form":
+    if args.mode == "none" and not args.checkpoint and args.scenario == "click":
         parser.error("--mode none requires --checkpoint to verify each click.")
     if not 1 <= args.samples <= 100:
         parser.error("--samples must be between 1 and 100")

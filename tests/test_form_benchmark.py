@@ -49,3 +49,46 @@ def test_benchmark_reports_only_well_formed_phase_timings(steps, expected):
             benchmark.workflow_phases(result, 2, checkpoint=True, is_form=True)
     else:
         assert benchmark.workflow_phases(result, 2, checkpoint=True, is_form=True) == expected
+
+
+def keyboard_benchmark():
+    spec = importlib.util.spec_from_file_location("benchmark", ROOT / "scripts/bench_mcp_clicks.py")
+    benchmark = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(benchmark)
+    return benchmark
+
+
+def test_keyboard_form_uses_no_mouse_action_and_reports_three_phases():
+    benchmark = keyboard_benchmark()
+    actions = benchmark.form_actions("@e5", "@e8", "sample", keyboard=True)
+    assert [action["type"] for action in actions] == ["type", "press", "activate_button"]
+    assert actions[0]["focus_mode"] == "element" and actions[0]["ref"] == "@e5"
+    assert actions[1]["key"] == "Tab" and actions[2]["ref"] == "@e8"
+    result = ('[BATCH_ACT: executed=3/3 | steps=[{"type":"type","action_ms":12},'
+              '{"type":"press","action_ms":5},{"type":"activate_button","action_ms":25,"checkpoint_ms":9}]]')
+    assert benchmark.workflow_phases(result, 3, checkpoint=True, is_form=True, keyboard=True) == {
+        "text_action_ms": 12, "tab_action_ms": 5, "keyboard_activate_ms": 25, "checkpoint_ms": 9,
+    }
+    with pytest.raises(RuntimeError, match="action types"):
+        benchmark.workflow_phases(result.replace("activate_button", "click"), 3, checkpoint=True,
+                                  is_form=True, keyboard=True)
+
+
+@pytest.mark.parametrize("line", ["  MCP form pointer downs 1", "[TAB: data:MCP form pointer downs 0]", ""])
+def test_keyboard_form_requires_actual_zero_pointer_counter(line):
+    benchmark = keyboard_benchmark()
+    title = "Fixture 123"
+    expected = "MCP form count 3 saved entry-3 done"
+    with pytest.raises(RuntimeError, match="zero pointer"):
+        benchmark.verify_form_result(f"[TAB: TITLE: {title}]\n  {expected}\n{line}", title, expected, keyboard=True)
+    benchmark.verify_form_result(f"[TAB: TITLE: {title}]\n  {expected}\n  MCP form pointer downs 0",
+                                 title, expected, keyboard=True)
+
+
+def test_loopback_launcher_forwards_keyboard_form(monkeypatch):
+    monkeypatch.setenv("CDP_TOKEN", "test-token")
+    monkeypatch.setattr(sys, "argv", ["mcp_local", "--benchmark-env", "env-test", "--scenario", "keyboard-form"])
+    calls = []
+    monkeypatch.setattr(launcher.os, "execve", lambda exe, command, env: calls.append(command))
+    launcher.main()
+    assert calls[0][-2:] == ["--scenario", "keyboard-form"]
