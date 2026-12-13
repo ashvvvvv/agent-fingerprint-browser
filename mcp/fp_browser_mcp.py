@@ -196,7 +196,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             "type": {
                                 "type": "string",
                                 "enum": list(ACTION_TYPES),
-                                "description": "Action type. Prefer wait_until with expect for known page states, instead of a fixed delay.",
+                                "description": "Action type. activate_button uses Enter once on a focused native non-submit button, with ref and expect.accessible_text_contains. Prefer wait_until with expect instead of a fixed delay.",
                             },
                             "modifiers": {
                                 "type": "array", "uniqueItems": True,
