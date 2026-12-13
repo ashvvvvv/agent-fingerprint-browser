@@ -334,3 +334,19 @@ def test_interrupted_action_is_not_replayed_and_mcp_says_to_observe(monkeypatch)
     assert [call.args[1] for call in key.await_args_list] == ["Tab", "Enter"]
     assert "env-01" not in core._sessions
     page.close.assert_awaited_once()
+
+
+def test_close_popup_does_not_navigate_unknown_tab_but_legacy_action_can():
+    core = harness.BrowserHarnessCore()
+    page = fixture_page("Existing tab")
+    core._get_exclusive_session = AsyncMock(return_value=(page, None))
+    page.send.return_value = {"currentIndex": 1, "entries": [{"id": 13}, {"id": 14}]}
+    _, _, strict = asyncio.run(core.act("env-01", [{"type":"close_popup"}], observe_after="none"))
+    assert strict["steps"][0]["closed_popup"] is False
+    page.send.assert_not_awaited()
+
+    _, _, legacy = asyncio.run(core.act("env-01", [{"type":"back_or_close_popup"}], observe_after="none"))
+    assert legacy["steps"][0]["navigated_back"] is True
+    assert [call.args[0] for call in page.send.await_args_list] == [
+        "Page.getNavigationHistory", "Page.navigateToHistoryEntry",
+    ]

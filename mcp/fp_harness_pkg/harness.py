@@ -776,6 +776,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                                 await cdp.ensure_active_page()
                             pre_gate, pre_reason = "clear", ""
                             step_results.append({"step": idx, "type": kind, "closed_popup": True})
+                        elif kind == "close_popup":
+                            # Never interpret a strict close request as Back.
+                            step_results.append({"step": idx, "type": kind, "closed_popup": False})
                         else:
                             hist = await cdp.send("Page.getNavigationHistory", session_id=cdp.active_session_id, timeout=5.0)
                             cur_i = int(hist.get("currentIndex") or 0)

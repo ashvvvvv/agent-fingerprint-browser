@@ -180,7 +180,7 @@ async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = Fals
                     current = await tool("fp_observe", mode="compact", max_elements=10)
                     fixture_confirmed = title in current
                 if fixture_confirmed:
-                    result = await tool("fp_act", actions=[{"type": "back_or_close_popup"}], observe_after="none")
+                    result = await tool("fp_act", actions=[{"type": "close_popup"}], observe_after="none")
                     fixture_closed = bool(re.search(r'"closed_popup":\s*true', result))
             finally:
                 if claimed:
