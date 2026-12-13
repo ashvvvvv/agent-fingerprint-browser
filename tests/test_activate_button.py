@@ -95,3 +95,50 @@ def test_missing_result_condition_rejects_batch_before_lease():
         asyncio.run(core.act("env-01", [{"type": "press", "key": "Tab"},
                                         {"type": "activate_button", "ref": "@e1"}]))
     core._get_exclusive_session.assert_not_awaited()
+
+
+def test_button_metadata_overlaps_gate_but_focus_still_runs_last():
+    page, calls = button()
+    send = page.send
+    dom_started = asyncio.Event()
+    gate_released = asyncio.Event()
+
+    async def overlapped(method, params=None, **kw):
+        if method == "Accessibility.getFullAXTree" and not gate_released.is_set():
+            await asyncio.wait_for(dom_started.wait(), 1)
+            gate_released.set()
+        if method == "DOM.describeNode":
+            dom_started.set()
+            await asyncio.wait_for(gate_released.wait(), 1)
+        return await send(method, params, **kw)
+
+    page.send = overlapped
+    run(page, ACTION)
+    methods = [m for m, _ in calls]
+    focus = methods.index("Accessibility.getPartialAXTree")
+    assert set(methods[:focus]) == {"DOM.describeNode", "Accessibility.getFullAXTree"}
+    assert methods[focus + 1] == "Input.dispatchKeyEvent"
+
+
+def test_rejected_button_cancels_pending_dom_read_without_sending_input():
+    page, calls = button(before="Verify you are human")
+    send = page.send
+    dom_started = asyncio.Event()
+    dom_cancelled = asyncio.Event()
+
+    async def blocked(method, params=None, **kw):
+        if method == "DOM.describeNode":
+            dom_started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                dom_cancelled.set()
+        if method == "Accessibility.getFullAXTree":
+            await asyncio.wait_for(dom_started.wait(), 1)
+        return await send(method, params, **kw)
+
+    page.send = blocked
+    _, _, result = run(page, ACTION)
+    assert dom_cancelled.is_set()
+    assert result["executed_steps"] == 0 and result["next_action"] == "notify_user_in_chat"
+    assert not sent_events(calls)

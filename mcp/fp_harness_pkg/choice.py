@@ -254,17 +254,25 @@ async def activate_button(cdp, step):
 
     current()
     text_spec = {"accessible_text_contains": step["expect"]["accessible_text_contains"].strip()}
-    before = await checkpoints.check_page(cdp, text_spec, refresh=False)
-    if before.gate_reason:
-        return before.gate_reason
-    if not before.code:
-        raise const.HarnessError("Expected text was already present; no key sent. Use a newly visible result.",
-                                 "BUTTON_RESULT_ALREADY_VISIBLE", 409)
-    if before.code != "checkpoint_mismatch":
-        raise unsafe()
-
     params = {"backendNodeId": ref.backend_node_id}
-    node = (await read("DOM.describeNode", params)).get("node") or {}
+    # These are independent reads. Resolve the gate/result first so a failed
+    # speculative DOM read cannot suppress a handoff, and keep the live AX
+    # focus check ordered immediately before sending input.
+    dom_task = asyncio.create_task(read("DOM.describeNode", params))
+    try:
+        before = await checkpoints.check_page(cdp, text_spec, refresh=False)
+        if before.gate_reason:
+            return before.gate_reason
+        if not before.code:
+            raise const.HarnessError("Expected text was already present; no key sent. Use a newly visible result.",
+                                     "BUTTON_RESULT_ALREADY_VISIBLE", 409)
+        if before.code != "checkpoint_mismatch":
+            raise unsafe()
+        node = (await dom_task).get("node") or {}
+    finally:
+        if not dom_task.done():
+            dom_task.cancel()
+        await asyncio.gather(dom_task, return_exceptions=True)
     attrs = node.get("attributes") or []
     attrs = dict(zip(attrs[::2], attrs[1::2]))
     if (node.get("localName") != "button" or attrs.get("type", "").lower() != "button"
