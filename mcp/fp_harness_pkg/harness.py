@@ -73,7 +73,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             await cdp.ensure_active_page()
         sid = cdp.active_session_id
         want_image = mode in ("som", "raw", "raw_image")
-        focus_page = (sid, cdp.active_target_id, getattr(cdp, "active_loader_id", None), cdp.active_url)
+        observed_page = (sid, cdp.active_target_id, getattr(cdp, "active_loader_id", None), cdp.active_url)
 
         results = await obs.capture_read_bundle(
             cdp, sid, want_image=want_image, load_profile_meta=load_profile_meta
@@ -193,15 +193,18 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             f"[COMPLIANCE_GATE: {gate_str}]",
         ]
 
-        focus_ref = None
+        focus_ref = root_scroll = None
         if mode == "compact" and gate_status == "clear" and not cdp.open_dialogs:
             current_page = (
                 cdp.active_session_id, cdp.active_target_id,
                 getattr(cdp, "active_loader_id", None), cdp.active_url,
             )
-            if focus_page == current_page:
+            if observed_page == current_page:
                 focus_ref = obs.keyboard_focus_ref(ax_by_backend, refs)
+                root_scroll = obs.root_scroll_offset(metrics_res)
             hud_lines.append(f"[KEYBOARD_FOCUS: {focus_ref or 'unavailable'}]")
+            position = f"x={root_scroll[0]} y={root_scroll[1]} CSS px" if root_scroll is not None else "unavailable"
+            hud_lines.append(f"[ROOT_SCROLL: {position}]")
 
         body_lines: list[str] = []
         if gate_status == "handoff_required":
@@ -252,6 +255,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         }
         if mode == "compact":
             meta["keyboard_focus_ref"] = focus_ref
+            meta["root_scroll_css"] = None if root_scroll is None else {"x": root_scroll[0], "y": root_scroll[1]}
         return "\n".join(hud_lines + body_lines), img_bytes, meta
 
     @staticmethod

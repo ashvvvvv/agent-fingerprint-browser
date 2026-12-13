@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 from typing import Any, Awaitable, Callable
 
@@ -112,6 +113,17 @@ def _parse_ax_map(ax_res: dict[str, Any]) -> tuple[dict[int, dict[str, Any]], li
                     "disabled": disabled,
                 }
     return by_backend, text_samples
+
+
+def root_scroll_offset(metrics: dict[str, Any]) -> tuple[int | float, int | float] | None:
+    """Read the top-level layout viewport origin in CSS px, or report unknown."""
+    layout = metrics.get("cssLayoutViewport")
+    if not isinstance(layout, dict):
+        return None
+    x, y = layout.get("pageX"), layout.get("pageY")
+    if any(type(n) not in (int, float) or (type(n) is float and not math.isfinite(n)) for n in (x, y)):
+        return None
+    return x, y
 
 
 def keyboard_focus_ref(
