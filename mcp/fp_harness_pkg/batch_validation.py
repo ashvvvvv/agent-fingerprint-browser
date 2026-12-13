@@ -6,7 +6,7 @@ from . import action_target, constants as const
 
 ACTION_TYPES = (
     "click", "double_click", "triple_click", "middle_click", "right_click", "hover",
-    "type", "fill", "press", "scroll", "drag_slider", "drag_to", "set_checked", "move_select", "activate_button",
+    "type", "fill", "press", "scroll", "drag_slider", "drag_to", "set_checked", "move_select", "activate_button", "scroll_panel", "menu_key",
     "navigate", "reload", "back", "forward", "switch_tab", "close_popup", "back_or_close_popup",
     "new_tab", "wait", "wait_until", "dismiss_dialog",
 )
@@ -32,6 +32,9 @@ def action_kind(step, index):
     for field in ({"press": ("key",), "navigate": ("url",)}.get(kind) or ()):
         if not isinstance(step.get(field), str) or not step[field].strip():
             raise bad(f"{kind} requires a non-empty '{field}'.")
+
+    if "control_move" in step and kind not in ("scroll_panel", "menu_key"):
+        raise bad("control_move is only for scroll_panel and menu_key.")
 
     if "button_focus" in step and kind != "activate_button":
         raise bad("button_focus is only for activate_button.")

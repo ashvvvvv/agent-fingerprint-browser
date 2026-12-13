@@ -323,6 +323,8 @@ def _extract_candidates_from_snapshot(
             ax_role = ax["role"] if ax else ""
             dom_role = attr_map.get("role", "").lower()
             eff_role = ax_role if ax_role in const.INTERACTIVE_AX_ROLES else (dom_role if dom_role in const.INTERACTIVE_AX_ROLES else "")
+            if ax_role == "region" and "data-fp-scroll-panel" in attr_map and "tabindex" in attr_map:
+                eff_role = "region"
 
             is_interactive = (
                 bool(eff_role)

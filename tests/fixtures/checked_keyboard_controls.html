@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Checked workspace controls</title>
+<style>
+  body { min-height: 120vh }
+  #panel { height: 160px; max-width: 430px; overflow-y: auto; overscroll-behavior: contain }
+  #items { height: 760px }
+</style>
+<section id="panel" role="region" aria-label="Recent notes panel" tabindex="0" data-fp-scroll-panel>
+  <div id="items">Scrollable notes</div>
+</section>
+<p id="panel_status">Notes at start</p>
+<div id="menu" role="menu" aria-label="View menu">
+  <button type="button" role="menuitem" tabindex="0" data-fp-menu-item>Compact view</button>
+  <button type="button" role="menuitem" tabindex="-1" data-fp-menu-item>Detailed view</button>
+</div>
+<p id="menu_status">No view selected</p>
+<p id="pointer_status">Pointer presses 0</p>
+<script>
+  const panel = document.getElementById('panel');
+  const panelStatus = document.getElementById('panel_status');
+  const menu = document.getElementById('menu');
+  const menuStatus = document.getElementById('menu_status');
+  const items = Array.from(menu.querySelectorAll('[role=menuitem]'));
+  panel.addEventListener('keydown', (event) => {
+    const delta = {PageUp: -120, PageDown: 120, Home: -panel.scrollHeight, End: panel.scrollHeight}[event.key];
+    if (delta === undefined) return;
+    event.preventDefault();
+    panel.scrollBy(0, delta);
+  });
+  panel.addEventListener('scroll', () => {
+    panelStatus.textContent = panel.scrollTop > 0 ? 'Notes scrolled inside panel' : 'Notes at start';
+  });
+  menu.addEventListener('keydown', (event) => {
+    const index = items.indexOf(event.target);
+    if (index < 0) return;
+    const target = {ArrowDown: items[(index + 1) % items.length],
+      ArrowUp: items[(index + items.length - 1) % items.length],
+      Home: items[0], End: items[items.length - 1]}[event.key];
+    if (!target) return;
+    event.preventDefault();
+    items.forEach(item => item.tabIndex = item === target ? 0 : -1);
+    target.focus();
+    menuStatus.textContent = 'Menu focus on ' + target.textContent;
+  });
+  items.forEach(item => item.addEventListener('click', () => {
+    menuStatus.textContent = 'Selected ' + item.textContent;
+  }));
+  let pointers = 0;
+  document.addEventListener('pointerdown', () => {
+    document.getElementById('pointer_status').textContent = 'Pointer presses ' + ++pointers;
+  });
+</script>

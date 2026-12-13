@@ -25,3 +25,13 @@ python scripts/bench_mcp_clicks.py --env-id env-test --scenario direct-keyboard-
 - 断线：在真实 Enter 已送达后断开测试连接，模拟动作层没有收到确认。重新观察确认只保存了一次、后续按钮没被触发；结果提示先看页面，不重跑整批。
 - 弹窗与切页：确认框阻止后续输入；切到新测试页时不沿用旧引用；严格关闭只关闭当前会话打开的弹出页，不回退已有页面。
 - 仍未覆盖任意页面的拖放和生产部署。不要把本轮验收当作对所有网站的兼容保证。
+
+## 滚动框、菜单与拖放示例的实机回归
+
+在隔离测试环境用已安装的 Chrome for Testing 运行：
+
+```bash
+FP_TEST_CHROME=/path/to/chrome-headless-shell python -m pytest -q tests/test_workspace_controls_chromium.py
+```
+
+测试通过真实 MCP stdio 与回环网关，仅打开离线示例。它会核对页内滚动且顶层位置不变、菜单焦点错位不发按键、键盘选菜单不使用鼠标、普通卡片拖放及键盘替代按钮产生同一结果。未设置浏览器路径时跳过该测试，不会尝试使用真实账号或生产工作区。

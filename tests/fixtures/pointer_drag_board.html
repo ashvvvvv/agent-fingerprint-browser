@@ -3,14 +3,19 @@
 <div id=card role=button aria-label="Card to move" data-fp-drag-source>Card to move</div>
 <div id=zone role=button aria-label="Done column" data-fp-drop-target>Done column</div>
 <h2 id=drop_result>Card not moved</h2>
+<button type="button" id="move_command">Move card to Done</button>
 <script>
 let down=false,moved=false;
+function moveCard() {
+  zone.appendChild(card);
+  drop_result.textContent = 'Card moved to Done';
+}
+document.getElementById('move_command').addEventListener('click', moveCard);
 card.addEventListener('pointerdown',()=>{down=true;});
 document.addEventListener('pointermove',e=>{if(down && e.buttons===1)moved=true;});
 document.addEventListener('pointerup',e=>{
   if(down && moved && zone.contains(document.elementFromPoint(e.clientX,e.clientY))){
-    zone.appendChild(card);
-    drop_result.textContent = zone.contains(card) ? 'Card moved to Done' : 'Card not moved';
+    moveCard();
   }
   down=false;
 });

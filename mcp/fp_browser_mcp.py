@@ -253,6 +253,11 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                 "type": "string",
                                 "description": "Text to enter for 'type' or 'fill' actions.",
                             },
+                            "control_move": {
+                                "type": "string",
+                                "enum": ["up", "down", "start", "end", "next", "previous", "first", "last", "close", "activate"],
+                                "description": "scroll_panel: up/down/start/end. menu_key: next/previous/first/last/close/activate. Requires an already focused app-marked control and expect.accessible_text_contains.",
+                            },
                             "button_focus": {
                                 "type": "string", "enum": ["current", "element"], "default": "current",
                                 "description": "For activate_button only. element focuses the verified ordinary button by ref before checking it again. current requires that it already has focus.",

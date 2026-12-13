@@ -22,13 +22,15 @@ from . import input_dispatch as inp
 from . import lease_mixin
 from . import observation as obs
 from . import som_renderer as som
-from . import slider, dragdrop, dialogs, choice
+from . import slider, dragdrop, dialogs, choice, scoped_keys
 
 
 _REF_ACTIONS = {"drag_slider": (slider.validate, slider.drag_slider), "drag_to": (dragdrop.validate, dragdrop.drag_to),
                 "set_checked": (choice.validate, choice.set_checked),
                 "move_select": (choice.validate_move_select, choice.move_select),
-                "activate_button": (choice.validate_activate_button, choice.activate_button)}
+                "activate_button": (choice.validate_activate_button, choice.activate_button),
+                "scroll_panel": (scoped_keys.validate, scoped_keys.press),
+                "menu_key": (scoped_keys.validate, scoped_keys.press)}
 
 class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
     def __init__(self, default_owner: str | None = None) -> None:

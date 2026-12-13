@@ -272,6 +272,14 @@ python -m venv $HOME\.fp-browser-venv
 
 批量动作会先检查每步的动作名和常见参数格式（例如坐标是否成对、按键名是否缺失），静态错误会在发送任何输入之前返回。运行时状态仍须逐步检查；已经完成的动作不回滚。
 
+自己控制的页面可以给可聚焦的命名滚动区域加 `data-fp-scroll-panel`，或给支持键盘的菜单项加 `data-fp-menu-item`。聚焦后，`scroll_panel` 支持 `up/down/start/end`，`menu_key` 支持 `next/previous/first/last/close/activate`。例如：
+
+```json
+{"type":"scroll_panel","ref":"@e4","control_move":"down","expect":{"accessible_text_contains":"Notes scrolled inside panel"},"expect_timeout_ms":800}
+```
+
+动作只发送一次按键，核对焦点和新出现的可访问结果。滚动区域应由页面处理边界与内部滚动，不能用顶层 `ROOT_SCROLL` 判断滚动框是否移动。见[页内滚动和键盘菜单示例](tests/fixtures/checked_keyboard_controls.html)。
+
 关闭弹出的测试标签页可用 `close_popup`。只有本次会话记录的弹出页才会关闭；否则返回 `closed_popup: false`，不会退回历史记录。明确接受退回上页时才用 `back_or_close_popup`。
 
 如果动作批次中途断线并返回 `ACTION_OUTCOME_UNKNOWN`，当下那一步可能已经生效。先用 `fp_observe` 看实际结果，不要重跑整批。工具会标明断开时的步骤索引（从 0 开始），并且不会替你重发操作。
@@ -284,7 +292,7 @@ python -m venv $HOME\.fp-browser-venv
 
 卡片可以用 `drag_to` 从一个可见元素拖到另一个，例如
 `{"type":"drag_to","ref":"@e4","target_ref":"@e9","expect":{"accessible_text_contains":"已移入完成列"}}`。
-应用在可被无障碍观察找到的拖动源和落点上分别声明 `data-fp-drag-source`、`data-fp-drop-target`。两端必须属于同一顶层页面，且中心可命中。该动作发送指针事件，适用于由 pointer/mouse 事件驱动的应用内拖放；不合成 HTML5 DataTransfer，不支持桌面文件、跨窗口或未声明的目标。请让页面在落点接受时更新可访问状态，供 `expect` 核对；失败不会自动重放。 可以先打开 [卡片拖放测试页](tests/fixtures/pointer_drag_board.html) 试用。
+应用在可被无障碍观察找到的拖动源和落点上分别声明 `data-fp-drag-source`、`data-fp-drop-target`。两端必须属于同一顶层页面，且中心可命中。该动作发送指针事件，适用于由 pointer/mouse 事件驱动的应用内拖放；不合成 HTML5 DataTransfer，不支持桌面文件、跨窗口或未声明的目标。请让页面在落点接受时更新可访问状态，供 `expect` 核对；失败不会自动重放。 可以打开[卡片拖放测试页](tests/fixtures/pointer_drag_board.html)试用。如果不方便拖动，示例也提供等效的「Move card to Done」按钮，可用键盘操作并核对同一个结果。
 
 网关地址读取优先级：`FP_BROWSER_CDP_URL` -> `BROWSER_CDP_URL` -> `~/.hermes/config.yaml` 里的 `browser.cdp_url`。配套的助手操作说明在 [`skills/remote-shared-browser/SKILL.md`](skills/remote-shared-browser/SKILL.md)，复制到对应客户端的技能目录即可。
 
