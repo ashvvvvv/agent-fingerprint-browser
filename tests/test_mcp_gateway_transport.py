@@ -210,3 +210,38 @@ def test_metadata_request_overlaps_read_only_capture(monkeypatch):
         assert image is None
 
     asyncio.run(verify())
+
+
+@pytest.mark.parametrize(("close_code", "expected"), [
+    (1006, None), (4423, "ENV_HANDOFF_PENDING"), (4403, "FORBIDDEN"), (4409, "LEASE_EXPIRED"),
+])
+def test_socket_closure_during_write_uses_same_transport_classification(close_code, expected):
+    from websockets.exceptions import ConnectionClosedError
+    from websockets.frames import Close
+    from websockets.protocol import State
+
+    def closed():
+        return ConnectionClosedError(None if close_code == 1006 else Close(close_code, ""), None)
+
+    async def run():
+        gw = constants.GatewayEndpointConfig("https://x", "wss://x", "https://x", "wss://x", "")
+        session = cdp_session.NativeCDPSession("env-01", "wss://x/test", "exclusive", gw)
+        session.active_session_id = "tab"
+
+        async def send(_):
+            # Imitate a reader notification arriving as the write fails.
+            for fut in session._pending.values():
+                fut.set_exception(ConnectionError("reader saw socket close"))
+            raise closed()
+
+        session._ws = SimpleNamespace(state=State.OPEN, close_code=close_code, close_reason="", send=send)
+        if expected is None:
+            with pytest.raises(ConnectionError):
+                await session.send("Input.dispatchKeyEvent", {"key":"Enter"}, session_id="tab")
+        else:
+            with pytest.raises(constants.HarnessError) as err:
+                await session.send("Input.dispatchKeyEvent", {"key":"Enter"}, session_id="tab")
+            assert err.value.error_code == expected
+        assert not session._pending and not session._pending_page_input
+
+    asyncio.run(run())

@@ -460,14 +460,34 @@ class NativeCDPSession:
         if page_input:
             self._pending_page_input.add(req_id)
         try:
-            await self._ws.send(json.dumps(pkt, ensure_ascii=False))
+            # The socket can close after is_open but before the send. Map
+            # that race in the same way as a disconnect in the reader.
+            socket = self._ws
+            try:
+                await socket.send(json.dumps(pkt, ensure_ascii=False))
+            except Exception as exc:
+                if ws_exc is None or not isinstance(exc, ws_exc.ConnectionClosed):
+                    raise
+                frame = exc.rcvd
+                if frame is not None:
+                    self._closed_code = frame.code
+                    self._closed_reason = cfg.redact_secrets(frame.reason, self.gw)
+                elif self._closed_code is None:
+                    self._closed_code = getattr(socket, "close_code", None)
+                    self._closed_reason = cfg.redact_secrets(getattr(socket, "close_reason", "") or "", self.gw)
+                raise self._build_disconnect_error() from None
             resp = await asyncio.wait_for(fut, timeout=timeout)
         except asyncio.TimeoutError:
-            self._pending.pop(req_id, None)
             raise TimeoutError(f"CDP command '{method}' timed out after {timeout:.1f}s") from None
         finally:
             self._pending.pop(req_id, None)
             self._pending_page_input.discard(req_id)
+            if fut.done() and not fut.cancelled():
+                # The reader may already have set a transport exception
+                # before the send itself fails.
+                fut.exception()
+            elif not fut.done():
+                fut.cancel()
 
         if "error" in resp:
             err_obj = resp["error"] if isinstance(resp["error"], dict) else {"message": str(resp["error"])}
