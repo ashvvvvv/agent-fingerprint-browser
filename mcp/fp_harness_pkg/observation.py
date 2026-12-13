@@ -114,6 +114,23 @@ def _parse_ax_map(ax_res: dict[str, Any]) -> tuple[dict[int, dict[str, Any]], li
     return by_backend, text_samples
 
 
+def keyboard_focus_ref(
+    ax_by_backend: dict[int, dict[str, Any]], refs: list[const.InteractiveRef]
+) -> str | None:
+    """Return a fresh published ref only when the AX evidence is unambiguous."""
+    focused_nodes = [
+        bnid for bnid, info in ax_by_backend.items()
+        if info["role"] not in ("rootwebarea", "webarea") and "focused" in info["states"]
+    ]
+    if len(focused_nodes) != 1:
+        return None
+    return next(
+        (f"@e{r.index}" for r in refs
+         if r.backend_node_id == focused_nodes[0] and not r.in_subframe),
+        None,
+    )
+
+
 def _extract_candidates_from_snapshot(
     snap_res: dict[str, Any],
     ax_by_backend: dict[int, dict[str, Any]],

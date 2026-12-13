@@ -72,6 +72,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             await cdp.ensure_active_page()
         sid = cdp.active_session_id
         want_image = mode in ("som", "raw", "raw_image")
+        focus_page = (sid, cdp.active_target_id, getattr(cdp, "active_loader_id", None), cdp.active_url)
 
         results = await obs.capture_read_bundle(
             cdp, sid, want_image=want_image, load_profile_meta=load_profile_meta
@@ -191,6 +192,16 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             f"[COMPLIANCE_GATE: {gate_str}]",
         ]
 
+        focus_ref = None
+        if mode == "compact" and gate_status == "clear" and not cdp.open_dialogs:
+            current_page = (
+                cdp.active_session_id, cdp.active_target_id,
+                getattr(cdp, "active_loader_id", None), cdp.active_url,
+            )
+            if focus_page == current_page:
+                focus_ref = obs.keyboard_focus_ref(ax_by_backend, refs)
+            hud_lines.append(f"[KEYBOARD_FOCUS: {focus_ref or 'unavailable'}]")
+
         body_lines: list[str] = []
         if gate_status == "handoff_required":
             body_lines.append(
@@ -238,6 +249,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             "css_viewport": {"width": cdp.css_w, "height": cdp.css_h, "dpr": cdp.dpr},
             "image_size": {"width": cdp.sent_img_w, "height": cdp.sent_img_h} if want_image else None,
         }
+        if mode == "compact":
+            meta["keyboard_focus_ref"] = focus_ref
         return "\n".join(hud_lines + body_lines), img_bytes, meta
 
     @staticmethod
