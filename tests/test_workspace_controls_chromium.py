@@ -1,5 +1,6 @@
 """Opt-in real Chromium acceptance on a disposable, loopback-only test stack."""
 import asyncio
+from contextlib import asynccontextmanager
 import os
 from pathlib import Path
 import sys
@@ -12,9 +13,13 @@ from test_security_and_concurrency import ClusterTestEnv, _async_test
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.skipif(not os.environ.get("FP_TEST_CHROME"), reason="requires an explicitly configured Chrome for Testing binary")
-@_async_test
-async def test_workspace_controls_through_real_mcp():
+requires_chromium = pytest.mark.skipif(
+    not os.environ.get("FP_TEST_CHROME"), reason="requires an explicitly configured Chrome for Testing binary"
+)
+
+
+@asynccontextmanager
+async def real_chromium_gateway():
     chrome = Path(os.environ["FP_TEST_CHROME"]).resolve()
     assert chrome.is_file() and os.access(chrome, os.X_OK)
     real_exec = asyncio.create_subprocess_exec
@@ -36,12 +41,19 @@ async def test_workspace_controls_through_real_mcp():
             return p
         try:
             with mock.patch("asyncio.create_subprocess_exec", side_effect=launch):
-                await verify(env, real_exec)
+                yield env, real_exec
         finally:
             for proc in procs:
                 if proc.returncode is None:
                     proc.terminate()
                     await proc.wait()
+
+
+@requires_chromium
+@_async_test
+async def test_workspace_controls_through_real_mcp():
+    async with real_chromium_gateway() as (env, real_exec):
+        await verify(env, real_exec)
 
 
 async def verify(env, real_exec):
