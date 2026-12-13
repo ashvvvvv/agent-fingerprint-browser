@@ -17,7 +17,9 @@ python scripts/mcp_local.py --benchmark-env env-test --scenario form --samples 3
 将 `--scenario form` 改为 `--scenario keyboard-form`，可测同一测试页的无鼠标路径：
 观察 → 填写 → Tab → 核对按钮焦点并按 Enter → 核对保存结果。输出单独列出
 `tab_action_ms`、`keyboard_activate_ms` 和 `saves_verified`；浏览器中的计数器
-必须确认没有指针按下才算通过。两种路径执行的命令不完全相同，应分别作为后续回归基线。
+必须确认没有指针按下才算通过。不同路径执行的命令不完全相同，应分别作为后续回归基线。
+`--scenario direct-keyboard-form` 用同一测试页、按引用聚焦保存按钮，跳过 Tab。
+聚焦后仍核对页面、按钮身份和实时焦点，结果确认标准与键盘路径一致。
 
 - `fixture_open_ms`：首次打开测试页，包含启动 CDP 和首个动作的成本，不混入热路径。
 - `median_ms.initial_observe_ms`：每轮先找可用元素引用。

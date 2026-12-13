@@ -142,3 +142,54 @@ def test_rejected_button_cancels_pending_dom_read_without_sending_input():
     assert dom_cancelled.is_set()
     assert result["executed_steps"] == 0 and result["next_action"] == "notify_user_in_chat"
     assert not sent_events(calls)
+
+
+@pytest.mark.parametrize("focus_effect", ["valid", "stolen", "verification", "submit", "already_done"])
+def test_direct_button_revalidates_after_page_focus_handlers(focus_effect):
+    page, calls = button(focused=False)
+    send = page.send
+    focus_called = False
+
+    async def with_focus_effect(method, params=None, **kw):
+        nonlocal focus_called
+        if method == "DOM.focus":
+            calls.append((method, params))
+            focus_called = True
+            return {}
+        response = await send(method, params, **kw)
+        if focus_called:
+            if method == "Accessibility.getPartialAXTree" and focus_effect != "stolen":
+                response["nodes"][0]["properties"][0]["value"]["value"] = True
+            if method == "Accessibility.getFullAXTree" and focus_effect in ("verification", "already_done"):
+                response["nodes"][0]["name"]["value"] = (
+                    "Verify you are human" if focus_effect == "verification" else "Panel opened"
+                )
+            if method == "DOM.describeNode" and focus_effect == "submit":
+                response["node"]["attributes"] = ["type", "submit"]
+        return response
+
+    page.send = with_focus_effect
+    action = {**ACTION, "button_focus": "element"}
+    if focus_effect in ("stolen", "submit", "already_done"):
+        with pytest.raises(const.HarnessError) as err:
+            run(page, action)
+        assert err.value.error_code in ("BUTTON_UNSAFE", "BUTTON_RESULT_ALREADY_VISIBLE")
+    else:
+        _, _, result = run(page, action)
+        if focus_effect == "verification":
+            assert result["executed_steps"] == 0 and result["next_action"] == "notify_user_in_chat"
+        else:
+            assert result["steps"][0]["checkpoint"]["ok"]
+    assert sum(method == "DOM.focus" for method, _ in calls) == 1
+    assert sent_events(calls) == ([("keyDown", "Enter"), ("keyUp", "Enter")] if focus_effect == "valid" else [])
+
+
+@pytest.mark.parametrize("action", [{**ACTION, "button_focus": True},
+                                    {"type":"press","key":"Tab","button_focus":"element"}])
+def test_bad_button_focus_rejected_before_claim(action):
+    core = harness.BrowserHarnessCore()
+    core._get_exclusive_session = AsyncMock()
+    with pytest.raises(const.HarnessError) as err:
+        asyncio.run(core.act("env-01", [action]))
+    assert err.value.error_code == "BAD_REQUEST"
+    core._get_exclusive_session.assert_not_awaited()

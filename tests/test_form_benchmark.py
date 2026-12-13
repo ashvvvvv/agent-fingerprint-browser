@@ -92,3 +92,15 @@ def test_loopback_launcher_forwards_keyboard_form(monkeypatch):
     monkeypatch.setattr(launcher.os, "execve", lambda exe, command, env: calls.append(command))
     launcher.main()
     assert calls[0][-2:] == ["--scenario", "keyboard-form"]
+
+
+def test_direct_keyboard_form_skips_tab_but_verifies_expected_button():
+    benchmark = keyboard_benchmark()
+    actions = benchmark.form_actions("@e5", "@e8", "sample", keyboard=True, direct=True)
+    assert [action["type"] for action in actions] == ["type", "activate_button"]
+    assert actions[-1]["button_focus"] == "element" and actions[-1]["ref"] == "@e8"
+    result = ('[BATCH_ACT: executed=2/2 | steps=[{"type":"type","action_ms":12},'
+              '{"type":"activate_button","action_ms":23,"checkpoint_ms":9}]]')
+    assert benchmark.workflow_phases(result, 2, checkpoint=True, is_form=True, keyboard=True, direct=True) == {
+        "text_action_ms": 12, "keyboard_activate_ms": 23, "checkpoint_ms": 9,
+    }

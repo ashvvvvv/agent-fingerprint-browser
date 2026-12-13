@@ -209,19 +209,20 @@ async def move_select(cdp, step):
     return None
 
 
-_BUTTON_FIELDS = {"type", "action", "ref", "expect", "expect_timeout_ms"}
+_BUTTON_FIELDS = {"type", "action", "ref", "expect", "expect_timeout_ms", "button_focus"}
 
 
 def validate_activate_button(step):
     ref, expect = step.get("ref"), step.get("expect")
     if (set(step) - _BUTTON_FIELDS or not isinstance(ref, str) or not re.fullmatch(r"@e[1-9][0-9]{0,2}", ref)
+            or step.get("button_focus", "current") not in ("current", "element")
             or not isinstance(expect, dict) or "accessible_text_contains" not in expect):
         raise const.HarnessError("activate_button requires a fresh ref and expect.accessible_text_contains.",
                                  "BAD_REQUEST", 400)
 
 
 async def activate_button(cdp, step):
-    """Press Enter once only on the already focused native, non-submit button."""
+    """Press Enter once on a live-verified native, non-submit button."""
     ref = cdp.ref_table.get(int(step["ref"][2:]))
     if ref is None:
         raise const.StaleRefError(step["ref"])
@@ -255,40 +256,56 @@ async def activate_button(cdp, step):
     current()
     text_spec = {"accessible_text_contains": step["expect"]["accessible_text_contains"].strip()}
     params = {"backendNodeId": ref.backend_node_id}
-    # These are independent reads. Resolve the gate/result first so a failed
-    # speculative DOM read cannot suppress a handoff, and keep the live AX
-    # focus check ordered immediately before sending input.
-    dom_task = asyncio.create_task(read("DOM.describeNode", params))
-    try:
-        before = await checkpoints.check_page(cdp, text_spec, refresh=False)
-        if before.gate_reason:
-            return before.gate_reason
-        if not before.code:
-            raise const.HarnessError("Expected text was already present; no key sent. Use a newly visible result.",
-                                     "BUTTON_RESULT_ALREADY_VISIBLE", 409)
-        if before.code != "checkpoint_mismatch":
+    async def preflight():
+        # Resolve the gate/result first so a failed speculative DOM read
+        # cannot suppress the chat notification.
+        dom_task = asyncio.create_task(read("DOM.describeNode", params))
+        try:
+            before = await checkpoints.check_page(cdp, text_spec, refresh=False)
+            if before.gate_reason:
+                return before.gate_reason
+            if not before.code:
+                raise const.HarnessError("Expected text was already present; no key sent. Use a newly visible result.",
+                                         "BUTTON_RESULT_ALREADY_VISIBLE", 409)
+            if before.code != "checkpoint_mismatch":
+                raise unsafe()
+            node = (await dom_task).get("node") or {}
+        finally:
+            if not dom_task.done():
+                dom_task.cancel()
+            await asyncio.gather(dom_task, return_exceptions=True)
+        attrs = node.get("attributes") or []
+        attrs = dict(zip(attrs[::2], attrs[1::2]))
+        if (node.get("localName") != "button" or attrs.get("type", "").lower() != "button"
+                or "disabled" in attrs or attrs.get("aria-disabled", "").lower() == "true"):
             raise unsafe()
-        node = (await dom_task).get("node") or {}
-    finally:
-        if not dom_task.done():
-            dom_task.cancel()
-        await asyncio.gather(dom_task, return_exceptions=True)
-    attrs = node.get("attributes") or []
-    attrs = dict(zip(attrs[::2], attrs[1::2]))
-    if (node.get("localName") != "button" or attrs.get("type", "").lower() != "button"
-            or "disabled" in attrs or attrs.get("aria-disabled", "").lower() == "true"):
-        raise unsafe()
+        return None
 
-    page = await read("Accessibility.getPartialAXTree", {**params, "fetchRelatives": False})
-    matching = [item for item in page.get("nodes", [])
-                if item.get("backendDOMNodeId") == ref.backend_node_id and not item.get("ignored")
-                and (item.get("role") or {}).get("value") == "button"]
-    if len(matching) != 1:
-        raise unsafe()
-    item = matching[0]
-    props = {k.get("name"): (k.get("value") or {}).get("value") for k in (item.get("properties") or [])}
-    name = str((item.get("name") or {}).get("value") or "").strip()
-    if name != ref.name or props.get("disabled") or props.get("focused") is not True:
+    async def focus_status():
+        page = await read("Accessibility.getPartialAXTree", {**params, "fetchRelatives": False})
+        matching = [item for item in page.get("nodes", [])
+                    if item.get("backendDOMNodeId") == ref.backend_node_id and not item.get("ignored")
+                    and (item.get("role") or {}).get("value") == "button"]
+        if len(matching) != 1:
+            raise unsafe()
+        item = matching[0]
+        props = {k.get("name"): (k.get("value") or {}).get("value") for k in (item.get("properties") or [])}
+        name = str((item.get("name") or {}).get("value") or "").strip()
+        if name != ref.name or props.get("disabled"):
+            raise unsafe()
+        return props.get("focused") is True
+
+    if reason := await preflight():
+        return reason
+    focused = await focus_status()
+    if not focused and step.get("button_focus") == "element":
+        await read("DOM.focus", params)
+        # Focus can run page handlers. Check the gate, button type/name,
+        # result and live focus again before sending any key.
+        if reason := await preflight():
+            return reason
+        focused = await focus_status()
+    if not focused:
         raise unsafe()
 
     current()

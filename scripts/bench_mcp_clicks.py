@@ -19,19 +19,21 @@ FIXTURE = b"""<!doctype html><meta charset=utf-8><title>MCP click benchmark</tit
 ENTRYPOINT = Path(__file__).resolve().parents[1] / "mcp" / "fp_browser_mcp.py"
 
 
-def workflow_phases(result: str, expected_steps: int, *, checkpoint: bool, is_form: bool, keyboard: bool = False) -> dict:
+def workflow_phases(result: str, expected_steps: int, *, checkpoint: bool, is_form: bool, keyboard: bool = False, direct: bool = False) -> dict:
     match = re.search(r"(?m)^\[BATCH_ACT:[^\n]*? \| steps=(\[.*\])\]$", result)
     if not match:
         raise RuntimeError("benchmark batch phase timings were not returned")
     steps = json.loads(match[1])
     if len(steps) != expected_steps:
         raise RuntimeError("benchmark batch has unexpected steps")
-    if keyboard and [step.get("type") for step in steps] != ["type", "press", "activate_button"]:
-        raise RuntimeError("keyboard benchmark returned unexpected action types")
+    if keyboard:
+        expected_types = ["type", "activate_button"] if direct else ["type", "press", "activate_button"]
+        if [step.get("type") for step in steps] != expected_types:
+            raise RuntimeError("keyboard benchmark returned unexpected action types")
     try:
         activation = "keyboard_activate_ms" if keyboard else "click_action_ms"
         times = {activation: steps[-1]["action_ms"]}
-        if keyboard:
+        if keyboard and not direct:
             times["tab_action_ms"] = steps[1]["action_ms"]
         if is_form:
             times["text_action_ms"] = steps[0]["action_ms"]
@@ -44,11 +46,14 @@ def workflow_phases(result: str, expected_steps: int, *, checkpoint: bool, is_fo
     return times
 
 
-def form_actions(field_ref: str, save_ref: str, value: str, *, keyboard: bool) -> list[dict]:
+def form_actions(field_ref: str, save_ref: str, value: str, *, keyboard: bool, direct: bool = False) -> list[dict]:
     actions = [{"type": "type", "ref": field_ref, "text": value, "text_mode": "insert", "focus_mode": "element"}]
-    if keyboard:
+    if keyboard and not direct:
         actions.append({"type": "press", "key": "Tab"})
-    actions.append({"type": "activate_button" if keyboard else "click", "ref": save_ref})
+    activate = {"type": "activate_button" if keyboard else "click", "ref": save_ref}
+    if keyboard and direct:
+        activate["button_focus"] = "element"
+    actions.append(activate)
     return actions
 
 
@@ -61,9 +66,10 @@ def verify_form_result(observation: str, title: str, expected: str, *, keyboard:
 
 
 async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = False, scenario: str = 'click') -> dict:
-    if scenario not in ("click", "form", "keyboard-form"):
+    if scenario not in ("click", "form", "keyboard-form", "direct-keyboard-form"):
         raise ValueError("Unknown benchmark scenario")
-    keyboard = scenario == "keyboard-form"
+    direct = scenario == "direct-keyboard-form"
+    keyboard = direct or scenario == "keyboard-form"
     is_form = scenario != "click"
     checkpoint = checkpoint or is_form
     title = f"MCP form benchmark {secrets.token_hex(5)}"
@@ -150,7 +156,7 @@ async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = Fals
                         raise RuntimeError("missing observed form controls")
                     value = f"entry-{i + 1}"
                     expected = f"MCP form count {i + 1} saved {value} done"
-                    actions = form_actions(field[1], save[1], value, keyboard=keyboard)
+                    actions = form_actions(field[1], save[1], value, keyboard=keyboard, direct=direct)
                 if checkpoint:
                     actions[-1] = {**actions[-1], "expect": {"accessible_text_contains": expected}}
                 result = await tool("fp_act", actions=actions, include_timing=True, observe_after=mode)
@@ -159,7 +165,7 @@ async def bench(env_id: str, samples: int, mode: str, *, checkpoint: bool = Fals
                 if (f"[BATCH_ACT: executed={len(actions)}/{len(actions)}" not in result
                         or "stopped_at_step=" in result or not match):
                     raise RuntimeError("timed workflow completion was not confirmed")
-                phases = workflow_phases(result, len(actions), checkpoint=checkpoint, is_form=is_form, keyboard=keyboard)
+                phases = workflow_phases(result, len(actions), checkpoint=checkpoint, is_form=is_form, keyboard=keyboard, direct=direct)
                 if i >= 2:
                     timings.append({**json.loads(match[1]), **phases,
                                     "initial_observe_ms": initial_observe_ms, "wall_ms": wall_ms})
@@ -201,7 +207,7 @@ def main():
     parser.add_argument("--samples", type=int, default=30)
     parser.add_argument("--mode", choices=("receipt", "compact", "none"), default="receipt")
     parser.add_argument("--checkpoint", action="store_true", help="Verify the updated counter after every click.")
-    parser.add_argument("--scenario", choices=("click", "form", "keyboard-form"), default="click")
+    parser.add_argument("--scenario", choices=("click", "form", "keyboard-form", "direct-keyboard-form"), default="click")
     args = parser.parse_args()
     if args.mode == "none" and not args.checkpoint and args.scenario == "click":
         parser.error("--mode none requires --checkpoint to verify each click.")

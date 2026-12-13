@@ -33,6 +33,9 @@ def action_kind(step, index):
         if not isinstance(step.get(field), str) or not step[field].strip():
             raise bad(f"{kind} requires a non-empty '{field}'.")
 
+    if "button_focus" in step and kind != "activate_button":
+        raise bad("button_focus is only for activate_button.")
+
     if kind == "switch_tab" and not step.get("target_id") and step.get("tab_index") is None:
         raise bad("switch_tab requires 'target_id' or 'tab_index'.")
     if kind == "wait_until":

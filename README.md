@@ -266,7 +266,7 @@ python -m venv $HOME\.fp-browser-venv
 
 用键盘导航时，可发送 `{"type":"press","key":"Tab"}` 或 `Shift+Tab`，并给 `fp_act` 传 `observe_after: "compact"`。紧凑视图的 `KEYBOARD_FOCUS: @eN` 标出本次观察中唯一能对应到可见引用的焦点。焦点不明确、不可见、在子框架或超出本次元素上限时显示 `unavailable`；不使用上次的焦点，也不自动点击或聚焦。轻量回执不变。
 
-需要用键盘操作已经聚焦的普通按钮时，可发 `{"type":"activate_button","ref":"@e4","expect":{"accessible_text_contains":"设置已保存"}}`。只支持当前顶层页面已聚焦、已命名、启用的原生 `<button type="button">`，不包括提交按钮、链接和自绘控件。会按一次 Enter，然后检查新出现的结果；焦点不符或结果已存在则不发输入。结果未确认时先观察，不重发按键。
+需要用键盘操作已经聚焦的普通按钮时，可发 `{"type":"activate_button","ref":"@e4","expect":{"accessible_text_contains":"设置已保存"}}`。只支持当前顶层页面已聚焦、已命名、启用的原生 `<button type="button">`，不包括提交按钮、链接和自绘控件。会按一次 Enter，然后检查新出现的结果；焦点不符或结果已存在则不发按键。需要跳过 Tab 时，可显式加 `"button_focus":"element"`：先按引用聚焦，再核对页面、按钮身份和真实焦点。焦点被抢走时不按 Enter，也不重试。结果未确认时先观察，不重发按键。
 
 `compact` 同时回显 `ROOT_SCROLL`：顶层文档当前的横纵滚动位置，单位为 CSS 像素。这个值直接用已有的布局数据，不增加请求或截图。它不报告页内滚动框、iframe 或缩放后视觉视口的位置；浏览器未提供位置时显示 `unavailable`，不会误报为页面顶部。
 

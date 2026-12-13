@@ -196,7 +196,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             "type": {
                                 "type": "string",
                                 "enum": list(ACTION_TYPES),
-                                "description": "Action type. activate_button uses Enter once on a focused native non-submit button, with ref and expect.accessible_text_contains. Prefer wait_until with expect instead of a fixed delay.",
+                                "description": "Action type. activate_button uses Enter once on a verified native non-submit button, with ref and expect.accessible_text_contains. Prefer wait_until with expect instead of a fixed delay.",
                             },
                             "modifiers": {
                                 "type": "array", "uniqueItems": True,
@@ -251,6 +251,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             "text": {
                                 "type": "string",
                                 "description": "Text to enter for 'type' or 'fill' actions.",
+                            },
+                            "button_focus": {
+                                "type": "string", "enum": ["current", "element"], "default": "current",
+                                "description": "For activate_button only. element focuses the verified ordinary button by ref before checking it again. current requires that it already has focus.",
                             },
                             "focus_mode": {
                                 "type": "string", "enum": ["pointer", "element"], "default": "pointer",
