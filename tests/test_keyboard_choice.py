@@ -97,7 +97,7 @@ def test_non_boolean_rejected_before_first_batch_action():
     core = harness.BrowserHarnessCore()
     core._get_exclusive_session = AsyncMock()
     with pytest.raises(const.HarnessError):
-        asyncio.run(core.act("env-01", [{"type": "click"}, {**STEP, "checked": "false"}]))
+        asyncio.run(core.act("env-01", [{"type": "click", "ref": "@e1"}, {**STEP, "checked": "false"}]))
     core._get_exclusive_session.assert_not_awaited()
 
 

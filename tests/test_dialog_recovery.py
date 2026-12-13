@@ -23,7 +23,7 @@ def test_pending_dialog_skips_render_probes_and_blocks_blind_click():
     view, screenshot, meta = asyncio.run(core._observe_unlocked("env-01", mode="compact"))
     assert screenshot is None and meta["dialog"]["id"] == token
     assert "Save changes?" in view
-    _, _, result = asyncio.run(core.act("env-01", [{"type": "click"}], observe_after="none"))
+    _, _, result = asyncio.run(core.act("env-01", [{"type": "click", "ref": "@e1"}], observe_after="none"))
     assert result["executed_steps"] == 0 and result["reason"] == "js_dialog_opened"
     page.send.assert_not_awaited()
 

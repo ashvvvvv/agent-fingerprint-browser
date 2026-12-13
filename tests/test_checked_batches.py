@@ -63,7 +63,7 @@ def test_invalid_checkpoint_prevents_earlier_actions():
     core = harness.BrowserHarnessCore()
     core._get_exclusive_session = AsyncMock()
     with pytest.raises(constants.HarnessError) as err:
-        asyncio.run(core.act("env-01", [{"type": "click"}, {"type": "wait", "expect": {"script": "invalid"}}]))
+        asyncio.run(core.act("env-01", [{"type": "click", "ref": "@e1"}, {"type": "wait", "expect": {"script": "invalid"}}]))
     assert err.value.error_code == "BAD_REQUEST"
     core._get_exclusive_session.assert_not_awaited()
 
@@ -238,7 +238,7 @@ def test_bad_expect_timeout_is_rejected_before_actions(wait_value):
     core = harness.BrowserHarnessCore()
     core._get_exclusive_session = AsyncMock()
     with pytest.raises(constants.HarnessError) as err:
-        asyncio.run(core.act("env-01", [{"type": "click"}, {"type": "wait", "expect_timeout_ms": wait_value}]))
+        asyncio.run(core.act("env-01", [{"type": "click", "ref": "@e1"}, {"type": "wait", "expect_timeout_ms": wait_value}]))
     assert err.value.error_code == "BAD_REQUEST"
     core._get_exclusive_session.assert_not_awaited()
 

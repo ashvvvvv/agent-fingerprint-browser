@@ -2,7 +2,7 @@
 
 import math
 
-from . import constants as const
+from . import action_target, constants as const
 
 ACTION_TYPES = (
     "click", "double_click", "triple_click", "middle_click", "right_click", "hover",
@@ -52,12 +52,19 @@ def action_kind(step, index):
             except (TypeError, ValueError, OverflowError):
                 raise bad(f"'{field}' must be an integer.") from None
 
-    if kind in _POINTER_TARGETS and ("x" in step or "y" in step) and not (step.get("ref") or step.get("mark") is not None):
+    if kind in _POINTER_TARGETS:
         try:
-            valid = all(math.isfinite(float(step[axis])) for axis in ("x", "y"))
-        except (KeyError, TypeError, ValueError, OverflowError):
-            valid = False
-        space = step.get("coord_space")
-        if not valid or not isinstance(space, str) or space.strip().lower() not in const.VALID_COORD_SPACES:
-            raise bad("coordinates require finite x, y and a valid coord_space.")
+            idx = action_target.parse_reference(step)
+        except const.CoordValidationError as exc:
+            raise bad(exc.message) from None
+        if idx is None and ({"x", "y", "coord_space"} & step.keys()):
+            try:
+                valid = all(math.isfinite(float(step[axis])) for axis in ("x", "y"))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                valid = False
+            space = step.get("coord_space")
+            if not valid or not isinstance(space, str) or space.strip().lower() not in const.VALID_COORD_SPACES:
+                raise bad("coordinates require finite x, y and a valid coord_space.")
+        elif idx is None and (kind not in ("type", "fill", "scroll") or action_target.TARGET_FIELDS & step.keys()):
+            raise bad("target missing; pass a ref, mark, or named x, y and coord_space.")
     return kind

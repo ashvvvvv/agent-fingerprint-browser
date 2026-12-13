@@ -43,7 +43,7 @@ def test_new_clicks_respect_chat_only_gate(kind):
     page.last_ax_texts = ["Verify you are human"]
     page._last_compliance_url = page.active_url
     core._get_exclusive_session = AsyncMock(return_value=(page, None))
-    _, _, result = asyncio.run(core.act("env-01", [{"type": kind}], observe_after="none"))
+    _, _, result = asyncio.run(core.act("env-01", [{"type": kind, "ref": "@e1"}], observe_after="none"))
     assert result["executed_steps"] == 0
     assert result["next_action"] == "notify_user_in_chat"
     page.send.assert_not_awaited()
@@ -71,6 +71,6 @@ def test_invalid_mouse_options_rejected_before_first_batch_action(step):
     core = harness.BrowserHarnessCore()
     core._get_exclusive_session = AsyncMock()
     with pytest.raises(const.HarnessError) as err:
-        asyncio.run(core.act("env-01", [{"type": "click"}, step]))
+        asyncio.run(core.act("env-01", [{"type": "click", "ref": "@e1"}, step]))
     assert err.value.error_code == "BAD_REQUEST"
     core._get_exclusive_session.assert_not_awaited()

@@ -6,12 +6,12 @@ import importlib
 
 from . import (
     constants,
-    batch_validation,
     config,
     http_client,
     cdp_session,
     input_dispatch,
     action_target,
+    batch_validation,
     observation,
     checkpoints,
     slider,
@@ -25,12 +25,12 @@ from . import (
 
 SUBMODULES = (
     constants,
-    batch_validation,
     config,
     http_client,
     cdp_session,
     input_dispatch,
     action_target,
+    batch_validation,
     observation,
     checkpoints,
     slider,

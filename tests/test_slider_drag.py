@@ -52,7 +52,7 @@ def test_bad_drag_rejected_before_first_batch_action(changes):
     core = harness.BrowserHarnessCore()
     core._get_exclusive_session = AsyncMock()
     with pytest.raises(const.HarnessError) as err:
-        asyncio.run(core.act("env-01", [{"type": "click"}, {**STEP, **changes}]))
+        asyncio.run(core.act("env-01", [{"type": "click", "ref": "@e1"}, {**STEP, **changes}]))
     assert err.value.error_code == "BAD_REQUEST"
     core._get_exclusive_session.assert_not_awaited()
 

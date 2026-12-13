@@ -11,11 +11,13 @@ from . import constants as const
 from . import input_dispatch as inp
 
 
-async def resolve(
-    cdp: cdp_session.NativeCDPSession,
-    act: dict[str, Any],
-) -> tuple[int | float | None, int | float | None, const.InteractiveRef | None]:
-    for bad_key in ("coord", "coords", "point", "position", "xy"):
+_UNNAMED_COORDS = ("coord", "coords", "point", "position", "xy")
+TARGET_FIELDS = frozenset(("ref", "mark", "x", "y", "coord_space", *_UNNAMED_COORDS))
+
+
+def parse_reference(act: dict[str, Any]) -> int | None:
+    """Parse reference syntax without touching page state."""
+    for bad_key in _UNNAMED_COORDS:
         if bad_key in act:
             raise const.CoordValidationError(
                 f"Unnamed coordinate array '{bad_key}' is not accepted. Pass explicit named fields "
@@ -30,13 +32,27 @@ async def resolve(
         m = re.match(r"^@?e?(\d+)$", s, re.I)
         if not m:
             raise const.CoordValidationError(f"Invalid ref format {ref_raw!r}; expected '@eN' (e.g. '@e5').")
-        idx = int(m.group(1))
+        try:
+            idx = int(m.group(1))
+        except ValueError:
+            raise const.CoordValidationError("Reference index is too long.") from None
     elif mark_raw is not None and str(mark_raw).strip() != "":
         try:
             idx = int(mark_raw)
-        except (TypeError, ValueError):
-            raise const.CoordValidationError(f"Invalid mark={mark_raw!r}; expected integer N matching [N].") from None
+        except (TypeError, ValueError, OverflowError):
+            raise const.CoordValidationError("Invalid mark; expected an integer matching [N].") from None
+        if isinstance(mark_raw, bool) or isinstance(mark_raw, float) and not mark_raw.is_integer():
+            raise const.CoordValidationError("Invalid mark; expected an integer matching [N].")
+    if idx is not None and idx < 1:
+        raise const.CoordValidationError("Reference and mark indices start at 1.")
+    return idx
 
+
+async def resolve(
+    cdp: cdp_session.NativeCDPSession,
+    act: dict[str, Any],
+) -> tuple[int | float | None, int | float | None, const.InteractiveRef | None]:
+    idx = parse_reference(act)
     if idx is not None:
         entry = cdp.ref_table.get(idx)
         if entry is None:
