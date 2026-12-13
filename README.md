@@ -298,6 +298,8 @@ python -m venv $HOME\.fp-browser-venv
 
 MCP 客户端默认直连网关。如果运行 MCP 的主机要通过系统代理访问网关，设置 `FP_BROWSER_PROXY_MODE=env`（HTTP 和 WebSocket 均读取各自标准代理环境变量及 `NO_PROXY`，详见客户端库支持的代理类型）。这只影响 MCP 到网关的流量，不改变被控浏览器访问网站的网络配置。`FP_BROWSER_PROXY_MODE=direct` 明确关闭 MCP 代理。两种模式都不会跟随网关重定向；请配置最终 HTTPS 网关地址。
 
+自有布局画板还可指定[画板内部的任意空白落点](docs/mouse-coverage.md#自有布局画板内自由落点)，不需要为每个落点单独设置控件。
+
 可在空白测试工作区用 `python scripts/bench_mcp_clicks.py --env-id <测试工作区> --samples 30` 做端到端基准。脚本走真正的 MCP 入口，自建离线按钮页，核对最终点击次数，测完关闭测试页并释放租约。输出中位数、P95 和分段耗时。加 `--mode compact` 测带元素引用的观察模式；元资料与浏览器的只读快照会并行读取，轻量回执仍不请求这份额外资料。加 `--checkpoint` 逐次核对按钮计数；同时加 `--mode none` 则不抓额外回执，以便单独比较检查点耗时。测试不包含模型推理时间。
 
 

@@ -33,6 +33,9 @@ def action_kind(step, index):
         if not isinstance(step.get(field), str) or not step[field].strip():
             raise bad(f"{kind} requires a non-empty '{field}'.")
 
+    if {"drop_x_percent", "drop_y_percent"} & step.keys() and kind != "drag_to":
+        raise bad("drop percentages are only for drag_to.")
+
     if "control_move" in step and kind not in ("scroll_panel", "menu_key"):
         raise bad("control_move is only for scroll_panel and menu_key.")
 

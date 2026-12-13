@@ -224,6 +224,14 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                 "type": "string",
                                 "description": "For drag_to: fresh destination @eN in an app-owned drop zone. Requires source ref and an expect checkpoint.",
                             },
+                            "drop_x_percent": {
+                                "type": "number", "minimum": 1, "maximum": 99,
+                                "description": "Optional drag_to placement inside an app-owned marked board; together with drop_y_percent.",
+                            },
+                            "drop_y_percent": {
+                                "type": "number", "minimum": 1, "maximum": 99,
+                                "description": "Optional drag_to placement inside an app-owned marked board; together with drop_x_percent.",
+                            },
                             "mark": {
                                 "type": "integer",
                                 "description": "Tier 2 integer visual tag number matching [N] in a mode='som' screenshot.",

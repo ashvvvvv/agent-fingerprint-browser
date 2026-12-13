@@ -58,3 +58,17 @@
 批次中的点击和悬停必须提供有效格式的目标，否则任何一步都不会发送输入。
 纯文本动作不提供目标时仍作用于当前焦点，滚动不提供目标时仍使用视口中心。
 控件是否仍存在、坐标是否落在当前视口等依赖页面的检查，在每步动作时完成。
+
+## 自有布局画板内自由落点
+
+对[可编辑画板示例](../tests/fixtures/free_placement_board.html)这类应用，`drag_to` 可同时传
+`drop_x_percent` 和 `drop_y_percent`，以画板内容框左上角为原点，分别指定横纵位置（各 1–99，可用小数）。
+
+```json
+{"type":"drag_to","ref":"@e4","target_ref":"@e3","drop_x_percent":85,"drop_y_percent":15,"expect":{"accessible_text_contains":"Card at 85 15"}}
+```
+
+应用明确声明画板（`data-fp-placement-board` 与 `data-fp-drop-target`）及其直接子卡片
+（`data-fp-placement-card` 与 `data-fp-drag-source`）。画板需是同一顶层页面内完整可见的矩形，
+落点需是空白画板而非另一个控件。拖动前和松开前都会重新检查落点；失败不自动重放。旧的中心到中心
+拖放不变。此能力不是任意网页坐标拖拽，不适用于验证码、跨框架、旋转画板或嵌入内容。

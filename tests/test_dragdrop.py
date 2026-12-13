@@ -11,7 +11,7 @@ STEP = {"type": "drag_to", "ref": "@e1", "target_ref": "@e2",
         "expect": {"accessible_text_contains": "Card moved"}}
 
 
-def setup_page(unmarked=False, covered=False, subframe=False, gate=False):
+def setup_page(unmarked=False, covered=False, subframe=False, gate=False, board=False, member=True, skewed=False):
     page = fixture_page("Card ready")
     coords = {21: (80, 340), 22: (400, 40)}
     for index, (node, (x, y)) in enumerate(coords.items(), 1):
@@ -27,11 +27,17 @@ def setup_page(unmarked=False, covered=False, subframe=False, gate=False):
         if method == "DOM.describeNode":
             node = params["backendNodeId"]
             attrs = ["data-fp-drag-source" if node == 21 else "data-fp-drop-target", ""]
-            return {"node": {"localName": "div", "backendNodeId": node,
+            if board:
+                attrs += ["data-fp-placement-card" if node == 21 else "data-fp-placement-board", ""]
+            children = [{"backendNodeId": 21, "localName": "div"}] if board and member and node == 22 else []
+            return {"node": {"localName": "div", "backendNodeId": node, "children": children,
                              "attributes": [] if unmarked and node == 22 else attrs}}
         if method == "DOM.getContentQuads":
             x, y = coords[params["backendNodeId"]]
-            return {"quads": [[x, y, x+80, y, x+80, y+40, x, y+40]]}
+            return {"quads": [[x, y, x+80, y + (5 if skewed and params["backendNodeId"] == 22 else 0),
+                                x+80, y+40, x, y+40]]}
+        if method == "Page.getLayoutMetrics":
+            return {"cssVisualViewport": {"pageX": 0, "pageY": 0, "scale": 1}}
         if method == "DOM.getNodeForLocation":
             return {"backendNodeId": 21 if params["x"] < 300 else (99 if covered else 22)}
         assert method == "Input.dispatchMouseEvent"
@@ -98,3 +104,41 @@ def test_pacing_is_bounded_and_does_not_change_path_or_button_sequence(monkeypat
     assert [(e["x"], e["y"]) for e in events] == [
         (120, 360), (120, 360), (280, 210), (440, 60), (440, 60),
     ]
+
+
+PLACEMENT = {**STEP, "drop_x_percent": 85, "drop_y_percent": 15}
+
+
+def test_opted_in_board_uses_position_relative_to_its_rectangle():
+    page, events = setup_page(board=True)
+    dragdrop.validate(PLACEMENT)
+    asyncio.run(dragdrop.drag_to(page, PLACEMENT))
+    assert [(e["x"], e["y"]) for e in events if e["type"] == "mouseReleased"] == [(468, 46)]
+
+
+@pytest.mark.parametrize("kwargs", [
+    {}, {"board": True, "member": False}, {"board": True, "skewed": True},
+    {"board": True, "covered": True}, {"board": True, "subframe": True},
+])
+def test_placement_never_starts_if_board_or_landing_cannot_be_confirmed(kwargs):
+    page, events = setup_page(**kwargs)
+    with pytest.raises(const.HarnessError) as err:
+        asyncio.run(dragdrop.drag_to(page, PLACEMENT))
+    assert err.value.error_code == "DRAG_TARGET_UNSAFE"
+    assert not events
+
+
+@pytest.mark.parametrize("fields", [
+    {"drop_x_percent": 30}, {"drop_x_percent": 30, "drop_y_percent": True},
+    {"drop_x_percent": -5, "drop_y_percent": 60}, {"drop_x_percent": 1, "drop_y_percent": float("nan")},
+])
+def test_placement_coordinate_validation(fields):
+    with pytest.raises(const.HarnessError) as err:
+        dragdrop.validate({**STEP, **fields})
+    assert err.value.error_code == "BAD_REQUEST"
+
+
+def test_placement_uses_same_verification_gate():
+    page, events = setup_page(board=True, gate=True)
+    assert asyncio.run(dragdrop.drag_to(page, PLACEMENT)) == "captcha_challenge"
+    assert not events

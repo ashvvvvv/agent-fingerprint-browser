@@ -8,7 +8,7 @@ import re
 
 from . import checkpoints, constants as const
 
-_FIELDS = {"type", "action", "ref", "target_ref", "expect", "expect_timeout_ms"}
+_FIELDS = {"type", "action", "ref", "target_ref", "expect", "expect_timeout_ms", "drop_x_percent", "drop_y_percent"}
 _REF = re.compile(r"@e[1-9][0-9]{0,2}")
 _MOVE_PAUSE = (0.008, 0.020)
 
@@ -21,6 +21,12 @@ def validate(step):
             "drag_to needs distinct fresh ref/target_ref and a result checkpoint (expect).",
             "BAD_REQUEST", 400,
         )
+
+    if ("drop_x_percent" in step or "drop_y_percent" in step) and (
+            not all(type(step.get(axis)) in (int, float) and 1 <= step[axis] <= 99
+                    for axis in ("drop_x_percent", "drop_y_percent"))):
+        raise const.HarnessError("Board placement needs both drop percentages between 1 and 99.",
+                                 "BAD_REQUEST", 400)
 
 
 async def drag_to(cdp, step):
@@ -35,6 +41,10 @@ async def drag_to(cdp, step):
 
     initial = identity()
     sid = initial[0]
+    placement = "drop_x_percent" in step
+    source = cdp.ref_table.get(int(step["ref"][2:]))
+    if source is None:
+        raise const.StaleRefError(step["ref"])
 
     def current():
         return bool(sid and initial == identity() and not cdp.open_dialogs)
@@ -57,11 +67,33 @@ async def drag_to(cdp, step):
         if (marker not in attrs or "disabled" in attrs or attrs.get("aria-disabled") == "true"
                 or node.get("localName") in {"input", "iframe", "canvas", "object", "embed"}):
             raise unsafe()
+        board_target = placement and marker == "data-fp-drop-target"
+        if placement:
+            if node.get("localName") not in {"div", "section"}:
+                raise unsafe()
+            if board_target:
+                if ("data-fp-placement-board" not in attrs or not any(
+                        child.get("backendNodeId") == source.backend_node_id
+                        for child in node.get("children") or [])):
+                    raise unsafe()
+            elif "data-fp-placement-card" not in attrs:
+                raise unsafe()
         quads = (await send("DOM.getContentQuads", params)).get("quads") or []
         if len(quads) != 1 or len(quads[0]) != 8 or not all(math.isfinite(v) for v in quads[0]):
             raise unsafe()
-        x = round(sum(quads[0][::2]) / 4)
-        y = round(sum(quads[0][1::2]) / 4)
+        quad = quads[0]
+        if board_target:
+            left, top, rx, ty, right, bottom, lx, by = quad
+            if (max(abs(rx - right), abs(ty - top), abs(lx - left), abs(by - bottom)) > 0.01
+                    or not (0 <= left < right <= cdp.css_w and 0 <= top < bottom <= cdp.css_h)):
+                raise unsafe()
+            x = round(left + (right - left) * step["drop_x_percent"] / 100)
+            y = round(top + (bottom - top) * step["drop_y_percent"] / 100)
+            if not (left < x < right and top < y < bottom):
+                raise unsafe()
+        else:
+            x = round(sum(quad[::2]) / 4)
+            y = round(sum(quad[1::2]) / 4)
         if not (1 <= x < cdp.css_w - 1 and 1 <= y < cdp.css_h - 1):
             raise unsafe()
 
@@ -74,8 +106,18 @@ async def drag_to(cdp, step):
             for child in n.get("children") or []:
                 yield from allowed(child)
 
-        hit = await send("DOM.getNodeForLocation", {"x": x, "y": y, "includeUserAgentShadowDOM": False})
+        hx, hy = x, y
+        if placement:
+            vp = (await send("Page.getLayoutMetrics", {})).get("cssVisualViewport") or {}
+            sx, sy = vp.get("pageX"), vp.get("pageY")
+            if (vp.get("scale", 1) != 1
+                    or any(type(v) not in (int, float) or not math.isfinite(v) for v in (sx, sy))):
+                raise unsafe()
+            hx, hy = round(x + sx), round(y + sy)
+        hit = await send("DOM.getNodeForLocation", {"x": hx, "y": hy, "includeUserAgentShadowDOM": False})
         bnid = hit.get("backendNodeId")
+        if board_target and bnid != ref.backend_node_id:
+            raise unsafe()  # A board placement must land on empty board space.
         if not bnid or bnid not in set(allowed(node, root=True)):
             raise unsafe()
         return x, y
@@ -102,6 +144,8 @@ async def drag_to(cdp, step):
     # Hover handlers can change an endpoint. Recheck before pressing.
     if await point(step["ref"], "data-fp-drag-source") != start:
         raise unsafe()
+    if placement and await point(step["target_ref"], "data-fp-drop-target") != end:
+        raise unsafe()
     last = start
     try:
         await event("mousePressed", start, True)
@@ -113,6 +157,8 @@ async def drag_to(cdp, step):
         if await point(step["target_ref"], "data-fp-drop-target") != end:
             raise unsafe()
         await event("mouseMoved", end, True)
+        if placement and await point(step["target_ref"], "data-fp-drop-target") != end:
+            raise unsafe()
         last = end
     except BaseException:
         if current():

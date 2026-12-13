@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><title>Free placement fixture</title>
+<style>
+  body { min-height: 1400px; }
+  #board { position: absolute; width: 480px; height: 320px; left: 40px; top: 390px; background: #e7eefb; }
+  #card { position: absolute; left: 12%; top: 78%; width: 52px; height: 32px;
+          transform: translate(-50%, -50%); background: white; user-select: none; }
+  #obstacle { position: absolute; left: 55%; top: 55%; transform: translate(-50%, -50%); }
+</style>
+<h2 id="result">Card at start</h2>
+<div id="board" role="button" aria-label="Placement board" data-fp-drop-target data-fp-placement-board>
+  <div id="card" role="button" aria-label="Movable tile" data-fp-drag-source data-fp-placement-card>Tile</div>
+  <button id="obstacle" type="button">Occupied</button>
+</div>
+<script>
+  const board = document.querySelector('#board');
+  const card = document.querySelector('#card');
+  const status = document.querySelector('#result');
+  let held = false;
+  card.addEventListener('pointerdown', () => { held = true; });
+  document.addEventListener('pointerup', (event) => {
+    if (!held) return;
+    held = false;
+    if (document.elementFromPoint(event.clientX, event.clientY) !== board) return;
+    const rect = board.getBoundingClientRect();
+    const x = Math.round((event.clientX - rect.left) / rect.width * 100);
+    const y = Math.round((event.clientY - rect.top) / rect.height * 100);
+    card.style.left = x + '%';
+    card.style.top = y + '%';
+    status.textContent = 'Card at ' + x + ' ' + y;
+  });
+</script>

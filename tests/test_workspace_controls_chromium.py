@@ -127,6 +127,23 @@ async def verify(env, real_exec):
         await act({"type":"drag_to","ref":card,"target_ref":zone,
                    "expect":{"accessible_text_contains":"Card moved to Done"}})
 
+    async def place_card(text):
+        await act({"type":"scroll","coord_space":"viewport_css","x":600,"y":400,"delta_y":170})
+        text = await see()
+        assert re.search(r"\[ROOT_SCROLL: x=0 y=1[0-9][0-9] CSS px\]", text)
+        for x, y in ((85, 15), (30, 65)):
+            card = ref(text, "button", "Movable tile")
+            board = ref(text, "button", "Placement board")
+            await act({"type":"drag_to","ref":card,"target_ref":board,
+                       "drop_x_percent":x,"drop_y_percent":y,
+                       "expect":{"accessible_text_contains":f"Card at {x} {y}"}})
+            text = await see()
+            assert f"Card at {x} {y}" in text
+        await act({"type":"drag_to","ref":ref(text,"button","Movable tile"),"target_ref":ref(text,"button","Placement board"),
+                   "drop_x_percent":55,"drop_y_percent":55,"expect":{"accessible_text_contains":"Card at 55 55"}},
+                  error="DRAG_TARGET_UNSAFE")
+        assert "Card at 30 65" in await see()
+
     async def keyboard_move(text):
         move=ref(text,"button","Move card to Done")
         await act({"type":"activate_button","ref":move,"button_focus":"element",
@@ -140,6 +157,7 @@ async def verify(env, real_exec):
             await on_fixture("checked_keyboard_controls.html","Checked workspace controls",keys)
             await on_fixture("pointer_drag_board.html","Card drag fixture",drag)
             await on_fixture("pointer_drag_board.html","Card drag fixture",keyboard_move)
+            await on_fixture("free_placement_board.html","Free placement fixture",place_card)
         finally:
             assert json.loads(await tool("fp_release_env"))["released"]
     finally:
