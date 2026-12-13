@@ -175,7 +175,8 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "Execute one or a batch of sequential workspace actions on env_id with automatic "
             "micro-settle waiting, popup tab session following, and navigation circuit breaking. "
             "Target elements via Tier 1 ref='@eN', Tier 2 mark=N, or Tier 3 explicit (x, y) with "
-            "required coord_space ('norm_1000' | 'image_px' | 'viewport_css'). Never use this tool "
+            "required coord_space ('norm_1000' | 'image_px' | 'viewport_css'). If action outcome is unknown, "
+            "observe the page before retrying; do not replay the batch. Never use this tool "
             "to interact with human verification challenges. Stop this workflow and notify the user in chat; "
             "only call fp_request_handoff if the user chooses manual control."
         ),

@@ -307,3 +307,30 @@ def test_full_checkpoint_match_does_not_override_verification_gate():
     page.send.return_value["nodes"].append({"name": {"value": "Unique confirmation"}})
     result = asyncio.run(checkpoints.check_page(page, {"accessible_text_contains": "Unique confirmation"}, refresh=False))
     assert result.gate_reason == "captcha_challenge"
+
+
+def test_interrupted_action_is_not_replayed_and_mcp_says_to_observe(monkeypatch):
+    import fp_browser_mcp
+
+    # The in-process cluster tests reload the harness package.
+    monkeypatch.setattr(fp_browser_mcp, "HarnessError", harness.const.HarnessError)
+    server = fp_browser_mcp.DualFramingStdioServer()
+    core = server.core
+    page = fixture_page("Ready")
+    core._sessions["env-01"] = page
+    page.close = AsyncMock()
+    core._get_exclusive_session = AsyncMock(return_value=(page, None))
+    key = AsyncMock(side_effect=[None, ConnectionError("input acknowledgement lost")])
+    monkeypatch.setattr(harness.inp, "dispatch_key_chord", key)
+    result = asyncio.run(server._dispatch_tool_call("fp_act", {
+        "env_id": "env-01", "observe_after": "none",
+        "actions": [{"type":"press","key":k} for k in ("Tab","Enter","Escape")],
+    }))
+    assert result["isError"]
+    payload = json.loads(result["content"][0]["text"])
+    assert payload["error_code"] == "ACTION_OUTCOME_UNKNOWN", payload
+    assert payload["details"]["action_index"] == 1
+    assert payload["details"]["next_action"] == "observe_before_retry"
+    assert [call.args[1] for call in key.await_args_list] == ["Tab", "Enter"]
+    assert "env-01" not in core._sessions
+    page.close.assert_awaited_once()

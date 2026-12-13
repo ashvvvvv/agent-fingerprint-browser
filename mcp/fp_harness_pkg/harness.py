@@ -579,6 +579,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             obs_mode = "compact"
 
         step_results: list[dict[str, Any]] = []
+        active_step: int | None = None
         stopped_at_step: int | None = None
         stopped_reason: str | None = None
 
@@ -636,6 +637,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     if getattr(cdp, "open_dialogs", None) and kind != "dismiss_dialog":
                         stopped_at_step, stopped_reason = idx, "js_dialog_opened"
                         break
+                    active_step = idx
                     step_start = clock() if include_timing else 0
                     pre_tid = cdp.active_target_id
                     pre_url = self._url_without_hash(cdp.active_url)
@@ -862,6 +864,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                                 stopped_reason += f" ({check.gate_reason})"
                             break
 
+                active_step = None
                 executed_steps = sum(step.get("status") != "blocked_by_compliance_gate" for step in step_results)
                 summary_obj: dict[str, Any] = {
                     "executed_steps": executed_steps,
@@ -928,4 +931,13 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                 broken = self._sessions.pop(clean_eid, None)
                 if broken is not None:
                     await broken.close()
+                if active_step is not None and (kinds[active_step] not in ("wait", "wait_until") or step_results):
+                    raise const.HarnessError(
+                        "The browser connection was interrupted during a batch. Some effects may already be visible. "
+                        "Observe the page to verify the result before deciding what to do; do not replay this batch.",
+                        "ACTION_OUTCOME_UNKNOWN", 503,
+                        {"action_index": active_step,
+                         "steps_before_interruption": active_step,
+                         "next_action": "observe_before_retry"},
+                    ) from None
                 raise
