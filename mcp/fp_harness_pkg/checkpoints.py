@@ -81,6 +81,22 @@ def collect_checkpoints(actions: list[dict[str, Any]]) -> dict[int, dict[str, st
     return result
 
 
+def _contains_ax_name(snapshot: dict, expected: str) -> bool:
+    """Check all exposed AX names, not the truncated observation summary."""
+    needle = expected.casefold()
+    nodes = snapshot.get("nodes")
+    if not isinstance(nodes, list):
+        return False
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("ignored"):
+            continue
+        name = node.get("name")
+        value = name.get("value") if isinstance(name, dict) else None
+        if isinstance(value, str) and needle in value.casefold():
+            return True
+    return False
+
+
 async def check_page(cdp, spec: dict[str, str], *, refresh: bool) -> CheckpointResult:
     def identity():
         return (cdp.active_session_id, cdp.active_target_id, cdp.active_loader_id, cdp.active_url)
@@ -130,9 +146,7 @@ async def check_page(cdp, spec: dict[str, str], *, refresh: bool) -> CheckpointR
         missing.append("origin")
     if "title_contains" in spec and spec["title_contains"].casefold() not in cdp.active_title.casefold():
         missing.append("title_contains")
-    if "accessible_text_contains" in spec and not any(
-        spec["accessible_text_contains"].casefold() in label.casefold() for label in labels
-    ):
+    if "accessible_text_contains" in spec and not _contains_ax_name(snapshot, spec["accessible_text_contains"]):
         missing.append("accessible_text_contains")
     return CheckpointResult("checkpoint_mismatch" if missing else None, unmatched=tuple(missing))
 

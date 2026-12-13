@@ -279,3 +279,31 @@ def test_async_checkpoint_never_waits_through_a_live_verification_gate(monkeypat
     assert result.code == "compliance_gate_blocked"
     assert page.last_compliance_gate == "handoff_required"
     assert page.send.await_count == 2
+
+
+def test_checkpoint_can_find_an_exposed_name_after_the_summary_limit():
+    page = fixture_page("Ready")
+    page.send.return_value = {"nodes": [
+        *({"name": {"value": f"Unrelated item {i}"}} for i in range(220)),
+        {"name": {"value": "A" * 130 + " Unique confirmation"}},
+    ]}
+    result = asyncio.run(checkpoints.check_page(page, {"accessible_text_contains": "UNIQUE confirmation"}, refresh=False))
+    assert not result.code
+    page.send.assert_awaited_once()
+
+
+def test_checkpoint_still_ignores_hidden_nodes_and_values():
+    page = fixture_page("Ready")
+    page.send.return_value = {"nodes": [
+        {"ignored": True, "name": {"value": "Unique confirmation"}},
+        {"name": {"value": "Field"}, "value": {"value": "Unique confirmation"}},
+    ]}
+    result = asyncio.run(checkpoints.check_page(page, {"accessible_text_contains": "Unique confirmation"}, refresh=False))
+    assert result.code == "checkpoint_mismatch"
+
+
+def test_full_checkpoint_match_does_not_override_verification_gate():
+    page = fixture_page("Verify you are human")
+    page.send.return_value["nodes"].append({"name": {"value": "Unique confirmation"}})
+    result = asyncio.run(checkpoints.check_page(page, {"accessible_text_contains": "Unique confirmation"}, refresh=False))
+    assert result.gate_reason == "captcha_challenge"
