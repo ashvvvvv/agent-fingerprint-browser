@@ -1,13 +1,13 @@
 import asyncio
 from pathlib import Path
 import sys
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp"))
 from fp_harness_pkg import constants, harness, observation
+from test_checked_batches import fixture_page
 
 
 def ax_node(backend, role, *, focused=True):
@@ -40,13 +40,7 @@ def test_focus_resolves_only_to_unambiguous_published_ref(nodes, refs, expected)
 ])
 def test_compact_focus_header_reuses_existing_observation_reads(monkeypatch, changes_document, gate, expected):
     core = harness.BrowserHarnessCore()
-    cdp = SimpleNamespace(
-        active_session_id="session", active_target_id="target", active_loader_id="document",
-        active_url="https://example.test", active_title="Fixture", css_w=100, css_h=100, dpr=1,
-        shot_css_w=100, shot_css_h=100, _prev_url_for_delta="", _prev_signatures=set(),
-        open_dialogs=[], auto_followed_from=None,
-        refresh_tab_list=AsyncMock(return_value=([], 1)),
-    )
+    cdp = fixture_page("Fixture")
 
     async def send(method, *args, **kwargs):
         if method == "Page.getLayoutMetrics":
@@ -73,15 +67,23 @@ def test_compact_focus_header_reuses_existing_observation_reads(monkeypatch, cha
     monkeypatch.setattr(observation, "cull_occluded_refs", cull)
     monkeypatch.setattr(observation, "detect_passive_compliance_gate", lambda *a: (gate, ""))
     lease = constants.LeaseRecord("env-01", "exclusive", "lease", "tester", 90, "", "", 0)
-    text, image, meta = asyncio.run(core._capture_once_on_session(
+    capture = core._capture_once_on_session(
         cdp, lease=lease, env_meta=None, mode="compact", full_ax=False, max_elements=10,
-    ))
+    )
+    if changes_document:
+        cdp.ref_table = {1: ref()}
+        with pytest.raises(constants.HarnessError) as exc:
+            asyncio.run(capture)
+        assert exc.value.error_code == "OBSERVATION_PAGE_CHANGED"
+        assert cdp.ref_table == {}
+        return
+    text, image, meta = asyncio.run(capture)
     if gate == "clear":
         assert f"[KEYBOARD_FOCUS: {expected or 'unavailable'}]" in text
     else:
         assert "KEYBOARD_FOCUS" not in text
     assert meta["keyboard_focus_ref"] == expected
-    if changes_document or gate != "clear":
+    if gate != "clear":
         assert meta["root_scroll_css"] is None
         assert "[ROOT_SCROLL: x=" not in text
     else:

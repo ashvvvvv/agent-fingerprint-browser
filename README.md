@@ -284,15 +284,44 @@ python -m venv $HOME\.fp-browser-venv
 
 如果动作批次中途断线并返回 `ACTION_OUTCOME_UNKNOWN`，当下那一步可能已经生效。先用 `fp_observe` 看实际结果，不要重跑整批。工具会标明断开时的步骤索引（从 0 开始），并且不会替你重发操作。
 
-如果已有下一步需要的引用或坐标，可在一个 `fp_act` 批次里填写、点击和核对结果。给动作加 `expect` 可断言执行后页面的 `origin`（精确匹配）、`title_contains` 或 `accessible_text_contains`。默认只检查一次。异步保存等场景，可加 `expect_timeout_ms`（0–8000），在同一页面等结果出现，只重查页面，不重做动作。超时、来源不符、出现对话框或检查时页面切换会停止后续步骤；已完成的动作不回滚也不自动重放。检查只读取当前页面的无障碍信息，不注入脚本。末步检查并行读取标签页状态和无障碍树；若目标、文档或网址变了，不混用两次读取的数据。对普通文本框，`text_mode: "insert"` 可以一次插入可打印文本；依赖逐键事件或快捷键的控件继续使用默认行为。普通文本框已有新鲜的 `ref` 时，可同时传 `focus_mode: "element"`：客户端直接聚焦，并确认该元素确实获得焦点后才输入，不会补做一次鼠标点击。只支持顶层页面可编辑的文本框；焦点被页面抢走时停止，不把内容写进别的字段。需要先点开或依赖鼠标事件的控件继续用默认 `pointer`。
+已有下一步所需的引用或坐标时，可以在一个 `fp_act` 批次里填写、点击并核对结果。给动作加 `expect`，通过后才会继续。`origin` 精确匹配 HTTP(S) 来源，`title_contains` 检查标题子串。页面提示可选用下列一种匹配方式。
 
-常用鼠标动作：在点击上加 `"modifiers":["Shift"]`（也支持 `Alt`、`Control`、`Meta`）；`middle_click` 触发中键；`triple_click` 可在可选文本上使用 Chromium 的三击选择。滚轮可传 `delta_x` 或 `delta_y` 按 CSS 像素指定方向与距离，另一轴默认 0；实际滚动仍由页面决定。浏览器外的系统对话框和桌面不在网页动作范围内。见[鼠标操作覆盖表](docs/mouse-coverage.md)。
+- `accessible_text_equals` 对单个可访问名称去除首尾空白后完整匹配，区分大小写。状态和计数建议用它，避免「未保存」命中「保存」。
+- `accessible_text_contains` 保留忽略大小写的子串匹配。两种文字条件不能同时使用。
+- 可另外指定 `fail_if_accessible_text_equals`，必须搭配正向文字条件。若同一轮读取同时出现成功和失败提示，按失败处理，立即停止并返回 `checkpoint_failed`。
+
+例如，在[离线验收页](tests/fixtures/workflow_acceptance.html)填写测试名称后，使用当前观察给出的保存按钮引用替换 `@e2`。
+
+```json
+{
+  "type": "click", "ref": "@e2", "expect_timeout_ms": 3000,
+  "expect": {"accessible_text_equals": "已保存 1 次", "fail_if_accessible_text_equals": "保存失败"}
+}
+```
+
+普通动作默认只检查一次。`expect_timeout_ms`（0–8000）让客户端等待异步结果，只重新读取页面。`include_timing: true` 会在步骤的 `checkpoint.reads` 记录读取次数。检查读取标签页和无障碍信息，不注入脚本。超时、来源不符、对话框或检查期间切页都会中断后续步骤。检查成功只说明页面出现了匹配的名称，请选用能区分本次操作和历史结果的提示。
+
+`OBSERVATION_PAGE_CHANGED` 表示观察时文档发生变化，请重新 `fp_observe` 获取引用。`POST_ACTION_OBSERVATION_FAILED` 表示执行后读取回执失败，先看 `details.executed_steps`、`verified_steps`（从 0 开始的已通过检查的步骤索引）和 `observation_error`，再观察当前页面。不要重放整批动作。观察重试不会刷新页面。
+
+对普通文本框，`text_mode: "insert"` 可以一次插入可打印文本；依赖逐键事件或快捷键的控件继续使用默认行为。普通文本框已有新鲜的 `ref` 时，可同时传 `focus_mode: "element"`：客户端直接聚焦，并确认该元素确实获得焦点后才输入，不会补做一次鼠标点击。只支持顶层页面可编辑的文本框；焦点被页面抢走时停止，不把内容写进别的字段。需要先点开或依赖鼠标事件的控件继续用默认 `pointer`。
+
+常用鼠标动作：在点击上加 `"modifiers":["Shift"]`（也支持 `Alt`、`Control`、`Meta`）；`middle_click` 触发中键；`triple_click` 可在可选文本上使用 Chromium 的三击选择。滚轮可传 `delta_x` 或 `delta_y` 按 CSS 像素指定方向与距离，另一轴默认 0；默认每次发送一个 wheel 事件。`wheel_steps` 仅用于 `scroll`，接受整数 `1–3`、默认 `1`，把同一总增量拆成多个事件以兼容需要连续滚轮事件的页面，不会重复完整距离。对最新观察中有引用的局部滚动区域传 `ref`；可识别时元素状态会显示 `[scroll-y=当前/最大]`（CSS px），未显示不代表它一定不可滚动；`ROOT_SCROLL` 只表示顶层文档。浏览器外的系统对话框和桌面不在网页动作范围内。见[鼠标操作覆盖表](docs/mouse-coverage.md)。
+
+`[PAGE_STATUS]` 仅回显无障碍树识别到的状态、警报或 live region 文本（最多 5 条、每条 160 字符；仅在无合规拦截和对话框时显示）；它不是页面正文摘要。`fp_observe` 的 `full_ax: true` 最多附加 40 个去重的可访问名称，可能包括屏幕外文字，也不代表完整 DOM。`fp_act` 只有在 `observe_after` 为 `compact`、`som` 或 `raw` 时才返回这份摘要；默认 `receipt` 和 `none` 不返回。
 
 普通 HTML 横向范围滑块可用 `drag_slider`，例如 `{"type":"drag_slider","ref":"@e4","from_percent":20,"to_percent":75}`。百分比是滑轨从左到右的位置，不是精确值；需要核对实际结果时回读页面或加 `expect`。要求滑块完整可见、能通过命中检查；不做任意坐标拖拽、跨控件拖放或验证码操作。
 
 卡片可以用 `drag_to` 从一个可见元素拖到另一个，例如
 `{"type":"drag_to","ref":"@e4","target_ref":"@e9","expect":{"accessible_text_contains":"已移入完成列"}}`。
 应用在可被无障碍观察找到的拖动源和落点上分别声明 `data-fp-drag-source`、`data-fp-drop-target`。两端必须属于同一顶层页面，且中心可命中。该动作发送指针事件，适用于由 pointer/mouse 事件驱动的应用内拖放；不合成 HTML5 DataTransfer，不支持桌面文件、跨窗口或未声明的目标。请让页面在落点接受时更新可访问状态，供 `expect` 核对；失败不会自动重放。 可以打开[卡片拖放测试页](tests/fixtures/pointer_drag_board.html)试用。如果不方便拖动，示例也提供等效的「Move card to Done」按钮，可用键盘操作并核对同一个结果。
+
+`drag_to` 还可在同一 `sort-group` 中重排普通有序或无序列表项：两端须是最新观察得到的、具名且启用的同组 `li` 引用，列表项需由页面声明可抓取（`cursor: grab`），并用文字 `expect` 核对新的顺序。例如将「水泵房」移到「空调机房」前，可用两项各自的最新 `@eN` 替换下面的引用：
+
+```json
+{"type":"drag_to","ref":"@e4","target_ref":"@e9","expect":{"accessible_text_equals":"水泵房 → 空调机房 → 配电室"}}
+```
+
+这不是任意列表或坐标拖动；不支持跨组、原生 `draggable`/HTML5 `DataTransfer`、跨框架、跨窗口或桌面拖放。此路径与上面要求 `data-fp-drag-source` / `data-fp-drop-target` 的标记控件拖放分开。
 
 网关地址读取优先级：`FP_BROWSER_CDP_URL` -> `BROWSER_CDP_URL` -> `~/.hermes/config.yaml` 里的 `browser.cdp_url`。配套的助手操作说明在 [`skills/remote-shared-browser/SKILL.md`](skills/remote-shared-browser/SKILL.md)，复制到对应客户端的技能目录即可。
 
@@ -303,7 +332,7 @@ MCP 客户端默认直连网关。如果运行 MCP 的主机要通过系统代�
 可在空白测试工作区用 `python scripts/bench_mcp_clicks.py --env-id <测试工作区> --samples 30` 做端到端基准。脚本走真正的 MCP 入口，自建离线按钮页，核对最终点击次数，测完关闭测试页并释放租约。输出中位数、P95 和分段耗时。加 `--mode compact` 测带元素引用的观察模式；元资料与浏览器的只读快照会并行读取，轻量回执仍不请求这份额外资料。加 `--checkpoint` 逐次核对按钮计数；同时加 `--mode none` 则不抓额外回执，以便单独比较检查点耗时。测试不包含模型推理时间。
 
 
-**浏览器宿主机运行 MCP（可选）**：如果 MCP 客户端也能在浏览器宿主机启动 stdio 进程，让它执行下面的入口。它只连接现有的回环网关（默认 `127.0.0.1:9224`），不开放新端口、不绕过令牌或租约，也不改浏览器访问外网的路径。请通过进程环境提供现有网关的 `CDP_TOKEN`，不要把值写进命令或日志。
+**浏览器宿主机运行 MCP（可选）**：如果 MCP 客户端也能在浏览器宿主机启动 stdio 进程，让它执行下面的入口。Windows 启动器会把标准输入、输出、错误流和退出码传给调用方，Linux 和 macOS 继续使用进程替换。它只连接现有的回环网关（默认 `127.0.0.1:9224`），不开放新端口、不绕过令牌或租约，也不改浏览器访问外网的路径。请通过进程环境提供现有网关的 `CDP_TOKEN`，不要把值写进命令或日志。
 
 ```bash
 python scripts/mcp_local.py --gateway-port 9224
@@ -430,9 +459,14 @@ Windows 下将 `command` 替换为 `C:\\Users\\your-user\\.fp-browser-venv\\Scri
 
 ## 运行测试
 
+在仓库根目录使用 Python 3.12，无需设置 `PYTHONPATH`。Windows 和 Linux 使用相同的命令。
+
 ```bash
-pytest tests -v
+python -m pip install -r mcp/requirements.txt "pytest>=7"
+python -m pytest -q -rs
 ```
+
+默认跳过依赖实机的测试。设置 `FP_TEST_CHROME` 为 Edge 或 Chromium 可执行文件路径即可运行实机用例。详见[离线协同验收和性能复测](docs/keyboard-workflow-candidate.md)。
 
 测试覆盖登录鉴权与 CSRF/XSS 防护、内部令牌隔离、代理热切换与回滚、Apostate 155 与 Adryfish 150 双内核适配、语言/字体/DPR/窗口尺寸配置、noVNC SSO 状态机、模块化无环依赖护栏以及多连接并发租约锁等完整回归用例。
 

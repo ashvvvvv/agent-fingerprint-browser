@@ -77,10 +77,10 @@ def test_mcp_action_defaults_to_receipt_but_explicit_snapshot_survives():
     args = {"env_id": "env-01", "actions": [{"type": "wait", "ms": 100}]}
     result = asyncio.run(server._dispatch_tool_call("fp_act", args))
     assert not result["isError"]
-    server.core.act.assert_awaited_once_with("env-01", args["actions"], observe_after="receipt", include_timing=False)
+    server.core.act.assert_awaited_once_with("env-01", args["actions"], observe_after="receipt", include_timing=False, full_ax=False)
     server.core.act.reset_mock()
-    asyncio.run(server._dispatch_tool_call("fp_act", {**args, "observe_after": "compact", "include_timing": True}))
-    server.core.act.assert_awaited_once_with("env-01", args["actions"], observe_after="compact", include_timing=True)
+    asyncio.run(server._dispatch_tool_call("fp_act", {**args, "observe_after": "compact", "include_timing": True, "full_ax": True}))
+    server.core.act.assert_awaited_once_with("env-01", args["actions"], observe_after="compact", include_timing=True, full_ax=True)
 
 
 def test_detected_gate_requests_chat_not_takeover(monkeypatch):

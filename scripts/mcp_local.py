@@ -6,9 +6,21 @@ import argparse
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _launch(command: list[str], env: dict[str, str]) -> None:
+    if os.name == "nt":
+        # Windows execve can crash. Pass the client's pipes directly to the child.
+        status = subprocess.run(
+            command, env=env, stdin=sys.stdin, stdout=sys.stdout, stderr=sys.stderr,
+        ).returncode
+        # SystemExit needs a signed C int, including for Windows exception codes.
+        raise SystemExit(status if status < 0x80000000 else status - 0x100000000)
+    os.execve(command[0], command, env)
 
 
 def main() -> None:
@@ -37,7 +49,7 @@ def main() -> None:
             argv.append("--checkpoint")
     else:
         argv = [str(ROOT / "mcp/fp_browser_mcp.py")]
-    os.execve(sys.executable, [sys.executable, *argv], env)
+    _launch([sys.executable, *argv], env)
 
 
 if __name__ == "__main__":

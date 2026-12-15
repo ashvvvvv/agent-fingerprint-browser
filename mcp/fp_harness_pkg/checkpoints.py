@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlsplit
 
 from . import constants as const
 from . import observation as obs
 
-_FIELDS = frozenset({"origin", "title_contains", "accessible_text_contains"})
+_TEXT_FIELDS = ("accessible_text_contains", "accessible_text_equals")
+_FAILURE = "fail_if_accessible_text_equals"
+_FIELDS = frozenset({"origin", "title_contains", *_TEXT_FIELDS, _FAILURE})
 
 
 @dataclass(frozen=True)
@@ -17,6 +19,12 @@ class CheckpointResult:
     code: str | None = None
     gate_reason: str | None = None
     unmatched: tuple[str, ...] = ()
+    reads: int = 1
+
+
+def text_condition(spec: dict[str, str]) -> dict[str, str]:
+    """Use the same positive text match for keyboard preflight and readback."""
+    return {key: spec[key].strip() for key in _TEXT_FIELDS if key in spec}
 
 
 def _origin(url: str, *, origin_only: bool = False) -> tuple[str, str, int] | None:
@@ -30,6 +38,25 @@ def _origin(url: str, *, origin_only: bool = False) -> tuple[str, str, int] | No
         return p.scheme, p.hostname.lower(), port if port is not None else (443 if p.scheme == "https" else 80)
     except ValueError:
         return None
+
+
+def _valid_expectation(spec: Any) -> bool:
+    if not isinstance(spec, dict) or not spec or spec.keys() - _FIELDS:
+        return False
+    if any(not isinstance(v, str) or not v.strip() or len(v) > 240 for v in spec.values()):
+        return False
+    if "origin" in spec and _origin(spec["origin"].strip(), origin_only=True) is None:
+        return False
+    positive = text_condition(spec)
+    if len(positive) > 1:
+        return False
+    if _FAILURE not in spec:
+        return True
+    # A stable origin/title alone would pass before an async result appeared.
+    failure = spec[_FAILURE].strip()
+    if "accessible_text_equals" in positive:
+        return failure != positive["accessible_text_equals"]
+    return "accessible_text_contains" in positive and failure.casefold() != positive["accessible_text_contains"].casefold()
 
 
 def collect_checkpoints(actions: list[dict[str, Any]]) -> dict[int, dict[str, str]]:
@@ -70,31 +97,41 @@ def collect_checkpoints(actions: list[dict[str, Any]]) -> dict[int, dict[str, st
         if "expect" not in step:
             continue
         spec = step["expect"]
-        if not isinstance(spec, dict) or not spec or set(spec) - _FIELDS or any(
-            not isinstance(v, str) or not v.strip() or len(v) > 240 for v in spec.values()
-        ) or ("origin" in spec and _origin(spec["origin"], origin_only=True) is None):
+        if not _valid_expectation(spec):
             raise const.HarnessError(
-                f"Invalid checkpoint at action {i + 1}; use origin, title_contains or accessible_text_contains.",
+                f"Invalid checkpoint at action {i + 1}. Use origin, title_contains and/or one of "
+                "accessible_text_contains or accessible_text_equals. A failure label needs a distinct positive text condition.",
                 "BAD_REQUEST", 400,
             )
         result[i] = {key: val.strip() for key, val in spec.items()}
     return result
 
 
-def _contains_ax_name(snapshot: dict, expected: str) -> bool:
-    """Check all exposed AX names, not the truncated observation summary."""
-    needle = expected.casefold()
+def _inspect_labels(snapshot: dict, spec: dict[str, str]) -> tuple[list[str], bool, bool]:
+    """Scan names once. Match beyond the summary without building a DOM index per poll."""
+    contains = spec.get("accessible_text_contains", "").casefold()
+    exact = spec.get("accessible_text_equals")
+    failure = spec.get(_FAILURE)
+    matched = not contains and exact is None
+    failed = False
+    labels = []
     nodes = snapshot.get("nodes")
-    if not isinstance(nodes, list):
-        return False
-    for node in nodes:
+    for node in nodes if isinstance(nodes, list) else ():
         if not isinstance(node, dict) or node.get("ignored"):
             continue
         name = node.get("name")
         value = name.get("value") if isinstance(name, dict) else None
-        if isinstance(value, str) and needle in value.casefold():
-            return True
-    return False
+        if not isinstance(value, str) or not (value := value.strip()):
+            continue
+        if len(labels) < 160:
+            labels.append(value[:120])
+        if value == failure:
+            failed = True
+        if not matched:
+            matched = value == exact if exact is not None else contains in value.casefold()
+        if len(labels) == 160 and (failed or (matched and failure is None)):
+            break
+    return labels, matched, failed
 
 
 async def check_page(cdp, spec: dict[str, str], *, refresh: bool) -> CheckpointResult:
@@ -131,7 +168,7 @@ async def check_page(cdp, spec: dict[str, str], *, refresh: bool) -> CheckpointR
         return CheckpointResult("js_dialog_opened")
     if initial != identity() or target not in cdp.known_pages:
         return CheckpointResult("checkpoint_page_changed")
-    _, labels = obs._parse_ax_map(snapshot)
+    labels, matched, failed = _inspect_labels(snapshot, spec)
     gate, reason = obs.detect_passive_compliance_gate(url, cdp.active_title, labels, [])
     if gate == "handoff_required":
         # Preserve the same local gate signal as a normal observation, even
@@ -146,10 +183,11 @@ async def check_page(cdp, spec: dict[str, str], *, refresh: bool) -> CheckpointR
         missing.append("origin")
     if "title_contains" in spec and spec["title_contains"].casefold() not in cdp.active_title.casefold():
         missing.append("title_contains")
-    if "accessible_text_contains" in spec and not _contains_ax_name(snapshot, spec["accessible_text_contains"]):
-        missing.append("accessible_text_contains")
+    if failed and "origin" not in missing:
+        return CheckpointResult("checkpoint_failed", unmatched=tuple(missing))
+    if not matched:
+        missing.extend(key for key in _TEXT_FIELDS if key in spec)
     return CheckpointResult("checkpoint_mismatch" if missing else None, unmatched=tuple(missing))
-
 
 
 async def wait_for_page(cdp, spec: dict[str, str], *, refresh: bool, timeout_ms: int = 0) -> CheckpointResult:
@@ -164,20 +202,23 @@ async def wait_for_page(cdp, spec: dict[str, str], *, refresh: bool, timeout_ms:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_ms / 1000
     unmatched: tuple[str, ...] = ()
+    reads = 0
     while (remaining := deadline - loop.time()) > 0:
         if cdp.open_dialogs:
-            return CheckpointResult("js_dialog_opened")
+            return CheckpointResult("js_dialog_opened", reads=reads)
         if initial != identity():
-            return CheckpointResult("checkpoint_page_changed")
+            return CheckpointResult("checkpoint_page_changed", reads=reads)
         try:
+            reads += 1
             result = await asyncio.wait_for(check_page(cdp, spec, refresh=refresh), timeout=remaining)
         except TimeoutError:
             break
         if initial != identity():
-            return CheckpointResult("checkpoint_page_changed")
+            return CheckpointResult("checkpoint_page_changed", reads=reads)
         if result.code != "checkpoint_mismatch" or "origin" in result.unmatched:
-            return result
+            return replace(result, reads=reads)
         unmatched = result.unmatched
         refresh = True  # detect changes between polls, not just during a poll
-        await asyncio.sleep(min(0.18, max(0, deadline - loop.time())))
-    return CheckpointResult("checkpoint_timeout", unmatched=unmatched)
+        # Catch quick saves earlier, then cap the rate for long waits.
+        await asyncio.sleep(min(0.06 * reads, 0.18, max(0, deadline - loop.time())))
+    return CheckpointResult("checkpoint_timeout", unmatched=unmatched, reads=reads)

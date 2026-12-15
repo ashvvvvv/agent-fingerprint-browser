@@ -252,6 +252,12 @@ def validate_mouse_action(kind, step):
         if kind not in MOUSE_CLICKS:
             raise const.HarnessError("Mouse modifiers require a click action.", "BAD_REQUEST", 400)
         mouse_modifiers(step)
+    if "wheel_steps" in step:
+        if kind != "scroll":
+            raise const.HarnessError("wheel_steps is only valid for scroll.", "BAD_REQUEST", 400)
+        wheel_steps = step["wheel_steps"]
+        if type(wheel_steps) is not int or not 1 <= wheel_steps <= 3:
+            raise const.HarnessError("wheel_steps must be an integer in 1..3.", "BAD_REQUEST", 400)
     if kind == "scroll":
         for key in ("delta_x", "delta_y"):
             if key in step and (type(step[key]) is not int or abs(step[key]) > 20000):
@@ -264,15 +270,19 @@ async def dispatch_scroll(cdp, x, y, step):
     exact = "delta_x" in step or "delta_y" in step
     dx = step.get("delta_x", 0) if exact else amount * (int(direction == "right") - int(direction == "left"))
     dy = step.get("delta_y", 0) if exact else amount * (int(direction == "down") - int(direction == "up"))
+    wheel_steps = step.get("wheel_steps", 1)
     last_x = last_y = 0
-    for tick in range(1, 4):
-        next_x, next_y = round(dx * tick / 3), round(dy * tick / 3)
+    for tick in range(1, wheel_steps + 1):
+        if tick == wheel_steps:
+            next_x, next_y = dx, dy
+        else:
+            next_x, next_y = round(dx * tick / wheel_steps), round(dy * tick / wheel_steps)
         if (next_x, next_y) != (last_x, last_y):
             await cdp.send("Input.dispatchMouseEvent", {
                 "type": "mouseWheel", "x": x, "y": y, "pointerType": "mouse",
                 "deltaX": next_x - last_x, "deltaY": next_y - last_y,
             }, session_id=cdp.active_session_id)
-            if tick < 3:
+            if (next_x, next_y) != (dx, dy):
                 await asyncio.sleep(0.025)
         last_x, last_y = next_x, next_y
     return dx, dy

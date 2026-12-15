@@ -11,6 +11,12 @@ from . import cdp_session
 from . import constants as const
 
 
+SNAPSHOT_OPTIONS = {
+    "computedStyles": ["display", "visibility", "opacity", "pointer-events", "cursor", "overflow-x", "overflow-y"],
+    "includeDOMRects": True,
+}
+
+
 async def capture_read_bundle(
     cdp: cdp_session.NativeCDPSession,
     sid: str,
@@ -24,11 +30,7 @@ async def capture_read_bundle(
         cdp.send("Accessibility.getFullAXTree", session_id=sid, timeout=12.0),
         cdp.send(
             "DOMSnapshot.captureSnapshot",
-            {
-                "computedStyles": ["display", "visibility", "opacity", "pointer-events", "cursor"],
-                "includePaintOrder": True,
-                "includeDOMRects": True,
-            },
+            SNAPSHOT_OPTIONS,
             session_id=sid,
             timeout=12.0,
         ),
@@ -46,6 +48,11 @@ async def capture_read_bundle(
 
     if load_profile_meta is not None:
         coros.append(load_profile_meta())
+    return await gather_reads(*coros)
+
+
+async def gather_reads(*coros: Awaitable[Any]) -> list[Any]:
+    """Cancel and drain sibling reads before releasing the workspace lock."""
     tasks = [asyncio.create_task(coro) for coro in coros]
     try:
         results = await asyncio.gather(*tasks)
@@ -115,6 +122,49 @@ def _parse_ax_map(ax_res: dict[str, Any]) -> tuple[dict[int, dict[str, Any]], li
     return by_backend, text_samples
 
 
+def live_messages(ax_res: dict[str, Any]) -> list[str]:
+    """Small readback of page statuses, even beyond the general AX summary limit."""
+    nodes = ax_res.get("nodes") or []
+    by_id = {n["nodeId"]: n for n in nodes if isinstance(n, dict) and n.get("nodeId")}
+    messages = []
+    for root in by_id.values():
+        if root.get("ignored"):
+            continue
+        if ((root.get("role") or {}).get("value") not in ("status", "alert")
+                and not any(p.get("name") == "live" and (p.get("value") or {}).get("value") in ("polite", "assertive")
+                            for p in root.get("properties") or [] if isinstance(p, dict))):
+            continue
+        # Collect static text in document order. Do not copy form values or
+        # an entire page wrapped in an aria-live container into the HUD.
+        parts = []
+        pending = [root]
+        for _ in range(32):
+            if not pending:
+                break
+            n = pending.pop()
+            # Ignored structural nodes can still have exposed descendants.
+            if (n.get("role") or {}).get("value") == "StaticText" and not n.get("ignored"):
+                text = " ".join(str((n.get("name") or {}).get("value") or "").split())
+                if text:
+                    parts.append(text[:160])
+            else:
+                children = n.get("childIds") or []
+                if len(children) + len(pending) > 32:
+                    parts.clear()
+                    break
+                pending.extend(by_id[k] for k in reversed(children) if k in by_id)
+        if parts and not pending:
+            label = " ".join(str((root.get("name") or {}).get("value") or "").split())[:45]
+            text = " ".join(parts)[:160]
+            if label and not text.startswith(label):
+                text = f"{label} {text}"[:160]
+            if text not in messages:
+                messages.append(text)
+                if len(messages) == 5:
+                    break
+    return messages
+
+
 def root_scroll_offset(metrics: dict[str, Any]) -> tuple[int | float, int | float] | None:
     """Read the top-level layout viewport origin in CSS px, or report unknown."""
     layout = metrics.get("cssLayoutViewport")
@@ -141,6 +191,39 @@ def keyboard_focus_ref(
          if r.backend_node_id == focused_nodes[0] and not r.in_subframe),
         None,
     )
+
+
+def _panel_state(layout, row, strings, styles, scale):
+    # Blink reports the current offset and total extent in scrollRects.
+    # clientRects contains the border offset and the visible inner size.
+    axes = [axis for axis in (0, 1) if len(styles) > 5 + axis
+            and _s_get(strings, styles[5 + axis]) in ("auto", "scroll", "overlay")]
+    if not axes:
+        return []
+    scrolls, clients = layout.get("scrollRects"), layout.get("clientRects")
+    if not all(isinstance(rows, list) and row < len(rows) and isinstance(rows[row], list)
+               and len(rows[row]) == 4 for rows in (scrolls, clients)):
+        return []
+    scroll, client = scrolls[row], clients[row]
+    states = []
+    for i in axes:
+        pos, size, visible = scroll[i], scroll[i + 2], client[i + 2]
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in (pos, size, visible)):
+            continue
+        if visible > 0 and size > visible:
+            states.append(f"scroll-{'xy'[i]}={round(pos / scale)}/{round((size - visible) / scale)}")
+    return states
+
+
+def _is_sortable_row(tag, attrs, cursor, parent_tag, parent_cursor):
+    # Restrict unmarked drags to grabbable list rows. If the list container
+    # itself has a grab cursor, the row may only be inheriting it; fail closed.
+    return (tag == "LI" and parent_tag in ("OL", "UL") and cursor == "grab"
+            and parent_cursor is not None and parent_cursor != "grab"
+            and attrs.get("role", "listitem").lower() == "listitem"
+            and attrs.get("aria-disabled", "").lower() != "true"
+            and attrs.get("draggable", "").lower() != "true"
+            and not {"disabled", "inert", "contenteditable", "data-fp-drag-source", "data-fp-drop-target"} & attrs.keys())
 
 
 def _extract_candidates_from_snapshot(
@@ -248,8 +331,19 @@ def _extract_candidates_from_snapshot(
         l_bounds = layout.get("bounds") if isinstance(layout.get("bounds"), list) else []
         l_styles = layout.get("styles") if isinstance(layout.get("styles"), list) else []
         l_texts = layout.get("text") if isinstance(layout.get("text"), list) else []
+        cursor_by_node = {
+            n_idx: _s_get(strings, l_styles[l_i][4]).lower()
+            for l_i, n_idx in enumerate(l_node_indices)
+            if isinstance(n_idx, int) and 0 <= n_idx < len(node_names)
+            and l_i < len(l_styles) and isinstance(l_styles[l_i], list)
+            and len(l_styles[l_i]) > 4
+        }
 
         node_inline_text: dict[int, list[str]] = {}
+        row_text: dict[int, list[str]] = {}
+        # A row outside its scroll container may overlap a sibling panel in
+        # document coordinates. Do not publish it or spend a hit test on it.
+        panel_clips: dict[int, tuple[float, float, float, float]] = {}
         for l_i, n_idx in enumerate(l_node_indices):
             if not isinstance(n_idx, int) or n_idx < 0 or n_idx >= len(node_names):
                 continue
@@ -258,6 +352,18 @@ def _extract_candidates_from_snapshot(
                 p_idx = parent_indices[n_idx]
                 if isinstance(p_idx, int) and p_idx >= 0:
                     node_inline_text.setdefault(p_idx, []).append(t_str)
+                    for _ in range(4):
+                        if not isinstance(p_idx, int) or not 0 <= p_idx < len(node_names):
+                            break
+                        ancestor_tag = _s_get(strings, node_names[p_idx]).upper()
+                        if ancestor_tag in ("BUTTON", "A", "INPUT", "SELECT", "TEXTAREA"):
+                            break
+                        if ancestor_tag == "LI":
+                            parts = row_text.setdefault(p_idx, [])
+                            if len(parts) < 4:
+                                parts.append(t_str[:90])
+                            break
+                        p_idx = parent_indices[p_idx] if p_idx < len(parent_indices) else -1
 
         for l_i, n_idx in enumerate(l_node_indices):
             if not isinstance(n_idx, int) or n_idx < 0 or n_idx >= len(backend_ids):
@@ -284,10 +390,16 @@ def _extract_candidates_from_snapshot(
             except ValueError:
                 pass
 
-            ix1 = max(clip_x1, vx)
-            iy1 = max(clip_y1, vy)
-            ix2 = min(clip_x2, vx + bw)
-            iy2 = min(clip_y2, vy + bh)
+            parent = parent_indices[n_idx] if n_idx < len(parent_indices) else -1
+            limits = panel_clips.get(parent)
+            if limits:
+                panel_clips[n_idx] = limits
+            x1, y1, x2, y2 = limits or (clip_x1, clip_y1, clip_x2, clip_y2)
+            ix1, iy1 = max(x1, vx), max(y1, vy)
+            ix2, iy2 = min(x2, vx + bw), min(y2, vy + bh)
+            hints = _panel_state(layout, l_i, strings, styles_row, snap_scale)
+            if hints and n_idx < len(node_names) and _s_get(strings, node_names[n_idx]).upper() not in ("HTML", "BODY", "#DOCUMENT"):
+                panel_clips[n_idx] = (ix1, iy1, ix2, iy2)
             iw = ix2 - ix1
             ih = iy2 - iy1
 
@@ -323,11 +435,27 @@ def _extract_candidates_from_snapshot(
             ax_role = ax["role"] if ax else ""
             dom_role = attr_map.get("role", "").lower()
             eff_role = ax_role if ax_role in const.INTERACTIVE_AX_ROLES else (dom_role if dom_role in const.INTERACTIVE_AX_ROLES else "")
-            if ax_role == "region" and "data-fp-scroll-panel" in attr_map and "tabindex" in attr_map:
-                eff_role = "region"
+            if hints or (ax_role == "region" and "data-fp-scroll-panel" in attr_map and "tabindex" in attr_map):
+                eff_role = eff_role or (ax_role if ax_role in ("group", "radiogroup", "list", "tree", "grid") else "region")
+            if tag == "SUMMARY":
+                eff_role = "button"
+            sortable = False
+            if not doc_idx:
+                for marker, hint in (("data-fp-drag-source", "drag-source"), ("data-fp-drop-target", "drop-target"),
+                                     ("data-fp-scroll-panel", "scroll_panel"), ("data-fp-menu-item", "menu_key")):
+                    if marker in attr_map:
+                        hints.append(hint)
+                if tag == "LI" and n_idx < len(parent_indices):
+                    if isinstance(parent, int) and 0 <= parent < len(node_names):
+                        sortable = _is_sortable_row(
+                            tag, attr_map, cursor, _s_get(strings, node_names[parent]).upper(),
+                            cursor_by_node.get(parent),
+                        )
+                        if sortable:
+                            eff_role = "listitem"
 
             is_interactive = (
-                bool(eff_role)
+                bool(eff_role) or bool(hints)
                 or tag in const.INTERACTIVE_HTML_TAGS
                 or cursor == "pointer"
                 or n_idx in clickable_set
@@ -337,9 +465,10 @@ def _extract_candidates_from_snapshot(
             )
             if not is_interactive:
                 continue
-            if not eff_role and tag in ("DIV", "MAIN", "SECTION", "FORM") and (iw * ih) > (css_w * css_h * 0.65):
+            if not eff_role and not hints and tag in ("DIV", "MAIN", "SECTION", "FORM") and (iw * ih) > (css_w * css_h * 0.65):
                 continue
 
+            eff_role_explicit = bool(eff_role)
             if not eff_role:
                 if tag == "A":
                     eff_role = "link"
@@ -366,6 +495,7 @@ def _extract_candidates_from_snapshot(
                 or attr_map.get("placeholder", "")
                 or attr_map.get("title", "")
                 or attr_map.get("alt", "")
+                or (" ".join(row_text.get(n_idx, ())) if sortable else "")
                 or " ".join(node_inline_text.get(n_idx, ()))
                 or attr_map.get("name", "")
                 or attr_map.get("id", "")
@@ -375,7 +505,18 @@ def _extract_candidates_from_snapshot(
             val = re.sub(r"\s+", " ", val).strip()[:60]
             states = list(ax["states"]) if ax else []
 
+            states.extend(hints)
+            if attr_map.get("aria-current", "false").lower() not in ("", "false"):
+                states.append("current")
+            # A full-width summary is often overlapped in its blank middle.
+            # Probe and activate its disclosure control near the leading edge.
+            center_x = ix1 + (min(14.0, iw / 2) if tag == "SUMMARY" else iw / 2)
             raw_items.append({
+                "sortable": sortable,
+                # A child that merely inherits cursor:pointer is not a new button.
+                "decorative": not eff_role_explicit and not hints and tag not in const.INTERACTIVE_HTML_TAGS
+                              and not {"onclick", "contenteditable", "tabindex"} & attr_map.keys()
+                              and n_idx not in clickable_set,
                 "bnid": bnid,
                 "role": eff_role,
                 "tag": tag,
@@ -383,7 +524,7 @@ def _extract_candidates_from_snapshot(
                 "value": val,
                 "states": states,
                 "bbox": (round(ix1, 1), round(iy1, 1), round(iw, 1), round(ih, 1)),
-                "center": (round(ix1 + iw / 2.0, 1), round(iy1 + ih / 2.0, 1)),
+                "center": (round(center_x, 1), round(iy1 + ih / 2.0, 1)),
                 "frame_offset": (frame_ox, frame_oy),
                 "in_subframe": doc_idx > 0,
             })
@@ -399,14 +540,24 @@ def _extract_candidates_from_snapshot(
 
     filtered: list[dict[str, Any]] = []
     bnid_to_item = {it["bnid"]: it for it in deduped}
+    wrapped_controls = {parent_backend_map.get(it["bnid"]) for it in deduped
+                        if it["tag"] in ("INPUT", "TEXTAREA", "SELECT") and it["name"]}
     for it in deduped:
+        if it["tag"] == "LABEL" and not it["name"] and it["bnid"] in wrapped_controls:
+            continue
         anc = parent_backend_map.get(it["bnid"])
         drop = False
         depth = 0
         while anc and depth < 4:
             if anc in bnid_to_item:
                 p_it = bnid_to_item[anc]
-                if p_it["tag"] in ("BUTTON", "A", "LABEL") and it["tag"] not in ("INPUT", "SELECT", "TEXTAREA"):
+                if it["decorative"] and p_it["role"] in const.INTERACTIVE_AX_ROLES and not p_it["decorative"]:
+                    drop = True
+                    break
+                if p_it["tag"] in ("BUTTON", "A", "LABEL", "SUMMARY") and it["tag"] not in ("INPUT", "SELECT", "TEXTAREA"):
+                    if it["decorative"]:
+                        drop = True
+                        break
                     bx1, by1, bw1, bh1 = it["bbox"]
                     bx2, by2, bw2, bh2 = p_it["bbox"]
                     if abs(bx1 - bx2) < 12 and abs(by1 - by2) < 12 and abs(bw1 - bw2) < 24 and abs(bh1 - bh2) < 24:
@@ -420,6 +571,16 @@ def _extract_candidates_from_snapshot(
             filtered.append(it)
 
     filtered.sort(key=lambda x: (int(round(x["bbox"][1] / 12.0)), x["bbox"][0]))
+
+    sort_groups: dict[int, list] = {}
+    for it in filtered:
+        parent = parent_backend_map.get(it["bnid"])
+        if it["sortable"] and it["name"] and parent and "disabled" not in it["states"]:
+            sort_groups.setdefault(parent, []).append(it)
+    for number, group in enumerate(sort_groups.values(), start=1):
+        if len(group) >= 2:
+            for it in group:
+                it["states"].append(f"sort-group={number}")
 
     refs: list[const.InteractiveRef] = []
     for idx, it in enumerate(filtered, start=1):
@@ -436,6 +597,7 @@ def _extract_candidates_from_snapshot(
                 states=it["states"],
                 frame_offset=it["frame_offset"],
                 in_subframe=it["in_subframe"],
+                sort_parent_id=parent_backend_map.get(it["bnid"]) if it["sortable"] else None,
             )
         )
     return refs, parent_backend_map, total_dom_nodes

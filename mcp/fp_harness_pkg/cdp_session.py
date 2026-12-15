@@ -100,6 +100,22 @@ class NativeCDPSession:
         self.last_ax_texts: list[str] = []
         self._last_compliance_url: str = ""
 
+    def invalidate_page_refs(self) -> None:
+        """A backend node ID and its geometry belong to one document only."""
+        self.ref_table.clear()
+        self._prev_signatures.clear()
+        self._prev_url_for_delta = ""
+        self.pointer_viewport_hint = None
+
+    def _clear_active_document(self) -> None:
+        self.active_url = ""
+        self.active_title = ""
+        self.active_loader_id = ""
+        self.inflight_requests.clear()
+        self.open_dialogs.clear()
+        self.invalidate_page_refs()
+        self.clear_compliance_state()
+
     def clear_compliance_state(self) -> None:
         self.last_compliance_gate = "clear"
         self.last_compliance_reason = ""
@@ -322,8 +338,9 @@ class NativeCDPSession:
                         next_u = url or self.active_url
                         next_u_base = (next_u or "").split("#", 1)[0]
                         self.active_url = next_u
-                        self.active_title = str(tinfo.get("title") or self.active_title)
+                        self.active_title = str(tinfo.get("title", self.active_title) or "")
                         if prev_u_base and next_u_base and next_u_base != prev_u_base:
+                            self.invalidate_page_refs()
                             self.clear_compliance_state()
                     if method == "Target.targetCreated" and is_new and self.active_target_id:
                         opener = str(tinfo.get("openerId") or "")
@@ -344,12 +361,7 @@ class NativeCDPSession:
                 self.active_target_id = ""
                 if not old_sid or old_sid == self.active_session_id:
                     self.active_session_id = ""
-                self.active_url = ""
-                self.active_title = ""
-                self.active_loader_id = ""
-                self.inflight_requests.clear()
-                self.open_dialogs.clear()
-                self.clear_compliance_state()
+                self._clear_active_document()
 
         elif method == "Target.attachedToTarget":
             asid = str(params.get("sessionId") or "")
@@ -369,9 +381,7 @@ class NativeCDPSession:
                 self.active_session_id = ""
                 if not tid or tid == self.active_target_id:
                     self.active_target_id = ""
-                self.inflight_requests.clear()
-                self.open_dialogs.clear()
-                self.clear_compliance_state()
+                self._clear_active_document()
 
         elif sid and sid == self.active_session_id:
             if method == "Network.requestWillBeSent":
@@ -394,6 +404,7 @@ class NativeCDPSession:
                     self.active_url = str(frame.get("url") or self.active_url)
                     self.active_loader_id = str(frame.get("loaderId") or self.active_loader_id)
                     self.last_nav_mono = now
+                    self.invalidate_page_refs()
                     self.clear_compliance_state()
             elif method == "Page.loadEventFired":
                 self.last_load_fired_mono = now
@@ -553,11 +564,13 @@ class NativeCDPSession:
 
         self.active_target_id = target_id
         self.active_session_id = sid
+        self.active_loader_id = ""
         self._target_to_session[target_id] = sid
         self._session_to_target[sid] = target_id
         self.auto_followed_from = auto_followed_from_idx
         self.inflight_requests.clear()
         self.open_dialogs.clear()
+        self.invalidate_page_refs()
         self.clear_compliance_state()
         self.shot_css_w = float(self.css_w)
         self.shot_css_h = float(self.css_h)
@@ -601,32 +614,37 @@ class NativeCDPSession:
             pass
 
     async def refresh_tab_list(self) -> tuple[list[dict[str, Any]], int]:
-        try:
-            res = await self.send("Target.getTargets", timeout=5.0)
-            infos = res.get("targetInfos") if isinstance(res.get("targetInfos"), list) else []
-            fresh_pages: dict[str, dict[str, Any]] = {}
-            ordered: list[dict[str, Any]] = []
-            for t in infos:
-                if not isinstance(t, dict):
-                    continue
-                tid = str(t.get("targetId") or "")
-                ttype = str(t.get("type") or "")
-                url = str(t.get("url") or "")
-                if tid and ttype == "page" and not url.startswith("devtools://"):
-                    fresh_pages[tid] = t
-                    ordered.append(t)
-            self.known_pages = fresh_pages
-            active_idx = 1
-            for idx, p in enumerate(ordered, start=1):
-                if p.get("targetId") == self.active_target_id:
-                    active_idx = idx
-                    self.active_url = str(p.get("url") or self.active_url)
-                    self.active_title = str(p.get("title") or self.active_title)
-                    break
-            return ordered, active_idx
-        except Exception:
-            pages = list(self.known_pages.values())
-            return pages, 1
+        """Never report stale tab metadata as a successful read after a transport error."""
+        res = await self.send("Target.getTargets", timeout=5.0)
+        infos = res.get("targetInfos") if isinstance(res.get("targetInfos"), list) else []
+        fresh_pages: dict[str, dict[str, Any]] = {}
+        ordered: list[dict[str, Any]] = []
+        for t in infos:
+            if not isinstance(t, dict):
+                continue
+            tid = str(t.get("targetId") or "")
+            ttype = str(t.get("type") or "")
+            url = str(t.get("url") or "")
+            if tid and ttype == "page" and not url.startswith("devtools://"):
+                fresh_pages[tid] = t
+                ordered.append(t)
+        self.known_pages = fresh_pages
+        if self.active_target_id and self.active_target_id not in fresh_pages:
+            # A target can disappear before its destruction event reaches us.
+            self.active_target_id = self.active_session_id = ""
+            self._clear_active_document()
+        active_idx = 1
+        for idx, p in enumerate(ordered, start=1):
+            if p.get("targetId") == self.active_target_id:
+                active_idx = idx
+                url = str(p.get("url") or self.active_url)
+                if url.split("#", 1)[0] != self.active_url.split("#", 1)[0]:
+                    self.invalidate_page_refs()
+                    self.clear_compliance_state()
+                self.active_url = url
+                self.active_title = str(p.get("title", self.active_title) or "")
+                break
+        return ordered, active_idx
 
     async def ensure_active_page(self) -> None:
         """Ensure active_target_id and active_session_id refer to a live page target."""

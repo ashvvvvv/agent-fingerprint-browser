@@ -216,8 +216,8 @@ def validate_activate_button(step):
     ref, expect = step.get("ref"), step.get("expect")
     if (set(step) - _BUTTON_FIELDS or not isinstance(ref, str) or not re.fullmatch(r"@e[1-9][0-9]{0,2}", ref)
             or step.get("button_focus", "current") not in ("current", "element")
-            or not isinstance(expect, dict) or "accessible_text_contains" not in expect):
-        raise const.HarnessError("activate_button requires a fresh ref and expect.accessible_text_contains.",
+            or not isinstance(expect, dict) or not ("accessible_text_contains" in expect or "accessible_text_equals" in expect)):
+        raise const.HarnessError("activate_button requires a fresh ref and expect.accessible_text_contains or expect.accessible_text_equals.",
                                  "BAD_REQUEST", 400)
 
 
@@ -254,7 +254,7 @@ async def activate_button(cdp, step):
         return result
 
     current()
-    text_spec = {"accessible_text_contains": step["expect"]["accessible_text_contains"].strip()}
+    text_spec = checkpoints.text_condition(step["expect"])
     params = {"backendNodeId": ref.backend_node_id}
     async def preflight():
         # Resolve the gate/result first so a failed speculative DOM read

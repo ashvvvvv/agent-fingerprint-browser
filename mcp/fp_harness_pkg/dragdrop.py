@@ -1,4 +1,4 @@
-"""Pointer drag between two app-opted-in controls in one document."""
+"""Pointer drag between marked controls or sibling grabbable list items in one document."""
 from __future__ import annotations
 
 import asyncio
@@ -6,7 +6,7 @@ import math
 import random
 import re
 
-from . import checkpoints, constants as const
+from . import checkpoints, constants as const, observation
 
 _FIELDS = {"type", "action", "ref", "target_ref", "expect", "expect_timeout_ms", "drop_x_percent", "drop_y_percent"}
 _REF = re.compile(r"@e[1-9][0-9]{0,2}")
@@ -32,7 +32,7 @@ def validate(step):
 async def drag_to(cdp, step):
     def unsafe():
         return const.HarnessError(
-            "Drag requires two visible, unobstructed, opted-in elements on the same page.",
+            "Use visible drag-source and drop-target refs or two rows from one sort-group. Observe before retrying.",
             "DRAG_TARGET_UNSAFE", 409,
         )
 
@@ -46,13 +46,51 @@ async def drag_to(cdp, step):
     if source is None:
         raise const.StaleRefError(step["ref"])
 
+    target = cdp.ref_table.get(int(step["target_ref"][2:]))
+    if target is None:
+        raise const.StaleRefError(step["target_ref"])
+    sorting = any(state.startswith("sort-group=") for state in source.states + target.states)
+    if sorting:
+        groups = {state for state in source.states if state.startswith("sort-group=")}
+        if (placement or len(groups) != 1 or not groups.intersection(target.states)
+                or not source.sort_parent_id or source.sort_parent_id != target.sort_parent_id
+                or any(r.tag != "LI" or r.in_subframe or not r.name or "disabled" in r.states for r in (source, target))
+                or not checkpoints.text_condition(step["expect"])):
+            raise unsafe()
+
     def current():
         return bool(sid and initial == identity() and not cdp.open_dialogs)
 
     async def send(method, params):
         if not current():
             raise unsafe()
-        return await cdp.send(method, params, session_id=sid, timeout=4.0)
+        response = await cdp.send(method, params, session_id=sid, timeout=4.0)
+        if not current():
+            raise unsafe()
+        return response
+
+    async def check_rows():
+        # Re-read the live parent relationship and computed cursors. Never
+        # authorize a drag solely from the labels of an older observation.
+        snapshot = await send("DOMSnapshot.captureSnapshot", observation.SNAPSHOT_OPTIONS)
+        refs, parents, _ = observation._extract_candidates_from_snapshot(
+            snapshot, {}, css_w=cdp.css_w, css_h=cdp.css_h, page_scroll_x=0, page_scroll_y=0, dpr=cdp.dpr,
+        )
+        eligible = {r.backend_node_id: r for r in refs if not r.in_subframe
+                    and any(state.startswith("sort-group=") for state in r.states)}
+        a, b = source.backend_node_id, target.backend_node_id
+        if (parents.get(a) != source.sort_parent_id or parents.get(a) != parents.get(b)
+                or a not in eligible or b not in eligible
+                or any(r.name and eligible[r.backend_node_id].name != r.name for r in (source, target))):
+            raise unsafe()
+
+    async def viewport():
+        vp = (await send("Page.getLayoutMetrics", {})).get("cssVisualViewport") or {}
+        sx, sy = vp.get("pageX"), vp.get("pageY")
+        if (vp.get("scale", 1) != 1
+                or any(type(v) not in (int, float) or not math.isfinite(v) for v in (sx, sy))):
+            raise unsafe()
+        return sx, sy
 
     async def point(ref_text, marker):
         ref = cdp.ref_table.get(int(ref_text[2:]))
@@ -61,10 +99,16 @@ async def drag_to(cdp, step):
         if ref.in_subframe or ref.frame_offset != (0.0, 0.0) or not ref.backend_node_id:
             raise unsafe()
         params = {"backendNodeId": ref.backend_node_id}
-        node = (await send("DOM.describeNode", {**params, "depth": 2})).get("node") or {}
+        dom, geometry, (sx, sy) = await observation.gather_reads(
+            send("DOM.describeNode", {**params, "depth": 2}), send("DOM.getContentQuads", params), viewport(),
+        )
+        node = dom.get("node") or {}
         attrs = node.get("attributes") or []
         attrs = dict(zip(attrs[::2], attrs[1::2]))
-        if (marker not in attrs or "disabled" in attrs or attrs.get("aria-disabled") == "true"
+        endpoint_ok = node.get("localName") == "li" if sorting else marker in attrs
+        if (not endpoint_ok
+                or node.get("backendNodeId") != ref.backend_node_id
+                or "disabled" in attrs or attrs.get("aria-disabled", "").lower() == "true"
                 or node.get("localName") in {"input", "iframe", "canvas", "object", "embed"}):
             raise unsafe()
         board_target = placement and marker == "data-fp-drop-target"
@@ -78,7 +122,7 @@ async def drag_to(cdp, step):
                     raise unsafe()
             elif "data-fp-placement-card" not in attrs:
                 raise unsafe()
-        quads = (await send("DOM.getContentQuads", params)).get("quads") or []
+        quads = geometry.get("quads") or []
         if len(quads) != 1 or len(quads[0]) != 8 or not all(math.isfinite(v) for v in quads[0]):
             raise unsafe()
         quad = quads[0]
@@ -106,29 +150,33 @@ async def drag_to(cdp, step):
             for child in n.get("children") or []:
                 yield from allowed(child)
 
-        hx, hy = x, y
-        if placement:
-            vp = (await send("Page.getLayoutMetrics", {})).get("cssVisualViewport") or {}
-            sx, sy = vp.get("pageX"), vp.get("pageY")
-            if (vp.get("scale", 1) != 1
-                    or any(type(v) not in (int, float) or not math.isfinite(v) for v in (sx, sy))):
-                raise unsafe()
-            hx, hy = round(x + sx), round(y + sy)
+        hx, hy = round(x + sx), round(y + sy)
         hit = await send("DOM.getNodeForLocation", {"x": hx, "y": hy, "includeUserAgentShadowDOM": False})
         bnid = hit.get("backendNodeId")
         if board_target and bnid != ref.backend_node_id:
             raise unsafe()  # A board placement must land on empty board space.
-        if not bnid or bnid not in set(allowed(node, root=True)):
+        allowed_nodes = set(allowed(node, root=True))
+        if sorting:
+            row_nodes.update(n for n in allowed_nodes if n)
+        if not bnid or bnid not in allowed_nodes:
             raise unsafe()
         return x, y
 
-    gate = await checkpoints.check_page(cdp, {}, refresh=False)
+    async def endpoints():
+        reads = [point(step["ref"], "data-fp-drag-source"), point(step["target_ref"], "data-fp-drop-target")]
+        if sorting:
+            row_nodes.clear()
+            reads.append(check_rows())
+        return (await observation.gather_reads(*reads))[:2]
+
+    # A sort checkpoint must describe an actual change, not a label already on the page.
+    gate = await checkpoints.check_page(cdp, checkpoints.text_condition(step["expect"]) if sorting else {}, refresh=False)
     if gate.gate_reason:
         return gate.gate_reason
-    if gate.code or not current():
+    if gate.code != ("checkpoint_mismatch" if sorting else None) or not current():
         raise unsafe()
-    start = await point(step["ref"], "data-fp-drag-source")
-    end = await point(step["target_ref"], "data-fp-drop-target")
+    row_nodes = set()
+    start, end = await endpoints()
     if math.dist(start, end) < 12:
         raise unsafe()
 
@@ -140,11 +188,17 @@ async def drag_to(cdp, step):
             "pointerType": "mouse", "clickCount": 0 if kind == "mouseMoved" else 1,
         })
 
+    async def check_slot():
+        # A moving preview may cover the destination. Only the original rows
+        # or their non-interactive content may receive this pointer location.
+        sx, sy = await viewport()
+        hit = await send("DOM.getNodeForLocation", {"x": round(end[0] + sx), "y": round(end[1] + sy)})
+        if hit.get("backendNodeId") not in row_nodes:
+            raise unsafe()
+
     await event("mouseMoved", start, False)
     # Hover handlers can change an endpoint. Recheck before pressing.
-    if await point(step["ref"], "data-fp-drag-source") != start:
-        raise unsafe()
-    if placement and await point(step["target_ref"], "data-fp-drop-target") != end:
+    if await endpoints() != [start, end]:
         raise unsafe()
     last = start
     try:
@@ -154,16 +208,24 @@ async def drag_to(cdp, step):
         await event("mouseMoved", middle, True)
         last = middle
         await asyncio.sleep(random.uniform(*_MOVE_PAUSE))
-        if await point(step["target_ref"], "data-fp-drop-target") != end:
+        # In a sortable list the destination itself can slide away as soon
+        # as the pointer crosses it. Verify the original slot, not its new center.
+        if not sorting and await point(step["target_ref"], "data-fp-drop-target") != end:
             raise unsafe()
+        if sorting:
+            await check_slot()
         await event("mouseMoved", end, True)
+        if sorting:
+            await check_slot()
         if placement and await point(step["target_ref"], "data-fp-drop-target") != end:
             raise unsafe()
         last = end
     except BaseException:
         if current():
             try:
-                # The owning app sees a release at the last confirmed point.
+                # Never silently commit a preview at an intermediate list slot.
+                if sorting:
+                    last = start
                 await event("mouseReleased", last, False)
                 cdp.last_mouse_xy = last
             except Exception:

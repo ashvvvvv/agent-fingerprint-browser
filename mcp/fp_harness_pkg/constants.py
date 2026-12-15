@@ -187,6 +187,7 @@ class InteractiveRef:
     is_new: bool = False
     frame_offset: tuple[float, float] = (0.0, 0.0)
     in_subframe: bool = False
+    sort_parent_id: int | None = None
 
     def signature(self) -> tuple[str, str, str]:
         return (self.role, self.tag, self.name[:60])

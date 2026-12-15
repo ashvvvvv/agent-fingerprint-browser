@@ -62,13 +62,35 @@ Combine predictable form or search flows into one `fp_act` call to minimize roun
 If an intermediate step triggers a top-level navigation, opens a new `target="_blank"` tab (automatically followed via CDP `sessionId` without stealing X11 window focus), or triggers a dialog, `fp_act` safely halts remaining steps (`stopped_at_step`) and returns the new page snapshot.
 
 When the next steps already have safe targets, bundle them with an `expect` checkpoint
-(`origin`, `title_contains`, or `accessible_text_contains`) on an action whose result must be verified.
-If a checkpoint fails, inspect the current state; do not retry an already executed step by default.
+on the action whose result must be verified. Use `origin` or `title_contains` to check page identity.
+For status messages or counters, prefer `accessible_text_equals` (case-sensitive, trimmed) over
+`accessible_text_contains` (case-insensitive substring). Choose just one and use a result unique to
+this action. With either positive text check, add `fail_if_accessible_text_equals` for a known
+failure message. A matching failure stops the batch even if success is also visible.
+For asynchronous results, `expect_timeout_ms` up to 8000 repeats reads without resending input.
+If a checkpoint fails, observe the page before deciding how to continue. Never replay a batch
+on `ACTION_OUTCOME_UNKNOWN` or `POST_ACTION_OBSERVATION_FAILED`. Inspect `executed_steps`,
+`verified_steps` (zero-based indices), and the stop reason when available. On
+`OBSERVATION_PAGE_CHANGED`, discard old references and observe again. Observation retries do not reload the page.
 For ordinary text fields, `text_mode: "insert"` avoids per-key traffic; leave the default for
 widgets whose behavior depends on key events. If a freshly observed top-level text field
 does not require a pointer click, use `focus_mode: "element"` with its `ref` and
 `text_mode: "insert"`. If focus cannot be verified, observe again instead of sending
 text to the previously focused element.
+
+### Scrolling, readback, and constrained list sorting
+
+A `scroll` sends one wheel event by default. `wheel_steps` is scroll-only, accepts integers `1..3` (default `1`), and splits the same total delta across events for pages that need multiple wheel events; it does not repeat the full distance. Use a fresh named `ref` to direct the wheel to a local scroll area. When the browser reports a known range, the element state may include `[scroll-y=current/max]` in CSS pixels. `ROOT_SCROLL` is top-level only; a missing local state is not proof that a region cannot scroll.
+
+`[PAGE_STATUS]` is a small readout of accessible `status`, `alert`, or live-region text (up to five messages, 160 characters each, only when no compliance gate or dialog is active), not general page content. `fp_observe(full_ax=true)` adds at most 40 unique accessible names and may include offscreen text; it is not the full DOM. For `fp_act`, the summary is returned only with `observe_after=compact`, `som`, or `raw`; the default `receipt` and `none` do not include it.
+
+`drag_to` also supports a constrained reorder of two named, enabled `li` refs in the same observed `sort-group`: the rows must be in one top-level `ol` or `ul`, use `cursor: grab`, and the action must include a text `expect` describing the new order. For example, replace both refs with fresh observations before use:
+
+```json
+{"type":"drag_to","ref":"@e4","target_ref":"@e9","expect":{"accessible_text_equals":"Water room → Air room → Power room"}}
+```
+
+This is a center-to-center pointer drag for ordinary sortable rows, not arbitrary list or coordinate dragging; native `draggable`/HTML5 `DataTransfer`, cross-group, cross-frame/window, desktop, and unmarked arbitrary targets are unsupported. The existing marked-control path still requires an observable `data-fp-drag-source` and `data-fp-drop-target` on hit-testable endpoints in the same top-level page; those markers and the sortable-list path are not interchangeable.
 
 ---
 

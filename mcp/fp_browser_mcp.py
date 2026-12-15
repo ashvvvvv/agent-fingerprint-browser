@@ -135,7 +135,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "fp_observe",
         "description": (
-            "Capture a read-only workspace snapshot with a compact 5-line status header and "
+            "Capture a read-only workspace snapshot with page status and "
             "interactive element table (@e1, @e2, ...). Use mode='compact' for fast text-only "
             "inspection, mode='som' to attach an out-of-band annotated screenshot with [N] visual "
             "boxes matching @eN, or mode='raw' for an unannotated screenshot. Automatically "
@@ -158,7 +158,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "full_ax": {
                     "type": "boolean",
                     "default": False,
-                    "description": "Include additional visible page text summary from the accessibility tree.",
+                    "description": "Include a bounded accessibility text summary. Text can be offscreen. Use refs to target visible controls.",
                 },
                 "max_elements": {
                     "type": "integer",
@@ -172,10 +172,9 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "fp_act",
         "description": (
-            "Execute one or a batch of sequential workspace actions on env_id with automatic "
-            "micro-settle waiting, popup tab session following, and navigation circuit breaking. "
-            "Target elements via Tier 1 ref='@eN', Tier 2 mark=N, or Tier 3 explicit (x, y) with "
-            "required coord_space ('norm_1000' | 'image_px' | 'viewport_css'). If action outcome is unknown, "
+            "Start with click, fill, press or scroll on fresh @eN refs. Use scroll with the panel ref for scroll-y/x. "
+            "Batch predictable steps, check executed/stopped, and use observe_after=compact for fresh refs after changes. "
+            "For coordinates specify x, y and coord_space. If action outcome is unknown, "
             "observe the page before retrying; do not replay the batch. Never use this tool "
             "to interact with human verification challenges. Stop this workflow and notify the user in chat; "
             "only call fp_request_handoff if the user chooses manual control."
@@ -197,7 +196,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             "type": {
                                 "type": "string",
                                 "enum": list(ACTION_TYPES),
-                                "description": "Action type. activate_button uses Enter once on a verified native non-submit button, with ref and expect.accessible_text_contains. Prefer wait_until with expect instead of a fixed delay.",
+                                "description": "Prefer wait_until with expect to fixed waits. activate_button sends Enter to a native non-submit button with ref and text expect.",
                             },
                             "modifiers": {
                                 "type": "array", "uniqueItems": True,
@@ -206,56 +205,56 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             },
                             "ref": {
                                 "type": "string",
-                                "description": "Tier 1 element reference from fp_observe (e.g. '@e5').",
+                                "description": "Fresh @eN from the latest observation.",
                             },
                             "checked": {
                                 "type": "boolean",
-                                "description": "For set_checked, the intended state of a native checkbox or radio. Selecting a radio uses true. Requires a fresh ref.",
+                                "description": "set_checked: native checkbox state or true for radio.",
                             },
                             "select_move": {
                                 "type": "string", "enum": ["first", "last", "next", "previous"],
-                                "description": "For move_select only: send at most one navigation key to a closed native single-select.",
+                                "description": "move_select: one key on a closed native single-select.",
                             },
                             "expected_label": {
                                 "type": "string", "minLength": 1, "maxLength": 160,
-                                "description": "For move_select: exact displayed option label expected after the key. If already selected, no key is sent; if not confirmed, do not replay.",
+                                "description": "move_select: exact target label. No-op if selected. On mismatch observe first.",
                             },
                             "target_ref": {
                                 "type": "string",
-                                "description": "For drag_to: fresh destination @eN in an app-owned drop zone. Requires source ref and an expect checkpoint.",
+                                "description": "drag_to: pair drag-source with drop-target or two items in one sort-group. Requires fresh ref, target_ref and expect for the new result. Otherwise use the page's move controls.",
                             },
                             "drop_x_percent": {
                                 "type": "number", "minimum": 1, "maximum": 99,
-                                "description": "Optional drag_to placement inside an app-owned marked board; together with drop_y_percent.",
+                                "description": "Marked board placement only. Requires drop_y_percent.",
                             },
                             "drop_y_percent": {
                                 "type": "number", "minimum": 1, "maximum": 99,
-                                "description": "Optional drag_to placement inside an app-owned marked board; together with drop_x_percent.",
+                                "description": "Marked board placement only. Requires drop_x_percent.",
                             },
                             "mark": {
                                 "type": "integer",
-                                "description": "Tier 2 integer visual tag number matching [N] in a mode='som' screenshot.",
+                                "description": "Visual mark [N] from som.",
                             },
                             "x": {
                                 "type": "number",
-                                "description": "Tier 3 horizontal coordinate from left edge (requires y and coord_space).",
+                                "description": "Horizontal position from left.",
                             },
                             "y": {
                                 "type": "number",
-                                "description": "Tier 3 vertical coordinate from top edge (requires x and coord_space).",
+                                "description": "Vertical position from top.",
                             },
                             "coord_space": {
                                 "type": "string",
                                 "enum": ["norm_1000", "image_px", "viewport_css"],
-                                "description": "Required coordinate space whenever x and y are used ('norm_1000' for 0..1000 normalized, 'image_px' for screenshot pixels, 'viewport_css' for CSS viewport pixels).",
+                                "description": "Required with x/y. Normalized 0..1000, screenshot pixels or viewport CSS pixels.",
                             },
                             "from_percent": {
                                 "type": "number", "minimum": 0, "maximum": 100,
-                                "description": "For drag_slider only: starting point along a visible horizontal native HTML range input, from left to right. Requires a fresh ref.",
+                                "description": "drag_slider start on a horizontal native range ref, left to right.",
                             },
                             "to_percent": {
                                 "type": "number", "minimum": 0, "maximum": 100,
-                                "description": "For drag_slider only: ending point on the same native range input. Track position, not an exact value. Not for CAPTCHA, canvas widgets, or arbitrary pointers.",
+                                "description": "drag_slider end position on the same range. Never use on verification controls.",
                             },
                             "text": {
                                 "type": "string",
@@ -264,23 +263,23 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             "control_move": {
                                 "type": "string",
                                 "enum": ["up", "down", "start", "end", "next", "previous", "first", "last", "close", "activate"],
-                                "description": "scroll_panel: up/down/start/end. menu_key: next/previous/first/last/close/activate. Requires an already focused app-marked control and expect.accessible_text_contains.",
+                                "description": "Focused marked refs with text expect only. scroll_panel: up/down/start/end. menu_key: next/previous/first/last/close/activate.",
                             },
                             "button_focus": {
                                 "type": "string", "enum": ["current", "element"], "default": "current",
-                                "description": "For activate_button only. element focuses the verified ordinary button by ref before checking it again. current requires that it already has focus.",
+                                "description": "activate_button: focus by ref (element) or require existing focus (current).",
                             },
                             "focus_mode": {
                                 "type": "string", "enum": ["pointer", "element"], "default": "pointer",
-                                "description": "Optional direct focus of a known editable field. Requires a fresh ref and text_mode=insert. Fails if focus cannot be verified.",
+                                "description": "element verifies direct field focus. Requires ref and text_mode=insert.",
                             },
                             "text_mode": {
                                 "type": "string", "enum": ["keys", "insert"], "default": "keys",
-                                "description": "Use insert only for plain text in a known field. Does not emit per-key events; use keys if the app depends on them.",
+                                "description": "insert for fast plain text, keys for per-key events.",
                             },
                             "clear": {
                                 "type": "boolean",
-                                "description": "Whether to clear existing field content before typing (default true for 'fill', false for 'type').",
+                                "description": "Clear first. Defaults to true for fill, false for type.",
                             },
                             "press_enter": {
                                 "type": "boolean",
@@ -288,7 +287,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             },
                             "key": {
                                 "type": "string",
-                                "description": "Named key or one printable ASCII key, optionally with unique modifiers (e.g. 'Enter', 'Shift+Tab', 'Control+a'). Unknown keys are rejected; use type or fill for text.",
+                                "description": "Named or single printable ASCII key with optional modifiers, e.g. Enter, Shift+Tab, Control+a.",
                             },
                             "url": {
                                 "type": "string",
@@ -305,19 +304,23 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                             },
                             "delta_x": {
                                 "type": "integer", "minimum": -20000, "maximum": 20000,
-                                "description": "Explicit horizontal wheel delta in CSS pixels. If either delta is set, the other defaults to zero.",
+                                "description": "Horizontal CSS px. With either delta, the other defaults to 0.",
                             },
                             "delta_y": {
                                 "type": "integer", "minimum": -20000, "maximum": 20000,
-                                "description": "Explicit vertical wheel delta in CSS pixels. Positive is down.",
+                                "description": "Vertical CSS px, positive down.",
+                            },
+                            "wheel_steps": {
+                                "type": "integer", "minimum": 1, "maximum": 3, "default": 1,
+                                "description": "scroll only: split the same distance for pages that need multiple wheel events.",
                             },
                             "dialog_id": {
                                 "type": "string", "pattern": "^[0-9a-f]{12}$",
-                                "description": "Required for dismiss_dialog: ID of the current observed webpage JavaScript dialog. Cancels confirmation/prompt; never accepts them.",
+                                "description": "dismiss_dialog: observed JS dialog ID. Cancels, never accepts.",
                             },
                             "expect_timeout_ms": {
                                 "type": "integer", "minimum": 0, "maximum": 8000,
-                                "description": "Optional maximum wait for an expect condition. Retries only reads, not the action. Default 2000 ms for wait_until (requires a positive timeout); otherwise 0 (one check).",
+                                "description": "Retry only reads. Default 0 (one check), wait_until requires >0 and defaults to 2000.",
                             },
                             "expect": {
                                 "type": "object",
@@ -327,7 +330,13 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                     "origin": {"type": "string", "description": "Exact HTTP(S) origin, including nonstandard port."},
                                     "title_contains": {"type": "string", "description": "Case-insensitive title substring."},
                                     "accessible_text_contains": {
-                                        "type": "string", "description": "Case-insensitive substring in one live accessible label."
+                                        "type": "string", "description": "One label, case-insensitive. Excludes accessible_text_equals."
+                                    },
+                                    "accessible_text_equals": {
+                                        "type": "string", "description": "One trimmed, case-sensitive label. Prefer for counters."
+                                    },
+                                    "fail_if_accessible_text_equals": {
+                                        "type": "string", "description": "Exact failure label overrides success. Requires a positive text condition."
                                     },
                                 },
                             },
@@ -342,6 +351,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                         },
                         "required": ["type"],
                     },
+                },
+                "full_ax": {
+                    "type": "boolean", "default": False,
+                    "description": "Add bounded page text to compact/som/raw after acting. Does not change receipt or none.",
                 },
                 "include_timing": {
                     "type": "boolean",
@@ -566,6 +579,7 @@ class DualFramingStdioServer:
                     actions,
                     observe_after=str(args.get("observe_after") or "receipt"),
                     include_timing=args.get("include_timing") is True,
+                    full_ax=args.get("full_ax") is True,
                 )
                 return {
                     "content": self._build_content_blocks(text, img),

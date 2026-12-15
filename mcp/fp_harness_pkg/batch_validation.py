@@ -5,10 +5,10 @@ import math
 from . import action_target, constants as const
 
 ACTION_TYPES = (
-    "click", "double_click", "triple_click", "middle_click", "right_click", "hover",
-    "type", "fill", "press", "scroll", "drag_slider", "drag_to", "set_checked", "move_select", "activate_button", "scroll_panel", "menu_key",
-    "navigate", "reload", "back", "forward", "switch_tab", "close_popup", "back_or_close_popup",
-    "new_tab", "wait", "wait_until", "dismiss_dialog",
+    "click", "fill", "press", "scroll", "navigate", "wait_until", "type", "hover",
+    "set_checked", "move_select", "drag_to", "drag_slider", "activate_button", "scroll_panel", "menu_key",
+    "double_click", "triple_click", "middle_click", "right_click",
+    "back", "forward", "reload", "new_tab", "switch_tab", "close_popup", "back_or_close_popup", "wait", "dismiss_dialog",
 )
 _POINTER_TARGETS = {"click", "double_click", "triple_click", "middle_click", "right_click", "hover",
                     "type", "fill", "scroll"}

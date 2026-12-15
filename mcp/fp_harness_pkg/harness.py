@@ -75,11 +75,24 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             await cdp.ensure_active_page()
         sid = cdp.active_session_id
         want_image = mode in ("som", "raw", "raw_image")
-        observed_page = (sid, cdp.active_target_id, getattr(cdp, "active_loader_id", None), cdp.active_url)
+
+        def page_identity():
+            return cdp.active_session_id, cdp.active_target_id, getattr(cdp, "active_loader_id", None), cdp.active_url
+
+        observed_page = page_identity()
+
+        def require_same_page():
+            if observed_page != page_identity():
+                cdp.invalidate_page_refs()
+                raise const.HarnessError(
+                    "The active document changed during observation. Observe again for fresh references.",
+                    "OBSERVATION_PAGE_CHANGED", 409, {"next_action": "observe_fresh_page"},
+                )
 
         results = await obs.capture_read_bundle(
             cdp, sid, want_image=want_image, load_profile_meta=load_profile_meta
         )
+        require_same_page()
         if load_profile_meta is not None:
             env_meta = results.pop()
         metrics_res = results[0]
@@ -132,6 +145,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             page_scroll_y=page_y,
         )
 
+        require_same_page()
         cur_sigs = {r.signature() for r in refs}
         if cdp._prev_url_for_delta and cdp._prev_url_for_delta == cdp.active_url and cdp._prev_signatures:
             added_sigs = cur_sigs - cdp._prev_signatures
@@ -197,13 +211,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
         focus_ref = root_scroll = None
         if mode == "compact" and gate_status == "clear" and not cdp.open_dialogs:
-            current_page = (
-                cdp.active_session_id, cdp.active_target_id,
-                getattr(cdp, "active_loader_id", None), cdp.active_url,
-            )
-            if observed_page == current_page:
-                focus_ref = obs.keyboard_focus_ref(ax_by_backend, refs)
-                root_scroll = obs.root_scroll_offset(metrics_res)
+            focus_ref = obs.keyboard_focus_ref(ax_by_backend, refs)
+            root_scroll = obs.root_scroll_offset(metrics_res)
             hud_lines.append(f"[KEYBOARD_FOCUS: {focus_ref or 'unavailable'}]")
             position = f"x={root_scroll[0]} y={root_scroll[1]} CSS px" if root_scroll is not None else "unavailable"
             hud_lines.append(f"[ROOT_SCROLL: {position}]")
@@ -220,23 +229,18 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             for dg in cdp.open_dialogs[-2:]:
                 body_lines.append(f"DIALOG ({dg['type']}): {dg['message']}")
 
-        new_refs = [r for r in refs if r.is_new]
-        if new_refs and len(new_refs) < len(refs):
-            body_lines.append("--- Newly Revealed Interactive Elements ---")
-            for r in new_refs[:15]:
-                body_lines.append(self._format_ref_line(r, prefix="+ [NEW] "))
-            body_lines.append("--- Interactive Elements (@eN == [N]) ---")
-        else:
-            body_lines.append("--- Interactive Elements (@eN == [N]) ---")
-
+        if gate_status == "clear" and not cdp.open_dialogs:
+            body_lines.extend(f"[PAGE_STATUS] {text}" for text in obs.live_messages(ax_res))
+        mark_new = 0 < sum(r.is_new for r in refs) < len(refs)
+        body_lines.append("--- Interactive Elements (@eN == [N]) ---")
         for r in refs:
-            body_lines.append(self._format_ref_line(r))
+            body_lines.append(self._format_ref_line(r, prefix="+ [NEW] " if mark_new and r.is_new else ""))
 
         if not refs:
             body_lines.append("(no interactive elements in current viewport)")
 
         if full_ax and ax_texts:
-            body_lines.append("--- Visible Text Summary ---")
+            body_lines.append("--- Accessible Text Summary (may include offscreen text) ---")
             seen_t: set[str] = set()
             for t in ax_texts:
                 if t not in seen_t:
@@ -322,12 +326,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     retries_used += 1
                     delay = const.BACKOFF_DELAYS[min(attempt, len(const.BACKOFF_DELAYS) - 1)]
                     await asyncio.sleep(delay)
-                    if transient_reason.startswith(("chrome_error", "http_gateway_error")):
-                        try:
-                            await cdp.send("Page.reload", session_id=cdp.active_session_id, timeout=10.0)
-                            await cdp.micro_settle(base_wait_ms=250, max_settle_ms=2500)
-                        except Exception:
-                            pass
+                    # Observation retries must never reload a submitted document.
                     continue
 
                 meta["retries_used"] = retries_used
@@ -561,6 +560,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         observe_after: str = "receipt",
         max_retries: int = 3,
         include_timing: bool = False,
+        full_ax: bool = False,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         clean_eid = cfg._validate_env_id(env_id, allow_auto=False)
         if not isinstance(actions, list) or not actions:
@@ -861,6 +861,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         )
                         step_results[-1]["checkpoint"] = {"ok": not check.code, "unmatched": check.unmatched}
                         if include_timing:
+                            step_results[-1]["checkpoint"]["reads"] = check.reads
                             step_results[-1]["checkpoint_ms"] = round((clock() - check_start) / 1e6, 3)
                         if check.code:
                             stopped_at_step = idx
@@ -882,20 +883,42 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                 if stopped_reason and stopped_reason.startswith("compliance_gate_blocked"):
                     summary_obj["next_action"] = "notify_user_in_chat"
+                elif stopped_reason and stopped_reason.startswith("checkpoint_"):
+                    summary_obj["next_action"] = "observe_before_retry"
 
                 summary_line = f"[BATCH_ACT: executed={executed_steps}/{len(actions)}"
                 if stopped_at_step is not None:
                     summary_line += f" | stopped_at_step={stopped_at_step} reason={stopped_reason}"
-                if summary_obj.get("next_action") == "notify_user_in_chat":
-                    summary_line += " | next_action=notify_user_in_chat"
+                if "next_action" in summary_obj:
+                    summary_line += f" | next_action={summary_obj['next_action']}"
                 summary_line += f" | steps={json.dumps(step_results, ensure_ascii=False)}]"
 
                 observation_start = clock() if include_timing else 0
                 obs_text, obs_img, obs_meta = "", None, {}
                 if obs_mode != "none":
-                    obs_text, obs_img, obs_meta = await self._observe_unlocked(
-                        clean_eid, mode=obs_mode, max_retries=max_retries, action_session=(cdp, action_lease)
-                    )
+                    try:
+                        obs_text, obs_img, obs_meta = await self._observe_unlocked(
+                            clean_eid, mode=obs_mode, max_retries=max_retries, action_session=(cdp, action_lease),
+                            full_ax=full_ax,
+                        )
+                    except const.HarnessError as exc:
+                        if exc.error_code not in ("TRANSIENT_EXHAUSTED", "OBSERVATION_PAGE_CHANGED"):
+                            raise
+                        # Preserve evidence of completed work without copying page URLs or inputs.
+                        details = {
+                            "executed_steps": executed_steps,
+                            "total_steps": len(actions),
+                            "observation_error": exc.error_code,
+                            "verified_steps": [s["step"] for s in step_results if s.get("checkpoint", {}).get("ok")],
+                            "next_action": summary_obj.get("next_action", "observe_before_retry"),
+                        }
+                        if stopped_at_step is not None:
+                            details.update(stopped_at_step=stopped_at_step, reason=stopped_reason)
+                        raise const.HarnessError(
+                            "Post-action observation failed. Do not replay this batch. "
+                            "Check the completed steps and obtain a fresh observation before continuing.",
+                            "POST_ACTION_OBSERVATION_FAILED", 503, details,
+                        ) from None
                 if include_timing:
                     end = clock()
                     timing = {

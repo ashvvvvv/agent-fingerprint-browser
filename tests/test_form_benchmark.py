@@ -1,6 +1,7 @@
 import importlib.util
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -10,14 +11,21 @@ launcher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(launcher)
 
 
-def test_loopback_launcher_forwards_form_scenario_without_argv_secret(monkeypatch):
+@pytest.fixture
+def launch(monkeypatch):
     monkeypatch.setenv("CDP_TOKEN", "test-token")
+    launch = Mock()
+    monkeypatch.setattr(launcher, "_launch", launch)
+    return launch
+
+
+def test_loopback_launcher_forwards_form_scenario_without_argv_secret(monkeypatch, launch):
     monkeypatch.setattr(sys, "argv", ["mcp_local", "--benchmark-env", "env-test",
                                      "--scenario", "form", "--samples", "8", "--mode", "none"])
-    calls = []
-    monkeypatch.setattr(launcher.os, "execve", lambda exe, command, env: calls.append((exe, command, env)))
     launcher.main()
-    _, args, env = calls[0]
+    launch.assert_called_once()
+    args, env = launch.call_args.args
+    assert args[:4] == [sys.executable, str(ROOT / "scripts/bench_mcp_clicks.py"), "--env-id", "env-test"]
     assert args[-2:] == ["--scenario", "form"]
     assert args[args.index("--samples") + 1] == "8"
     assert all("test-token" not in a for a in args)
@@ -26,11 +34,12 @@ def test_loopback_launcher_forwards_form_scenario_without_argv_secret(monkeypatc
     assert "CDP_TOKEN" not in env
 
 
-def test_form_flag_requires_explicit_disposable_workspace(monkeypatch):
+def test_form_flag_requires_explicit_disposable_workspace(monkeypatch, launch):
     monkeypatch.setattr(sys, "argv", ["mcp_local", "--scenario", "form"])
     with pytest.raises(SystemExit) as exc:
         launcher.main()
     assert exc.value.code == 2
+    launch.assert_not_called()
 
 
 @pytest.mark.parametrize("steps,expected", [
@@ -85,13 +94,11 @@ def test_keyboard_form_requires_actual_zero_pointer_counter(line):
                                  title, expected, keyboard=True)
 
 
-def test_loopback_launcher_forwards_keyboard_form(monkeypatch):
-    monkeypatch.setenv("CDP_TOKEN", "test-token")
+def test_loopback_launcher_forwards_keyboard_form(monkeypatch, launch):
     monkeypatch.setattr(sys, "argv", ["mcp_local", "--benchmark-env", "env-test", "--scenario", "keyboard-form"])
-    calls = []
-    monkeypatch.setattr(launcher.os, "execve", lambda exe, command, env: calls.append(command))
     launcher.main()
-    assert calls[0][-2:] == ["--scenario", "keyboard-form"]
+    launch.assert_called_once()
+    assert launch.call_args.args[0][-2:] == ["--scenario", "keyboard-form"]
 
 
 def test_direct_keyboard_form_skips_tab_but_verifies_expected_button():

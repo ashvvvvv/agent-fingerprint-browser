@@ -15,8 +15,10 @@ async def verify():
     import importlib
     import json
     import re
+    from unittest.mock import patch
+
     import fp_browser_mcp
-    from fp_harness_pkg import observation
+    from fp_harness_pkg import constants, observation
 
     # ClusterTestEnv reloads the harness; match its current error classes.
     server = importlib.reload(fp_browser_mcp).DualFramingStdioServer()
@@ -38,11 +40,10 @@ async def verify():
     </script>"""
     url = "data:text/html;base64,"+base64.b64encode(html.encode()).decode()
     tid = None
-    async def current(*, restore_after_disconnect=False):
+    async def current():
         text, _, meta = await core.observe(eid, mode="compact")
-        if restore_after_disconnect and meta["url"] != url and tid:
-            await core.act(eid,[{"type":"switch_tab","target_id":tid}], observe_after="none")
-            text, _, meta = await core.observe(eid, mode="compact")
+        if tid:
+            assert core._sessions[eid].active_target_id == tid
         assert meta["url"] == url and title in text, "unexpected tab"
         return text
     def reference(observed, name):
@@ -85,7 +86,7 @@ async def verify():
             "actions":[activation(button,2),{"type":"click","ref":reference(text,"Unwanted next input")}]})
         assert rpc["isError"], rpc
         assert json.loads(rpc["content"][0]["text"])["error_code"] == "ACTION_OUTCOME_UNKNOWN", rpc
-        text=await current(restore_after_disconnect=True)
+        text=await current()
         assert core._sessions[eid] is not session and dropped==1
         after=await core._sessions[eid].send("Accessibility.getFullAXTree",session_id=core._sessions[eid].active_session_id)
         def has(snapshot, label):
@@ -114,6 +115,32 @@ async def verify():
         assert closed_child["steps"][0]["closed_popup"] is True
         text=await current()
         assert core._sessions[eid].active_target_id == tid
+
+        # Lose the trailing observation only, after the real Enter and its
+        # checkpoint have both completed. Only the reads may be repeated.
+        read_bundle = observation.capture_read_bundle
+
+        async def lose_snapshot(*args, **kwargs):
+            await read_bundle(*args, **kwargs)
+            raise ConnectionError("simulated loss of the post-action snapshot")
+
+        with patch.object(observation, "capture_read_bundle", side_effect=lose_snapshot) as read, \
+                patch.object(constants, "BACKOFF_DELAYS", [0]):
+            rpc = await server._dispatch_tool_call("fp_act", {
+                "env_id": eid, "observe_after": "receipt",
+                "actions": [activation(reference(text, "Save test record"), 3)],
+            })
+        assert read.await_count > 1 and rpc["isError"]
+        error = json.loads(rpc["content"][0]["text"])
+        assert error["error_code"] == "POST_ACTION_OBSERVATION_FAILED"
+        assert error["details"] == {
+            "executed_steps": 1, "total_steps": 1, "verified_steps": [0],
+            "observation_error": "TRANSIENT_EXHAUSTED", "next_action": "observe_before_retry",
+        }
+        await current()
+        live = core._sessions[eid]
+        after = await live.send("Accessibility.getFullAXTree", session_id=live.active_session_id)
+        assert has(after, "Save count 3 complete") and has(after, "Sentinel count 0")
     finally:
         try:
             if tid and eid in core._sessions:

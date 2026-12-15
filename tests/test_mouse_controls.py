@@ -49,16 +49,49 @@ def test_new_clicks_respect_chat_only_gate(kind):
     page.send.assert_not_awaited()
 
 
-@pytest.mark.parametrize("delta", [-7, 0, 1, 87])
-def test_scroll_delta_exact_without_default_vertical(delta):
+@pytest.mark.parametrize("step, expected", [
+    ({}, (0, 480)),
+    ({"direction": "up", "amount": 481}, (0, -481)),
+    ({"direction": "right", "amount": 87}, (87, 0)),
+    ({"delta_x": -7}, (-7, 0)),
+    ({"delta_y": 1}, (0, 1)),
+    ({"delta_x": 19999, "delta_y": -20000}, (19999, -20000)),
+])
+def test_scroll_defaults_to_one_exact_wheel_event(monkeypatch, step, expected):
     page = fixture_page("Scrollable")
-    result = asyncio.run(inp.dispatch_scroll(page, 20, 40, {"delta_x": delta}))
+    monkeypatch.setattr(inp.asyncio, "sleep", AsyncMock())
+    assert asyncio.run(inp.dispatch_scroll(page, 20, 40, step)) == expected
+    page.send.assert_awaited_once_with("Input.dispatchMouseEvent", {
+        "type": "mouseWheel", "x": 20, "y": 40, "pointerType": "mouse",
+        "deltaX": expected[0], "deltaY": expected[1],
+    }, session_id=page.active_session_id)
+    inp.asyncio.sleep.assert_not_awaited()
+
+
+@pytest.mark.parametrize("wheel_steps, dx, dy, expected", [
+    (1, -7, 8, [(-7, 8)]),
+    (2, -7, 9, [(-4, 4), (-3, 5)]),
+    (3, -7, 8, [(-2, 3), (-3, 2), (-2, 3)]),
+    (3, 1, 0, [(1, 0)]),
+    (3, 0, 0, []),
+])
+def test_scroll_wheel_steps_preserve_rounded_endpoints(monkeypatch, wheel_steps, dx, dy, expected):
+    page = fixture_page("Scrollable")
+    monkeypatch.setattr(inp.asyncio, "sleep", AsyncMock())
+    step = {"type": "scroll", "wheel_steps": wheel_steps, "delta_x": dx, "delta_y": dy}
+    inp.validate_mouse_action("scroll", step)
+    assert asyncio.run(inp.dispatch_scroll(page, 20, 40, step)) == (dx, dy)
     sent = [args.args[1] for args in page.send.await_args_list]
-    assert result == (delta, 0)
-    assert sum(e["deltaX"] for e in sent) == delta
-    assert all(e["deltaY"] == 0 for e in sent)
-    if not delta:
-        assert sent == []
+    assert [(e["deltaX"], e["deltaY"]) for e in sent] == expected
+    assert sum(e["deltaX"] for e in sent) == dx
+    assert sum(e["deltaY"] for e in sent) == dy
+    assert inp.asyncio.sleep.await_count == max(0, len(expected) - 1)
+
+
+def test_scroll_zero_delta_sends_nothing():
+    page = fixture_page("Scrollable")
+    assert asyncio.run(inp.dispatch_scroll(page, 20, 40, {"delta_x": 0})) == (0, 0)
+    page.send.assert_not_awaited()
 
 
 @pytest.mark.parametrize("step", [
@@ -66,6 +99,9 @@ def test_scroll_delta_exact_without_default_vertical(delta):
     {"type": "click", "modifiers": "Shift"},
     {"type": "press", "modifiers": ["Shift"]},
     {"type": "scroll", "delta_x": True},
+    {"type": "click", "ref": "@e1", "wheel_steps": 2},
+    {"type": "wait", "wheel_steps": 1},
+    *({"type": "scroll", "wheel_steps": value} for value in (True, False, 0, 4, 2.0, "2", None)),
 ])
 def test_invalid_mouse_options_rejected_before_first_batch_action(step):
     core = harness.BrowserHarnessCore()

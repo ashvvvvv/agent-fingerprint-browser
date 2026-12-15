@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, field
+import re
 import secrets
 import time
 from typing import Any
@@ -11,6 +13,86 @@ import urllib.parse
 from . import cdp_session
 from . import config as cfg
 from . import constants as const
+
+
+def _handoff_seq(profile: dict | None) -> int | None:
+    handoff = profile.get("handoff") if isinstance(profile, dict) else None
+    if not isinstance(handoff, dict) or handoff.get("state") != "none":
+        return None
+    seq = handoff.get("seq")
+    return seq if type(seq) is int and seq >= 0 else None
+
+
+def _page_ids(cdp: cdp_session.NativeCDPSession) -> set[str]:
+    return {
+        tid for tid, page in cdp.known_pages.items()
+        if (tid and isinstance(page, dict) and page.get("targetId") == tid
+            and page.get("type") == "page"
+            and not str(page.get("url") or "").startswith("devtools://")
+            and "127.0.0.1:9300" not in str(page.get("url") or ""))
+    }
+
+
+def _live_openers(stack: list[str] | tuple[str, ...], pages: set[str]) -> list[str]:
+    # A missing parent must not make a grandparent the immediate opener.
+    live = []
+    for tid in reversed(stack):
+        if tid not in pages:
+            break
+        live.append(tid)
+    return live[::-1]
+
+
+@dataclass(frozen=True)
+class _ReconnectTarget:
+    browser: str
+    active: str
+    opened: frozenset[str]
+    openers: tuple[str, ...]
+
+
+@dataclass
+class _ExclusiveLease(const.LeaseRecord):
+    handoff_seq: int | None = None
+    target: _ReconnectTarget | None = field(default=None, repr=False)
+
+
+class _ExclusiveSession(cdp_session.NativeCDPSession):
+    """Keep only tab identifiers when act/observe evicts the socket before lookup."""
+
+    def __init__(self, lease: _ExclusiveLease, ws_url: str, gw: const.GatewayEndpointConfig) -> None:
+        super().__init__(lease.env_id, ws_url, lease.mode, gw)
+        self.lease = lease
+        self.pooled = False
+        suffix = ws_url.removeprefix(lease.leased_ws_base)
+        self.browser = suffix if re.fullmatch(r"/devtools/browser/[A-Za-z0-9_-]+", suffix) else ""
+
+    async def _bootstrap_targets(self) -> None:
+        if self.lease.target is None:
+            return await super()._bootstrap_targets()
+        # On reconnect, enumerate only. Do not attach a default or create a blank tab.
+        await self.send("Target.setDiscoverTargets", {"discover": True}, timeout=5.0)
+        tabs, _ = await self.refresh_tab_list()
+        if len(tabs) != len(self.known_pages):
+            raise const.HarnessError("Ambiguous reconnect target list.", "GATEWAY_PROTOCOL_ERROR", 409)
+
+    async def close(self) -> None:
+        # The reader may not yet have processed an idle gateway close frame.
+        if self._closed_code is None and getattr(self._ws, "close_code", None) is not None:
+            self._closed_code = self._ws.close_code
+            self._closed_reason = cfg.redact_secrets(getattr(self._ws, "close_reason", ""), self.gw)
+        pooled, self.pooled = self.pooled, False
+        await super().close()
+        if (not pooled or self.lease.paused_by_handoff
+                or isinstance(self._build_disconnect_error(), const.HarnessError)):
+            return
+        # Snapshot at eviction: close_popup relinquishes ownership before sending.
+        pages = _page_ids(self)
+        active = self.active_target_id if self.active_session_id and self.active_target_id in pages else ""
+        self.lease.target = _ReconnectTarget(
+            self.browser, active, frozenset(self.agent_opened_targets & pages),
+            tuple(_live_openers(self.opener_stack, pages)),
+        )
 
 
 class HarnessLeaseMixin:
@@ -165,7 +247,8 @@ class HarnessLeaseMixin:
 
         lh, lw = self._build_leased_bases(claimed_eid, lid)
         rem = float(data.get("expires_in_sec") or eff_ttl)
-        rec = const.LeaseRecord(
+        record_type = _ExclusiveLease if eff_mode == "exclusive" else const.LeaseRecord
+        rec = record_type(
             env_id=claimed_eid,
             mode=eff_mode,
             lease_id=lid,
@@ -178,7 +261,17 @@ class HarnessLeaseMixin:
         )
         if eff_mode == "readonly":
             self._readonly_leases[lid] = rec
-        elif not ephemeral:
+        elif isinstance(rec, _ExclusiveLease) and not ephemeral:
+            rec.handoff_seq = _handoff_seq(data.get("profile"))
+            old = self._leases.get((claimed_eid, "exclusive"))
+            # Reclaiming with the same capability can be a renewal. Keep the
+            # session binding only when the handoff generation also matches.
+            if (isinstance(old, _ExclusiveLease) and old.lease_id == sent_lease_id == lid
+                    and old.owner == rec.owner and not old.paused_by_handoff
+                    and old.leased_ws_base == lw and old.handoff_seq is not None
+                    and old.handoff_seq == rec.handoff_seq and old.expires_mono > time.monotonic()):
+                old.ttl_sec, old.expires_mono = rec.ttl_sec, rec.expires_mono
+                rec = old
             self._leases[(claimed_eid, "exclusive")] = rec
         return rec, data
 
@@ -254,20 +347,25 @@ class HarnessLeaseMixin:
         now = time.monotonic()
         if rec is not None:
             if rec.paused_by_handoff:
+                await self._discard_session(env_id)
+                if isinstance(rec, _ExclusiveLease):
+                    rec.target = None
                 st, pdata = await self._http.request_json(
                     "GET", f"{gw.http_base}/profiles/{urllib.parse.quote(env_id, safe='')}", gw=gw, retries=1
                 )
-                if st == 200:
-                    prof = pdata.get("profile") or {}
-                    h_st = ((prof.get("handoff") or {}).get("state") or "none")
-                    if h_st == "pending":
-                        raise const.HarnessError(
-                            f"Workspace '{env_id}' is still awaiting human completion on the remote desktop. "
-                            "Notify the user in chat. After they finish and click '完成接管', observe the page again.",
-                            error_code="ENV_HANDOFF_PENDING",
-                            status=423,
-                        )
-                    rec.paused_by_handoff = False
+                if st != 200:
+                    self._raise_gateway_http_error(st, pdata, env_id)
+                seq = _handoff_seq(pdata.get("profile"))
+                if seq is None:
+                    raise const.HarnessError(
+                        f"Workspace '{env_id}' is still awaiting human completion on the remote desktop. "
+                        "Notify the user in chat. After they finish and click '完成接管', observe the page again.",
+                        error_code="ENV_HANDOFF_PENDING",
+                        status=423,
+                    )
+                if isinstance(rec, _ExclusiveLease):
+                    rec.handoff_seq = seq
+                rec.paused_by_handoff = False
             if (rec.expires_mono - now) > 65.0:
                 return rec
             st, rdata = await self._http.request_json(
@@ -278,36 +376,90 @@ class HarnessLeaseMixin:
                 gw=gw,
                 retries=1,
             )
-            if st == 200:
-                if rdata.get("paused_by_handoff"):
-                    rec.paused_by_handoff = True
-                    raise const.HarnessError(
-                        f"Workspace '{env_id}' is currently paused for human handoff.",
-                        error_code="ENV_HANDOFF_PENDING",
-                        status=423,
-                    )
-                rec.expires_mono = time.monotonic() + float(rdata.get("expires_in_sec") or rec.ttl_sec)
-                return rec
-            if st == 423 and str(rdata.get("error_code") or "") == "ENV_HANDOFF_PENDING":
+            if ((st == 200 and rdata.get("paused_by_handoff"))
+                    or (st == 423 and rdata.get("error_code") == "ENV_HANDOFF_PENDING")):
                 rec.paused_by_handoff = True
-                old_s = self._sessions.pop(env_id, None)
-                if old_s:
-                    await old_s.close()
+                await self._discard_session(env_id)
                 raise const.HarnessError(
-                    cfg.redact_secrets(
-                        rdata.get("error") or f"Workspace '{env_id}' is currently paused for human handoff.",
-                        gw,
-                    ),
-                    error_code="ENV_HANDOFF_PENDING",
-                    status=423,
+                    cfg.redact_secrets(rdata.get("error") or f"Workspace '{env_id}' paused for human handoff.", gw),
+                    "ENV_HANDOFF_PENDING", 423,
                 )
+            if st == 200:
+                rec.expires_mono = time.monotonic() + float(rdata.get("expires_in_sec") or rec.ttl_sec)
+                if isinstance(rec, _ExclusiveLease):
+                    if (rdata.get("lease_id") != rec.lease_id or rdata.get("env_id") != env_id
+                            or rdata.get("mode", rec.mode) != rec.mode or rdata.get("owner", rec.owner) != rec.owner):
+                        self._leases.pop((env_id, "exclusive"), None)
+                        await self._discard_session(env_id)
+                        raise const.HarnessError("Renewal changed the lease identity.", "GATEWAY_PROTOCOL_ERROR", 409)
+                    seq = _handoff_seq(rdata.get("profile"))
+                    if seq != rec.handoff_seq:
+                        await self._discard_session(env_id)
+                        rec.target = None
+                        rec.handoff_seq = seq
+                        raise self._target_changed()
+                return rec
             self._leases.pop((env_id, "exclusive"), None)
-            old_s = self._sessions.pop(env_id, None)
-            if old_s:
-                await old_s.close()
+            await self._discard_session(env_id)
+            if st == 403 or rdata.get("error_code") != "LEASE_EXPIRED":
+                self._raise_gateway_http_error(st, rdata, env_id)
 
         fresh_rec, _ = await self._claim_lease_record(env_id, mode="exclusive")
         return fresh_rec
+
+    async def _discard_session(self, env_id: str) -> None:
+        old = self._sessions.pop(env_id, None)
+        if isinstance(old, _ExclusiveSession):
+            old.pooled = False
+        if old is not None:
+            await old.close()
+
+    @staticmethod
+    def _target_changed() -> const.HarnessError:
+        return const.HarnessError(
+            "Could not confirm the previous tab after reconnect. Observe again before continuing.",
+            "OBSERVATION_PAGE_CHANGED", 409, {"next_action": "observe_fresh_page"},
+        )
+
+    async def _restore_target(self, cdp: _ExclusiveSession, target: _ReconnectTarget) -> None:
+        lease = cdp.lease
+        eid = lease.env_id
+        # A complete handoff can occur while offline without changing the lease ID.
+        # Check its generation only on reconnect, after the leased WS handshake.
+        gw = self._get_gw()
+        qs = urllib.parse.urlencode({"seq": lease.handoff_seq, "timeout": "0.1", "view": "status"})
+        status, data = await self._http.request_json(
+            "GET", f"{gw.http_base}/profiles/{urllib.parse.quote(eid, safe='')}/wait-resume?{qs}",
+            gw=gw, timeout=5.0, retries=0,
+        )
+        if status >= 400:
+            self._raise_gateway_http_error(status, data, eid)
+        handoff = data.get("handoff")
+        if isinstance(handoff, dict) and handoff.get("state") == "pending":
+            raise const.HarnessError("Workspace paused for human handoff.", "ENV_HANDOFF_PENDING", 423)
+        seq = _handoff_seq(data)
+        if status != 200 or data.get("ok") is not True or data.get("env_id") != eid or seq is None:
+            raise const.HarnessError("Invalid reconnect handoff status.", "HANDOFF_STATUS_INVALID", 409)
+        if (seq != lease.handoff_seq or data.get("stale") is not False or data.get("resolved") is not True
+                or target.browser != cdp.browser or target.active not in _page_ids(cdp)):
+            lease.target = None
+            lease.handoff_seq = seq
+            raise self._target_changed()
+        if (self._leases.get((eid, "exclusive")) is not lease or lease.paused_by_handoff
+                or lease.expires_mono <= time.monotonic()):
+            raise self._target_changed()
+        await cdp.attach_page(target.active)
+        if not cdp.is_open:
+            raise cdp._build_disconnect_error()
+        pages = _page_ids(cdp)
+        if (cdp.active_target_id != target.active or not cdp.active_session_id
+                or target.active not in pages or lease.expires_mono <= time.monotonic()):
+            lease.target = None
+            raise self._target_changed()
+        cdp.agent_opened_targets = pages.intersection(target.opened)
+        cdp.opener_stack = _live_openers(target.openers, pages)
+        cdp.new_popup_queue.clear()
+        lease.target = None
 
     async def _connect_cdp_for_lease(self, lease: const.LeaseRecord) -> cdp_session.NativeCDPSession:
         gw = self._get_gw()
@@ -324,67 +476,76 @@ class HarnessLeaseMixin:
         if not raw_ws:
             raise const.HarnessError("Browser /json/version did not return webSocketDebuggerUrl.", "CDP_NOT_READY")
         ws_url = self._normalize_ws_debugger_url(raw_ws, lease)
-        cdp = cdp_session.NativeCDPSession(lease.env_id, ws_url, lease.mode, gw)
-        await cdp.connect(timeout=15.0)
-        return cdp
+        if isinstance(lease, _ExclusiveLease):
+            cdp = _ExclusiveSession(lease, ws_url, gw)
+            target = lease.target
+            if target is not None and (not target.browser or not target.active or lease.handoff_seq is None):
+                lease.target = None
+                raise self._target_changed()
+        else:
+            cdp = cdp_session.NativeCDPSession(lease.env_id, ws_url, lease.mode, gw)
+            target = None
+        try:
+            await cdp.connect(timeout=15.0)
+            if target is not None:
+                await self._restore_target(cdp, target)
+            return cdp
+        except BaseException:
+            await cdp.close()
+            raise
 
     async def _get_exclusive_session(self, env_id: str) -> tuple[cdp_session.NativeCDPSession, const.LeaseRecord]:
+        key = (env_id, "exclusive")
         lease = await self._ensure_exclusive_lease(env_id)
-        sess = self._sessions.get(env_id)
-        if sess is not None and sess.is_open:
+        for attempt in range(2):
             try:
-                await sess.send("Browser.getVersion", timeout=2.5)
+                sess = self._sessions.get(env_id)
+                if sess is not None and getattr(sess, "lease", None) is not lease:
+                    await self._discard_session(env_id)
+                    sess = None
+                if sess is not None:
+                    if sess.is_open:
+                        try:
+                            await sess.send("Browser.getVersion", timeout=2.5)
+                        except (OSError, asyncio.TimeoutError):
+                            pass
+                        else:
+                            if self._leases.get(key) is not lease or lease.paused_by_handoff:
+                                raise self._target_changed()
+                            return sess, lease
+                    self._sessions.pop(env_id, None)
+                    await sess.close()
+                    err = sess._build_disconnect_error()
+                    if isinstance(err, const.HarnessError):
+                        raise err
+                sess = await self._connect_cdp_for_lease(lease)
+                if self._leases.get(key) is not lease or lease.paused_by_handoff:
+                    await sess.close()
+                    raise self._target_changed()
+                if isinstance(sess, _ExclusiveSession):
+                    sess.pooled = True
+                self._sessions[env_id] = sess
                 return sess, lease
             except const.HarnessError as he:
-                await sess.close()
-                self._sessions.pop(env_id, None)
-                if he.error_code == "LEASE_EXPIRED":
-                    self._leases.pop((env_id, "exclusive"), None)
-                    lease = await self._ensure_exclusive_lease(env_id)
+                await self._discard_session(env_id)
+                if self._leases.get(key) is not lease:
+                    raise
+                if he.status == 403 or he.error_code == "FORBIDDEN":
+                    self._leases.pop(key, None)
                 elif he.error_code == "ENV_HANDOFF_PENDING":
-                    rec = self._leases.get((env_id, "exclusive"))
-                    if rec is not None:
-                        rec.paused_by_handoff = True
-                    raise
-                elif he.status == 403 or he.error_code == "FORBIDDEN":
-                    self._leases.pop((env_id, "exclusive"), None)
-                    raise
-                elif he.status == 423 or he.error_code == "ENV_LOCKED":
-                    raise
-            except Exception:
-                await sess.close()
-                self._sessions.pop(env_id, None)
-        elif sess is not None:
-            await sess.close()
-            self._sessions.pop(env_id, None)
-
-        try:
-            sess = await self._connect_cdp_for_lease(lease)
-        except const.HarnessError as he:
-            if he.error_code == "LEASE_EXPIRED" or he.status == 409:
-                self._leases.pop((env_id, "exclusive"), None)
-                lease = await self._ensure_exclusive_lease(env_id)
-                sess = await self._connect_cdp_for_lease(lease)
-            elif he.error_code == "ENV_HANDOFF_PENDING":
-                rec = self._leases.get((env_id, "exclusive"))
-                if rec is not None:
-                    rec.paused_by_handoff = True
+                    lease.paused_by_handoff = True
+                elif he.error_code == "LEASE_EXPIRED":
+                    self._leases.pop(key, None)
+                    if not attempt:
+                        lease = await self._ensure_exclusive_lease(env_id)
+                        continue
                 raise
-            elif he.status == 403 or he.error_code == "FORBIDDEN":
-                self._leases.pop((env_id, "exclusive"), None)
-                raise
-            else:
-                raise
-        self._sessions[env_id] = sess
-        return sess, lease
 
     async def release_env(self, env_id: str) -> dict[str, Any]:
         clean_eid = cfg._validate_env_id(env_id, allow_auto=False)
         gw = self._get_gw()
         async with self._op_lock_for(clean_eid):
-            sess = self._sessions.pop(clean_eid, None)
-            if sess is not None:
-                await sess.close()
+            await self._discard_session(clean_eid)
             rec = self._leases.pop((clean_eid, "exclusive"), None)
             if rec is None:
                 return {"ok": True, "env_id": clean_eid, "released": False, "note": "No active local lease held."}
@@ -416,11 +577,10 @@ class HarnessLeaseMixin:
             r_key = "manual_assist"
 
         async with self._op_lock_for(clean_eid):
-            sess = self._sessions.pop(clean_eid, None)
-            if sess is not None:
-                await sess.close()
-
+            await self._discard_session(clean_eid)
             rec = self._leases.get((clean_eid, "exclusive"))
+            if isinstance(rec, _ExclusiveLease):
+                rec.target = None
             headers: dict[str, str] = {}
             payload: dict[str, Any] = {
                 "reason": r_key,
@@ -505,9 +665,9 @@ class HarnessLeaseMixin:
 
     async def shutdown(self) -> None:
         gw = self._get_gw() if self._gw is not None else None
-        for sess in list(self._sessions.values()):
+        for env_id in list(self._sessions):
             try:
-                await sess.close()
+                await self._discard_session(env_id)
             except Exception:
                 pass
         self._sessions.clear()

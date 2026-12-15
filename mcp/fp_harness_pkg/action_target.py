@@ -71,12 +71,14 @@ async def resolve(
 
         sid = cdp.active_session_id
         try:
-            await cdp.send(
-                "DOM.scrollIntoViewIfNeeded",
-                {"backendNodeId": entry.backend_node_id},
-                session_id=sid,
-                timeout=4.0,
-            )
+            # A wheel event over a partially visible panel must not first move the root.
+            if str(act.get("type") or act.get("action")).strip().lower() != "scroll":
+                await cdp.send(
+                    "DOM.scrollIntoViewIfNeeded",
+                    {"backendNodeId": entry.backend_node_id},
+                    session_id=sid,
+                    timeout=4.0,
+                )
             if act.get("focus_mode") == "element":
                 return None, None, entry  # DOM focus must be verified; it never uses a pointer point.
         except const.HarnessError as he:
@@ -137,7 +139,7 @@ async def resolve(
         if vis_w < 2.0 or vis_h < 2.0:
             raise const.StaleRefError(f"@e{idx}")
 
-        cx = vis_x1 + vis_w / 2.0
+        cx = vis_x1 + (min(14.0, vis_w / 2) if entry.tag == "SUMMARY" else vis_w / 2)
         cy = vis_y1 + vis_h / 2.0
         max_jx = min(vis_w * 0.15, 5.0)
         max_jy = min(vis_h * 0.15, 5.0)

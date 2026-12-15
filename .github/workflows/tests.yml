@@ -1,39 +1,79 @@
-name: Security and Concurrency Regression Tests
+name: Regression Tests
 
-on:
+"on":
   push:
     branches:
       - main
+      - feat
       - "feat/**"
+      - feature
+      - "feature/**"
+      - improve
+      - "improve/**"
+      - fix
       - "fix/**"
+      - refactor
       - "refactor/**"
+      - release
+      - "release/**"
+      - codex
+      - "codex/**"
     tags:
       - "v*"
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    name: ${{ matrix.suite }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, suite: baseline }
+          - { os: windows-latest, suite: baseline }
+          - { os: ubuntu-24.04, suite: chromium }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
       - name: Install Python test dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install pytest aiohttp websockets Pillow PyYAML
+        run: python -m pip install -r mcp/requirements.txt "pytest>=7"
 
       - name: Syntax check all Python files and shell entrypoint
+        if: runner.os == 'Linux' && matrix.suite == 'baseline'
+        shell: bash
         run: |
-          git ls-files '*.py' | xargs python -B -m py_compile
+          git ls-files -z '*.py' | xargs -0 python -m py_compile
           sh -n server/entrypoint.sh
 
-      - name: Run security and concurrency regression suite
+      - name: Run baseline regression suite
+        if: matrix.suite == 'baseline'
+        run: python -m pytest -ra
+
+      - name: Run offline Chromium regressions with the runner's browser
+        if: matrix.suite == 'chromium'
+        shell: bash
         run: |
-          python -m pytest tests/ -v
+          for browser in google-chrome google-chrome-stable chromium chromium-browser; do
+            if chrome=$(command -v "$browser") && [[ -f "$chrome" && -x "$chrome" ]]; then
+              echo "Using $chrome"
+              export FP_TEST_CHROME="$chrome"
+              exec python -m pytest -v tests/test_*_chromium.py
+            fi
+          done
+          echo "::error::No executable Chrome or Chromium found on the runner"
+          exit 1

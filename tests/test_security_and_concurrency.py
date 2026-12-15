@@ -3414,17 +3414,22 @@ async def test_v210_security_hardening_xss_ratelimit_cookie_slide_and_logout_vnc
                 assert "tagMatchMode = 'and';" in ui_html
 
             # 4) Sliding cookie renewal re-emits Set-Cookie after refresh interval
-            env.mgr.cookie_refresh_interval_sec = 0.05
-            async with admin_sess.get(f"{env.mgr_base}/api/auth/session") as r_s0:
-                assert r_s0.status == 200
-                assert "Set-Cookie" not in r_s0.headers
-            await asyncio.sleep(0.08)
-            async with admin_sess.get(f"{env.mgr_base}/api/auth/session") as r_s1:
-                assert r_s1.status == 200
-                sc_slide = r_s1.headers.get("Set-Cookie", "")
-                assert "fp_admin_session=" in sc_slide
-                assert "HttpOnly" in sc_slide
-                assert "SameSite=Strict" in sc_slide
+            session = next(s for s in env.mgr.admin_sessions.values() if s["csrf_token"] == csrf)
+            refresh_at = session["cookie_refreshed_mono"] + env.mgr.cookie_refresh_interval_sec
+            # Move only the cookie clock across the threshold, leaving session expiry and asyncio alone.
+            with mock.patch("fp_manager_pkg.http_server.time", wraps=time) as http_time:
+                http_time.monotonic.return_value = refresh_at - 0.01
+                async with admin_sess.get(f"{env.mgr_base}/api/auth/session") as r_s0:
+                    assert r_s0.status == 200
+                    assert "Set-Cookie" not in r_s0.headers
+                http_time.monotonic.return_value = refresh_at + 0.01
+                async with admin_sess.get(f"{env.mgr_base}/api/auth/session") as r_s1:
+                    assert r_s1.status == 200
+                    sc_slide = r_s1.headers.get("Set-Cookie", "")
+                    assert "fp_admin_session=" in sc_slide
+                    assert "HttpOnly" in sc_slide
+                    assert "SameSite=Strict" in sc_slide
+                assert session["cookie_refreshed_mono"] == http_time.monotonic.return_value
 
             # 5) Logout destroys session AND actively invokes disconnect_active_vnc_sessions
             called_order: list[str] = []

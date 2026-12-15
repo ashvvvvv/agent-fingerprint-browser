@@ -24,8 +24,8 @@ def validate(step):
     ref, movement, expect = step.get("ref"), step.get("control_move"), step.get("expect")
     if (set(step) - _FIELDS or not isinstance(ref, str) or not re.fullmatch(r"@e[1-9][0-9]{0,2}", ref)
             or not isinstance(movement, str) or movement not in _KEYS[_kind(step)]
-            or not isinstance(expect, dict) or "accessible_text_contains" not in expect):
-        raise const.HarnessError("Scoped keyboard control requires ref, a supported control_move and expect.accessible_text_contains.",
+            or not isinstance(expect, dict) or not ("accessible_text_contains" in expect or "accessible_text_equals" in expect)):
+        raise const.HarnessError("Scoped keyboard control requires ref, a supported control_move and expect.accessible_text_contains or expect.accessible_text_equals.",
                                  "BAD_REQUEST", 400)
 
 
@@ -60,9 +60,7 @@ async def press(cdp, step):
         return result
 
     current()
-    before = await checkpoints.check_page(cdp, {
-        "accessible_text_contains": step["expect"]["accessible_text_contains"].strip(),
-    }, refresh=False)
+    before = await checkpoints.check_page(cdp, checkpoints.text_condition(step["expect"]), refresh=False)
     if before.gate_reason:
         return before.gate_reason
     if not before.code:

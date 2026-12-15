@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>现场调度台</title>
+  <style>
+    :root {
+      --ink: #1b263e;
+      --muted: #637187;
+      --line: #e3e8f0;
+      --accent: #5046ce;
+      --tint: #f1f1ff;
+      --pad: 22px;
+      font: 14px/1.5 "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+      color: var(--ink);
+      background: #f3f5f9;
+      accent-color: var(--accent);
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body, h1, h2, h3, p, ol { margin: 0; }
+    button, input, select { font: inherit; color: inherit; }
+    button, select { cursor: pointer; }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 0;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+    }
+    button:disabled, select:disabled { cursor: default; opacity: .48; }
+    :focus-visible { outline: 3px solid #7b76ec; outline-offset: 2px; }
+    svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+    .row, h1, h2, .meta, .tag, .level { display: flex; align-items: center; gap: 10px; }
+    .row { justify-content: space-between; }
+    .wrap { width: min(1200px, 94%); margin-inline: auto; }
+    .muted { color: var(--muted); font-size: 13px; }
+    header { background: white; border-bottom: 1px solid var(--line); }
+    header .wrap { height: 67px; }
+    h1 { font-size: 21px; letter-spacing: .04em; }
+    .logo { width: 36px; height: 36px; border-radius: 10px; background: linear-gradient(140deg, #736bf5, #483cc5); color: white; padding: 5px; }
+    .local { display: flex; align-items: center; gap: 8px; margin-right: 10px; }
+    .local::before, .tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .local::before { background: #209270; box-shadow: 0 0 0 4px #e3f6ee; }
+    #reset { height: 35px; padding: 0 13px; border: 1px solid #d5dce8; font-size: 13px; }
+    #reset:hover, .moves button:enabled:hover { background: var(--tint); color: var(--accent); }
+    main { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; padding: 20px 0; }
+    section {
+      display: flex;
+      flex-direction: column;
+      background: white;
+      border: 1px solid var(--line);
+      border-radius: 15px;
+      box-shadow: 0 2px 5px #273b6306, 0 6px 18px #273b6303;
+    }
+    .heading { padding: 0 var(--pad); min-height: 60px; }
+    h2 { font-size: 17px; gap: 9px; }
+    h2 svg { width: 20px; height: 20px; color: var(--accent); }
+    .count { background: #edf0f6; color: #546178; border-radius: 20px; padding: 2px 9px; font-size: 12px; font-weight: 600; }
+    .scroll { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #bdc7d8 transparent; }
+    .scroll:focus-visible, .ticket:focus-visible { outline-offset: -3px; }
+    .summary { padding: 14px var(--pad); min-height: 52px; margin-top: auto; border-radius: 0 0 14px 14px; background: #f9fafe; border-top: 1px solid var(--line); font-size: 13px; }
+
+    /* 工单 */
+    #clear { color: var(--accent); font-size: 13px; min-height: 32px; }
+    #clear:hover { text-decoration: underline; }
+    .filters { display: grid; grid-template-columns: minmax(0, 1fr) 120px 120px; gap: 10px; padding: 0 var(--pad) 14px; }
+    .search { position: relative; }
+    .search svg { position: absolute; top: 10px; left: 12px; color: var(--muted); pointer-events: none; }
+    input[type=search], select { width: 100%; min-width: 0; height: 38px; border: 1px solid #d5dce8; border-radius: 8px; background: white; padding: 0 10px; }
+    input[type=search] { padding-left: 37px; }
+    input::placeholder { color: #79859a; }
+    .columns, .ticket { display: grid; grid-template-columns: minmax(0, 1fr) 21% 14% 16px; gap: 8px; padding: 0 var(--pad); align-items: center; text-align: left; }
+    .columns { height: 32px; background: #f7f8fb; color: var(--muted); font-size: 12px; }
+    #tickets { height: 268px; border-radius: 0 0 14px 14px; }
+    .ticket { height: 67px; width: 100%; border-top: 1px solid #edf0f5; border-radius: 0; }
+    .ticket:hover, .person:hover { background: #f7f8fd; }
+    .ticket[aria-current] { background: var(--tint); box-shadow: inset 3px 0 var(--accent); }
+    .ticket[aria-current] b, .ticket[aria-current] > svg { color: var(--accent); }
+    .ticket b { display: block; font-weight: 600; margin-bottom: 3px; }
+    .ticket small { display: block; font-size: 12px; color: var(--muted); }
+    .ticket > svg { color: #96a1b2; width: 16px; }
+    .tag { width: fit-content; gap: 6px; padding: 3px 10px; font-size: 12px; font-weight: 500; border-radius: 20px; }
+    .pending { background: #fff3d9; color: #945500; }
+    .active { background: #e6f2ff; color: #2160ad; }
+    .done { background: #e0f6ed; color: #137758; }
+    .level { font-size: 13px; gap: 6px; }
+    .level svg { width: 14px; height: 14px; fill: currentColor; }
+    .low { color: #66758a; }
+    .normal { color: #5366aa; }
+    .high { color: #b5540e; }
+    .urgent { color: #c53152; }
+    .empty { display: grid; place-items: center; height: 100%; color: var(--muted); }
+
+    /* 详情与保存 */
+    #number { color: var(--muted); font: 600 14px ui-monospace, Consolas, monospace; }
+    #detail { margin: 0 var(--pad); flex: 1; display: flex; flex-direction: column; }
+    .subject { justify-content: flex-start; margin-top: 9px; gap: 12px; }
+    h3 { font-size: 21px; }
+    .meta { margin-top: 10px; gap: 18px; }
+    .meta span { display: inline-flex; gap: 5px; align-items: center; }
+    .meta svg, .moves svg, #reset svg { width: 16px; height: 16px; }
+    #description { margin: 16px 0 22px; line-height: 1.85; color: #444f65; }
+    .editor { margin-top: auto; border-top: 1px solid var(--line); padding: 19px 0 22px; }
+    .editor label { font-weight: 600; }
+    .editor .row { margin-top: 9px; gap: 12px; }
+    #dirty { margin-left: 10px; color: #945500; font-size: 12px; }
+    #priority, #save { height: 41px; }
+    #save { flex: none; color: white; background: var(--accent); padding: 0 22px; font-weight: 600; }
+    #save:enabled:hover { background: #4036ba; }
+    #save:disabled { opacity: 1; background: #7776aa; }
+    #save-result { color: var(--muted); }
+    #save-result.success { color: #107452; }
+    #save-count { font-weight: 600; color: var(--ink); }
+    #no-ticket { flex: 1; }
+
+    /* 巡检安排 */
+    #route { display: grid; gap: 10px; padding: 0 var(--pad) 18px; list-style: none; }
+    .stop { height: 54px; padding: 0 12px; border: 1px solid #dce2ec; border-radius: 10px; background: white; cursor: grab; user-select: none; touch-action: none; }
+    .stop:hover { border-color: #b9b6ed; }
+    .stop.dragging { position: relative; z-index: 1; cursor: grabbing; border-color: var(--accent); box-shadow: 0 8px 24px #322a8e24; background: #fafaff; }
+    .handle { color: #9aa6b9; stroke-width: 3.6; }
+    .station { width: 31px; height: 31px; padding: 6px; border-radius: 8px; }
+    .air { color: #4961c6; background: #edf0ff; }
+    .power { color: #b8700c; background: #fff2d9; }
+    .water { color: #0b857f; background: #ddf7f4; }
+    .moves { gap: 4px; }
+    .moves button { height: 32px; padding: 0 8px; font-size: 13px; gap: 3px; color: #46546b; }
+    .moves button:disabled { opacity: .4; }
+    .down svg { transform: rotate(180deg); }
+    .readout { display: flex; align-items: center; gap: 16px; }
+    output { color: var(--accent); font-size: 14px; font-weight: 600; }
+    #people { height: 200px; }
+    .person { display: grid; grid-template-columns: 18px 1fr 1fr auto; gap: 12px; height: 50px; align-items: center; padding: 0 var(--pad); cursor: pointer; border-top: 1px solid #edf0f5; }
+    .person:has(:checked) { background: var(--tint); color: var(--accent); }
+    .person input { margin: 0; width: 16px; height: 16px; }
+    @media (max-width: 1030px) {
+      :root { --pad: 16px; }
+      main { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 14px; }
+      .filters { grid-template-columns: minmax(0, 1fr) 103px 103px; gap: 6px; }
+      .stop .muted { display: none; }
+    }
+    @media (max-width: 880px) {
+      main { grid-template-columns: minmax(0, 1fr); }
+      .wrap { width: min(94%, 680px); }
+    }
+    @media (max-width: 490px) {
+      :root { --pad: 12px; }
+      .local, .ticket > svg, .heading .hint { display: none; }
+      .filters { grid-template-columns: 1fr 1fr; }
+      .search { grid-column: 1 / -1; }
+      .columns, .ticket { grid-template-columns: minmax(0, 1fr) 69px 48px; gap: 4px; }
+      .ticket small { font-size: 11px; }
+      .tag { padding-inline: 8px; }
+      .stop, .stop .row, .readout { gap: 6px; }
+      .stop, .moves button { padding-inline: 4px; }
+      .summary { flex-wrap: wrap; }
+      .summary output { font-size: 13px; }
+      .meta { flex-wrap: wrap; gap: 8px; }
+      h3 { font-size: 18px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap row">
+      <h1>
+        <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>
+        现场调度台
+      </h1>
+      <div class="row">
+        <span class="local muted">本地工作区</span>
+        <button id="reset">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v6h6M3 11a9 9 0 1 1 2 7"/></svg>
+          重置全部
+        </button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <section aria-labelledby="list-title">
+      <div class="heading row">
+        <h2 id="list-title">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1" fill="white"/><path d="M9 11h6m-6 5h4"/></svg>
+          工单列表 <span class="count" id="total" aria-live="polite"></span>
+        </h2>
+        <button id="clear">清空筛选</button>
+      </div>
+      <div class="filters">
+        <div class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+          <input id="search" type="search" aria-label="搜索工单" placeholder="搜索编号、标题或地点" autocomplete="off">
+        </div>
+        <select id="status-filter" aria-label="工单状态">
+          <option value="">全部状态</option>
+          <option>待处理</option>
+          <option>处理中</option>
+          <option>已完成</option>
+        </select>
+        <select id="level-filter" aria-label="筛选优先级">
+          <option value="">全部优先级</option>
+        </select>
+      </div>
+      <div class="columns"><span>工单信息</span><span>状态</span><span>优先级</span></div>
+      <div class="scroll" id="tickets" tabindex="0" role="group" aria-label="工单搜索结果"></div>
+    </section>
+
+    <section aria-labelledby="detail-title">
+      <div class="heading row">
+        <h2 id="detail-title">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H5v18h14v-13L14 3v6h5M9 13h6m-6 4h4"/></svg>
+          工单详情
+        </h2>
+        <span id="number"></span>
+      </div>
+      <p class="empty" id="no-ticket" hidden>请从列表中选择工单</p>
+      <div id="detail">
+        <div class="row subject"><h3 id="subject"></h3><span id="status"></span></div>
+        <ul id="plain-cursor-list" aria-label="普通静态清单" style="cursor:grab;display:flex;gap:12px;list-style:none;padding:4px 22px;margin:0;background:#f7f8fb">
+          <li><button type="button">Unsorted Alpha</button></li>
+          <li><button type="button">Unsorted Beta</button></li>
+        </ul>
+        <p id="plain-pointer-count" role="status" style="padding:0 22px">Plain-list pointer presses 0</p>
+        <div class="meta muted">
+          <span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10q0 5-8 12-8-7-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            <span id="place"></span>
+          </span>
+          <span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            <span id="time"></span>
+          </span>
+        </div>
+        <p id="description"></p>
+        <div class="editor">
+          <label for="priority">工单优先级</label><span id="dirty" hidden>未保存</span>
+          <div class="row">
+            <select id="priority"></select>
+            <button id="save">保存修改</button>
+          </div>
+        </div>
+      </div>
+      <div class="summary row" role="status">
+        <span id="save-result"></span>
+        <span>保存次数 <strong id="save-count"></strong></span>
+      </div>
+    </section>
+
+    <section aria-labelledby="route-title">
+      <div class="heading row">
+        <h2 id="route-title">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="5" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M8 5h9a3.5 3.5 0 0 1 0 7H7a3.5 3.5 0 0 0 0 7h9"/></svg>
+          巡检路线
+        </h2>
+        <span class="muted hint">拖动卡片或用按钮调整顺序</span>
+      </div>
+      <ol id="route">
+        <li class="stop row">
+          <div class="row">
+            <svg class="station air" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h10a3 3 0 1 0-3-3m-7 7h15a3 3 0 1 0-3-3M5 16h8a3 3 0 1 1-3 3"/></svg>
+            <b>空调机房</b><span class="muted">北楼 5F</span>
+          </div>
+        </li>
+        <li class="stop row">
+          <div class="row">
+            <svg class="station power" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg>
+            <b>配电室</b><span class="muted">东楼 1F</span>
+          </div>
+        </li>
+        <li class="stop row">
+          <div class="row">
+            <svg class="station water" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C9 7 5 10 5 14a7 7 0 0 0 14 0c0-4-4-7-7-12zM9 14a3 3 0 0 0 3 3"/></svg>
+            <b>水泵房</b><span class="muted">南楼 B1</span>
+          </div>
+        </li>
+      </ol>
+      <div class="summary readout">
+        <label for="order" class="muted">当前顺序</label>
+        <output id="order"></output>
+      </div>
+    </section>
+
+    <section aria-labelledby="people-title">
+      <div class="heading row">
+        <h2 id="people-title">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a7 6 0 0 1 14 0v2m0-17a4 4 0 0 1 0 8m2 2q4 1 4 7"/></svg>
+          巡检负责人 <span class="count" id="staff-count"></span>
+        </h2>
+        <span class="muted hint">滚动查看更多人员</span>
+      </div>
+      <div class="scroll" id="people" tabindex="0" role="radiogroup" aria-label="选择巡检负责人"></div>
+      <div class="summary readout">
+        <label for="owner" class="muted">当前负责人</label>
+        <output id="owner"></output>
+      </div>
+    </section>
+  </main>
+<script>
+  document.addEventListener('pointerdown', event => {
+    if (!event.target.closest('#plain-cursor-list')) return;
+    document.getElementById('plain-pointer-count').textContent = 'Plain-list pointer presses 1';
+  });
+</script>
+<script type="module">
+  const byId = id => document.getElementById(id);
+  const jobs = [
+    ['GD-1041', '大堂空调不制冷', '北楼 1F', '09:40', '待处理', '高', '大堂两台风机运行正常，出风口温度偏高。请检查温控面板和回风滤网，并记录出风温度。'],
+    ['GD-1042', '会议室投影偏色', '东楼 3F', '09:32', '处理中', '中', '画面整体偏蓝，切换输入源后仍然偏色。请检查连接线及投影模式。'],
+    ['GD-1043', '茶水间水龙头漏水', '南楼 2F', '09:15', '待处理', '中', '关闭水龙头后仍持续滴水，台面有积水。请检查阀芯和密封圈。'],
+    ['GD-1044', '前台灯带闪烁', '西楼 1F', '08:58', '已完成', '低', '已更换灯带驱动器，连续点亮半小时未再出现闪烁。'],
+    ['GD-1045', '会议室空调异响', '北楼 4F', '08:50', '处理中', '高', '风速调高时有间歇性异响，已安排检查风轮。'],
+    ['GD-1046', '车库排水沟堵塞', '东楼 B1', '08:42', '待处理', '紧急', '入口排水缓慢，地面有明显积水。请优先清理沟内杂物。'],
+    ['GD-1047', '走廊感应灯常亮', '南楼 3F', '08:35', '待处理', '低', '无人经过时照明也不会自动关闭。请核对感应范围和延时。'],
+    ['GD-1048', '机房空调冷凝水渗漏', '西楼 5F', '08:26', '待处理', '中', '机房空调下方有水迹，接水盘边缘有积水。请检查排水管是否通畅。'],
+    ['GD-1049', '货梯按钮松动', '东楼 2F', '08:15', '处理中', '高', '二层外呼面板松动，已联系维保人员到场。'],
+    ['GD-1050', '茶水间滤芯更换', '北楼 3F', '08:10', '已完成', '低', '饮水机滤芯已更换，冲洗后出水正常。'],
+    ['GD-1051', '会议室窗帘卡顿', '西楼 3F', '08:05', '待处理', '中', '窗帘滑动到中段后卡住，请检查滑轨和挂钩。'],
+    ['GD-1052', '屋顶风机振动', '南楼 6F', '08:00', '处理中', '中', '风机启动时有轻微振动，请记录振动情况并安排复查。']
+  ].map(([id, title, place, time, status, initial, description]) => ({ id, title, place, time, status, initial, description }));
+  const statusColors = { 待处理: 'pending', 处理中: 'active', 已完成: 'done' };
+  const levels = { 低: 'low', 中: 'normal', 高: 'high', 紧急: 'urgent' };
+  const search = byId('search');
+  const statusFilter = byId('status-filter');
+  const levelFilter = byId('level-filter');
+  const tickets = byId('tickets');
+  const priority = byId('priority');
+  const save = byId('save');
+  const result = byId('save-result');
+  for (const level of Object.keys(levels)) {
+    priority.add(new Option(level));
+    levelFilter.add(new Option(level));
+  }
+
+  let selected, saveTimer, saveCount;
+
+  function showDetails() {
+    byId('detail').hidden = !selected;
+    byId('no-ticket').hidden = !!selected;
+    byId('number').textContent = selected?.id ?? '';
+    if (!selected) return;
+    byId('subject').textContent = selected.title;
+    byId('status').textContent = selected.status;
+    byId('status').className = 'tag ' + statusColors[selected.status];
+    byId('place').textContent = selected.place;
+    byId('time').textContent = selected.time + ' 报修';
+    byId('description').textContent = selected.description;
+    priority.value = selected.draft;
+    const dirty = selected.draft !== selected.level;
+    byId('dirty').hidden = !dirty || !!saveTimer;
+    priority.disabled = !!saveTimer;
+    save.disabled = !!saveTimer || !dirty;
+    save.textContent = saveTimer ? '保存中…' : '保存修改';
+  }
+
+  function renderTickets() {
+    const query = search.value.trim().toLowerCase();
+    const visible = jobs.filter(job =>
+      [job.id, job.title, job.place].some(value => value.toLowerCase().includes(query)) &&
+      (!statusFilter.value || job.status === statusFilter.value) &&
+      (!levelFilter.value || job.level === levelFilter.value)
+    );
+    if (!visible.includes(selected)) selected = null;
+    byId('total').textContent = visible.length + ' 条';
+    tickets.replaceChildren();
+    if (!visible.length) tickets.innerHTML = '<p class="empty">没有匹配的工单，请调整筛选条件</p>';
+    for (const job of visible) {
+      const row = document.createElement('button');
+      row.className = 'ticket';
+      row.innerHTML = `
+        <span><b>${job.title}</b><small>${job.id} · ${job.place}</small></span>
+        <span class="tag ${statusColors[job.status]}">${job.status}</span>
+        <span class="level ${levels[job.level]}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4l7-1 7 2v10l-7-2-7 1"/></svg>
+          ${job.level}
+        </span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
+      if (job === selected) row.setAttribute('aria-current', 'true');
+      row.addEventListener('click', () => {
+        tickets.querySelector('[aria-current]')?.removeAttribute('aria-current');
+        row.setAttribute('aria-current', 'true');
+        selected = job;
+        showDetails();
+      });
+      tickets.append(row);
+    }
+    showDetails();
+  }
+
+  function filterTickets() {
+    renderTickets();
+    tickets.scrollTop = 0;
+  }
+
+  function clearFilters() {
+    search.value = statusFilter.value = levelFilter.value = '';
+    filterTickets();
+  }
+
+  search.addEventListener('input', filterTickets);
+  statusFilter.addEventListener('change', filterTickets);
+  levelFilter.addEventListener('change', filterTickets);
+  byId('clear').addEventListener('click', clearFilters);
+  priority.addEventListener('change', () => {
+    selected.draft = priority.value;
+    showDetails();
+  });
+
+  save.addEventListener('click', () => {
+    if (saveTimer || !selected || selected.level === selected.draft) return;
+    // 保存绑定到发起修改的工单，等待时仍可浏览其他工单。
+    const job = selected;
+    result.classList.remove('success');
+    result.textContent = job.id + ' 正在保存…';
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      job.level = job.draft;
+      byId('save-count').textContent = ++saveCount;
+      result.textContent = job.id + ' 已保存 · 优先级：' + job.level;
+      result.classList.add('success');
+      renderTickets();
+    }, 1000);
+    showDetails();
+  });
+
+  // 路线顺序以列表中的实际位置为准。
+  const route = byId('route');
+  const stops = [...route.children];
+  const stopName = card => card.querySelector('b').textContent;
+  let drag = null;
+
+  function updateOrder() {
+    const cards = [...route.children];
+    cards.forEach((card, i) => {
+      card.querySelector('.up').disabled = i === 0;
+      card.querySelector('.down').disabled = i === cards.length - 1;
+    });
+    byId('order').textContent = cards.map(stopName).join(' → ');
+  }
+
+  function moveCard(card, index) {
+    const others = [...route.children].filter(other => other !== card);
+    route.insertBefore(card, others[index] ?? null);
+    updateOrder();
+  }
+
+  for (const card of stops) {
+    card.firstElementChild.insertAdjacentHTML('afterbegin',
+      '<svg class="handle" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h0m8 0h0M8 12h0m8 0h0M8 19h0m8 0h0"/></svg>');
+    const moves = document.createElement('div');
+    moves.className = 'row moves';
+    for (const [direction, label, step] of [['up', '上移', -1], ['down', '下移', 1]]) {
+      const button = document.createElement('button');
+      button.className = direction;
+      button.setAttribute('aria-label', label + stopName(card));
+      button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg>' + label;
+      button.addEventListener('click', () => {
+        if (drag) cancelDrag();
+        moveCard(card, [...route.children].indexOf(card) + step);
+        const nextFocus = button.disabled ? moves.querySelector('button:enabled') : button;
+        nextFocus.focus();
+      });
+      moves.append(button);
+    }
+    card.append(moves);
+  }
+
+  // 拖动期间只预览位移，松开指针后再提交新顺序。
+  route.addEventListener('pointerdown', event => {
+    const card = event.target.closest('.stop');
+    if (drag || !card || !event.isPrimary || event.button !== 0 || event.target.closest('button')) return;
+    const cards = [...route.children];
+    const boxes = cards.map(item => item.getBoundingClientRect());
+    const from = cards.indexOf(card);
+    drag = { card, cards, boxes, from, start: event.clientY, id: event.pointerId };
+    card.setPointerCapture(event.pointerId);
+  });
+
+  function dropIndex(event) {
+    const { boxes, from, start } = drag;
+    const delta = event.clientY - start;
+    if (Math.abs(delta) < 5) return from;
+    const x = event.clientX;
+    const y = event.clientY;
+    if (x < boxes[0].left || x > boxes[0].right || y < boxes[0].top - 20 || y > boxes.at(-1).bottom + 20) return from;
+    const step = boxes[1].top - boxes[0].top;
+    return Math.max(0, Math.min(boxes.length - 1, from + Math.round(delta / step)));
+  }
+
+  route.addEventListener('pointermove', event => {
+    if (event.pointerId !== drag?.id) return;
+    const { card, cards, boxes, from, start } = drag;
+    const to = dropIndex(event);
+    card.classList.add('dragging');
+    const preview = cards.filter(item => item !== card);
+    preview.splice(to, 0, card);
+    cards.forEach((item, i) => {
+      const dy = item === card ? event.clientY - start : boxes[preview.indexOf(item)].top - boxes[i].top;
+      item.style.transform = 'translateY(' + dy + 'px)';
+    });
+  });
+
+  function cancelDrag() {
+    if (!drag) return;
+    const { card, id } = drag;
+    drag = null;
+    if (card.hasPointerCapture(id)) card.releasePointerCapture(id);
+    card.classList.remove('dragging');
+    for (const item of stops) item.style.transform = '';
+  }
+
+  route.addEventListener('pointerup', event => {
+    if (event.pointerId !== drag?.id) return;
+    const { card, from } = drag;
+    const to = dropIndex(event);
+    cancelDrag();
+    if (from !== to) moveCard(card, to);
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    route.addEventListener(type, event => {
+      if (event.pointerId === drag?.id) cancelDrag();
+    });
+  }
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') cancelDrag();
+  });
+  window.addEventListener('blur', cancelDrag);
+
+  const people = byId('people');
+  const staff = [
+    ['林晓', '暖通组'], ['周远', '电气组'], ['何雨', '给排水组'], ['杨帆', '综合组'],
+    ['沈宁', '电气组'], ['吴桐', '综合组'], ['李航', '暖通组'], ['齐悦', '给排水组'],
+    ['程浩', '综合组'], ['赵岚', '暖通组'], ['余安', '给排水组'], ['陈默', '电气组'],
+    ['陆川', '暖通组'], ['苏晴', '电气组'], ['郑宇', '综合组'], ['顾宁', '给排水组']
+  ];
+  byId('staff-count').textContent = staff.length + ' 人';
+  staff.forEach(([name, team], i) => {
+    const label = document.createElement('label');
+    const code = 'P-' + (301 + i);
+    label.className = 'person';
+    label.innerHTML = `<input type="radio" name="owner" value="${code}">
+      <span>${name}</span><span class="muted">${team}</span><span class="muted">${code}</span>`;
+    label.querySelector('input').addEventListener('change', () => {
+      byId('owner').textContent = [name, team, code].join(' · ');
+    });
+    people.append(label);
+  });
+
+  function reset() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    saveCount = 0;
+    byId('save-count').textContent = saveCount;
+    result.classList.remove('success');
+    result.textContent = '暂无保存记录';
+    for (const job of jobs) job.level = job.draft = job.initial;
+    selected = jobs[0];
+    clearFilters();
+    cancelDrag();
+    route.append(...stops);
+    updateOrder();
+    for (const radio of people.querySelectorAll('input')) radio.checked = false;
+    people.scrollTop = 0;
+    byId('owner').textContent = '未选择';
+  }
+
+  byId('reset').addEventListener('click', reset);
+  reset();
+</script>
+</body>
+</html>

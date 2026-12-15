@@ -244,12 +244,32 @@ def test_bad_expect_timeout_is_rejected_before_actions(wait_value):
 
 
 def test_async_checkpoint_times_out_without_more_input():
+    from unittest.mock import patch
+
     page = fixture_page("Pending")
-    result = asyncio.run(checkpoints.wait_for_page(
-        page, {"accessible_text_contains": "Confirmed"}, refresh=True, timeout_ms=30,
-    ))
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+
+        # Freeze wait_for's clock during the first check. Only the poll delay consumes time.
+        async def advance(delay):
+            nonlocal now
+            now += delay
+
+        with (
+            patch.object(loop, "time", lambda: now),
+            patch.object(checkpoints, "asyncio", wraps=asyncio) as local_asyncio,
+        ):
+            local_asyncio.sleep = advance
+            return await checkpoints.wait_for_page(
+                page, {"accessible_text_contains": "Confirmed"}, refresh=True, timeout_ms=30,
+            )
+
+    result = asyncio.run(run())
     assert result.code == "checkpoint_timeout"
     assert result.unmatched == ("accessible_text_contains",)
+    page.send.assert_awaited_once_with("Accessibility.getFullAXTree", session_id="session", timeout=8.0)
 
 
 def test_async_checkpoint_stops_on_navigation_between_polls(monkeypatch):

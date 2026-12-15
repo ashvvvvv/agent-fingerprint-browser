@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>新建测试记录 · 协同验收</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #18263e;
+      --muted: #56657b;
+      --line: #dfe5ee;
+      --blue: #2455cf;
+      font: 16px/1.6 system-ui, "Microsoft YaHei", sans-serif;
+      color: var(--ink);
+      background: #f5f7fb;
+    }
+    * { box-sizing: border-box; }
+    body, h1, h2, p, ol { margin: 0; }
+    main { width: min(860px, 92%); margin: clamp(24px, 7vh, 72px) auto 40px; }
+    header, .row, button, .check, .caption, .guide { display: flex; align-items: center; gap: 10px; }
+    header { margin-bottom: 22px; gap: 14px; }
+    h1 { font-size: clamp(1.2rem, 4vw, 1.55rem); line-height: 1.35; }
+    h2 { font-size: 1rem; }
+    small, .caption, .detail, .guide, #empty { font-size: .875rem; color: var(--muted); }
+    svg {
+      width: 18px; height: 18px; flex: none;
+      stroke: currentColor; stroke-width: 1.8; fill: none;
+      stroke-linecap: round; stroke-linejoin: round;
+    }
+    .logo { width: 48px; height: 48px; padding: 11px; background: var(--blue); color: white; border-radius: 14px; }
+    button, input { font: inherit; color: inherit; }
+    button {
+      justify-content: center; gap: 7px; min-height: 44px; padding: 9px 16px;
+      font-size: .9375rem; font-weight: 600; border: 1px solid #becadb;
+      border-radius: 9px; background: white; cursor: pointer;
+    }
+    button:hover { background: #edf3ff; border-color: #8296b6; }
+    :focus-visible { outline: 3px solid #295bda; outline-offset: 3px; }
+    #reset { margin-left: auto; flex: none; }
+    .card {
+      border: 1px solid var(--line); border-radius: 16px; background: white;
+      box-shadow: 0 3px 10px #25365a08;
+    }
+    .workspace { display: grid; grid-template-columns: 1.15fr 1fr; }
+    form, .results, .history { min-width: 0; padding: clamp(18px, 4vw, 30px); }
+    form { align-self: center; }
+    label[for="record-name"] { display: block; font-weight: 600; margin-bottom: 8px; }
+    #record-name {
+      display: block; width: 100%; padding: 10px 13px; background: white;
+      border: 1px solid #96a6be; border-radius: 9px;
+    }
+    #record-name::placeholder { color: #65748a; }
+    .check { width: fit-content; min-height: 44px; margin: 6px 0 14px; cursor: pointer; font-size: .9375rem; }
+    #fault { width: 18px; height: 18px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+    #save { flex: 1; color: white; background: var(--blue); border-color: transparent; }
+    #save:hover { background: #1843af; }
+    #save:disabled { background: #506993; cursor: wait; }
+    .results {
+      border-left: 1px solid var(--line); border-radius: 0 16px 16px 0;
+      background: #fafbfd; font-variant-numeric: tabular-nums;
+    }
+    .caption { gap: 8px; }
+    .caption::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #8999b1; }
+    .results h2 { margin-top: 3px; font-size: 1.25rem; }
+    .detail { margin-top: 3px; overflow-wrap: anywhere; }
+    #saved-name { color: var(--ink); white-space: pre-wrap; }
+    [data-state="pending"] .caption::before, .advanced .caption::before { background: var(--blue); }
+    [data-state="success"] { color: #087452; }
+    [data-state="success"] .caption::before { background: #09825e; }
+    [data-state="error"] { color: #b32432; }
+    [data-state="error"] .caption::before { background: #c33243; }
+    .step { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+    .guide { align-items: flex-start; margin: 22px 4px; }
+    .guide svg { margin-top: 3px; color: var(--blue); }
+    .guide h2 { margin-bottom: 4px; color: var(--ink); font-size: .9375rem; }
+    .guide p + p { margin-top: 3px; }
+    .history { padding-block: 18px; }
+    .history .row { justify-content: space-between; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+    #empty { padding-top: 14px; }
+    ol { padding: 0; list-style: none; }
+    li { display: flex; gap: 16px; padding: 10px 0; font-size: .9rem; }
+    li + li { border-top: 1px solid #eef1f6; }
+    time { color: var(--muted); font: .84rem/1.75 ui-monospace, Consolas, monospace; }
+    @media (max-width: 660px) {
+      .workspace { grid-template-columns: 1fr; }
+      .results { border: 0; border-top: 1px solid var(--line); border-radius: 0 0 16px 16px; }
+      .results h2 { font-size: 1.125rem; }
+      .step { margin-top: 12px; padding-top: 12px; }
+      header { gap: 10px; margin-bottom: 16px; }
+      .logo { width: 40px; height: 40px; padding: 8px; border-radius: 11px; }
+      button { padding-inline: 12px; }
+      .guide { margin-block: 18px; }
+      li { gap: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="4" y="4" width="16" height="18" rx="3"/>
+        <rect x="8" y="2" width="8" height="4" rx="1.5" fill="#2455cf"/>
+        <path d="m8 14 3 3 5-6"/>
+      </svg>
+      <div>
+        <h1>新建测试记录</h1>
+        <small>协同验收 · 仅在本页运行</small>
+      </div>
+      <button id="reset" type="reset" form="record-form">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v6h6M3 11a9 9 0 1 1 2 7"/></svg>
+        重置
+      </button>
+    </header>
+
+    <div class="card workspace">
+      <form id="record-form" autocomplete="off">
+        <label for="record-name">记录名称</label>
+        <input id="record-name" type="text" required pattern=".*\S.*" title="请输入非空白名称" placeholder="输入测试用名称">
+        <label class="check" for="fault">
+          <input id="fault" type="checkbox">模拟故障
+        </label>
+        <div class="row">
+          <button id="save" type="submit">保存记录</button>
+          <button id="next" type="button">
+            下一步
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6"/></svg>
+          </button>
+        </div>
+      </form>
+
+      <div class="results">
+        <div id="result" data-state="idle" aria-live="polite" aria-atomic="true">
+          <p class="caption">保存状态<span id="total"></span></p>
+          <h2 id="save-status" data-count="0">尚未保存</h2>
+          <p class="detail">最近保存的名称　<bdi id="saved-name">—</bdi></p>
+        </div>
+        <div class="step">
+          <p class="caption">流程进度</p>
+          <h2 id="step-status" aria-live="polite" aria-atomic="true">已进入下一步 0 次</h2>
+        </div>
+      </div>
+    </div>
+
+    <section class="guide">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg>
+      <div>
+        <h2>人工验收</h2>
+        <p>输入虚构名称并保存。等约 350 毫秒，核对名称和次数，确认成功后再点「下一步」。</p>
+        <p>重置后勾选「模拟故障」，重新填写并保存。遇到错误就停下，核对两项计数和事件顺序。</p>
+      </div>
+    </section>
+
+    <section class="card history" aria-labelledby="history-title">
+      <div class="row"><h2 id="history-title">事件记录</h2><small>最新在前</small></div>
+      <p id="empty">暂无操作</p>
+      <ol id="events" role="list"></ol>
+    </section>
+  </main>
+
+  <script>
+    const byId = id => document.getElementById(id);
+    const form = byId('record-form');
+    const save = byId('save');
+    const saveStatus = byId('save-status');
+    const step = byId('step-status');
+    const events = byId('events');
+    let saves = 0;
+    let steps = 0;
+    let timer = null;
+
+    function log(message) {
+      const now = new Date();
+      const entry = document.createElement('li');
+      const time = document.createElement('time');
+      time.dateTime = now.toISOString();
+      time.textContent = now.toTimeString().slice(0, 8) + '.' + String(now.getMilliseconds()).padStart(3, '0');
+      entry.append(time, message);
+      events.prepend(entry);
+      byId('empty').hidden = true;
+    }
+
+    function showResult(state, text) {
+      byId('result').dataset.state = state;
+      byId('total').textContent = state === 'error' ? `· 累计成功 ${saves} 次` : '';
+      saveStatus.dataset.count = saves;
+      saveStatus.textContent = text;
+      save.disabled = state === 'pending';
+    }
+
+    function showStep() {
+      step.textContent = `已进入下一步 ${steps} 次`;
+      step.parentElement.classList.toggle('advanced', steps > 0);
+    }
+
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (timer !== null) return;
+      const name = byId('record-name').value.trim();
+      const fail = byId('fault').checked;
+      showResult('pending', '正在保存…');
+      log(fail ? '发起保存（模拟故障）' : '发起保存');
+      timer = setTimeout(() => {
+        timer = null;
+        if (fail) {
+          // 避免初始页面的原始文本包含完整的结果字样。
+          showResult('error', '保存' + '失败');
+          log('触发模拟故障，未写入');
+          return;
+        }
+        saves += 1;
+        byId('saved-name').textContent = name;
+        showResult('success', `已保存 ${saves} 次`);
+        log('写入完成');
+      }, 350);
+    });
+
+    byId('next').addEventListener('click', () => {
+      steps += 1;
+      showStep();
+      log('点击了「下一步」');
+    });
+
+    form.addEventListener('reset', () => {
+      clearTimeout(timer);
+      timer = null;
+      saves = steps = 0;
+      byId('saved-name').textContent = '—';
+      showResult('idle', '尚未保存');
+      showStep();
+      events.replaceChildren();
+      byId('empty').hidden = false;
+    });
+  </script>
+</body>
+</html>
