@@ -1,6 +1,7 @@
 """Reads can be repeated, input must not be replayed when a receipt is lost."""
 import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -122,3 +123,67 @@ def test_error_after_failure_retains_stop_reason_and_never_advances(monkeypatch)
         "observation_error": "TRANSIENT_EXHAUSTED", "next_action": "observe_before_retry",
         "stopped_at_step": 0, "reason": "checkpoint_failed",
     }
+
+
+def _live_page(text="Ready"):
+    page = fixture_page(text)
+    page._ws = SimpleNamespace(closed=False, close=AsyncMock())
+    return page
+
+
+def _torn_read():
+    return harness._DocumentChanged(
+        "The active document changed during observation. Observe again for fresh references.",
+        "OBSERVATION_PAGE_CHANGED", 409, {"next_action": "observe_fresh_page"},
+    )
+
+
+def test_torn_document_read_is_reread_in_place_on_the_same_tab():
+    page = _live_page()
+    core = connected(page)
+    core._capture_once_on_session = AsyncMock(side_effect=[
+        _torn_read(),
+        ("fresh compact", None, {"url": page.active_url, "title": "Ready", "total_dom_nodes": 5}),
+    ])
+    text, _, meta = asyncio.run(core.observe("env-01", max_retries=2))
+    assert text.startswith("fresh compact") and meta["retries_used"] == 1
+    assert "[RETRY_RECOVERY: recovered_or_completed_after=1_retries]" in text
+    assert core._capture_once_on_session.await_count == 2
+    assert core._get_exclusive_session.await_count == 1
+
+
+@pytest.mark.parametrize("change", ["other_tab", "closed", "budget"])
+def test_torn_read_is_not_retried_after_tab_change_or_out_of_budget(change):
+    async def check():
+        page = _live_page()
+        core = connected(page)
+
+        async def torn(*args, **kwargs):
+            if change == "other_tab":
+                page.active_target_id = "replacement"
+            elif change == "closed":
+                page._ws.closed = True
+            raise _torn_read()
+
+        core._capture_once_on_session = AsyncMock(side_effect=torn)
+        with pytest.raises(constants.HarnessError) as error:
+            await core.observe("env-01", max_retries=0 if change == "budget" else 2)
+        assert error.value.error_code == "OBSERVATION_PAGE_CHANGED"
+        assert core._capture_once_on_session.await_count == 1
+        assert core._get_exclusive_session.await_count == 1
+
+    asyncio.run(check())
+
+
+def test_scroll_receipt_downgrades_to_full_receipt_after_torn_read():
+    page = _live_page()
+    core = connected(page)
+    core._capture_once_on_session = AsyncMock(side_effect=[
+        _torn_read(),
+        ("full receipt", None, {"url": page.active_url, "title": "Ready", "total_dom_nodes": 5}),
+    ])
+    text, _, _ = asyncio.run(core.observe("env-01", mode="scroll_receipt", max_retries=1))
+    assert text.startswith("full receipt")
+    assert [call.kwargs["mode"] for call in core._capture_once_on_session.await_args_list] == [
+        "scroll_receipt", "receipt",
+    ]

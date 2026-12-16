@@ -111,6 +111,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Target workspace ID (e.g. 'env-01', 'env-02'), or 'auto' to pick a free workspace.",
                 },
+                "tab_resume": {
+                    "type": "string", "pattern": "^tab1_[0-9a-f]{32}$",
+                    "description": "Reclaim an exact open tab after restart using TAB_RESUME and explicit env_id. Observe before acting.",
+                },
                 "tags": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -173,7 +177,8 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "name": "fp_act",
         "description": (
             "Start with click, fill, press or scroll on fresh @eN refs. Use scroll with the panel ref for scroll-y/x. "
-            "Batch predictable steps, check executed/stopped, and use observe_after=compact for fresh refs after changes. "
+            "Batch predictable steps and check executed/stopped. For scrolling alone use the default receipt (root offset). "
+            "Request observe_after=compact for fresh refs. "
             "For coordinates specify x, y and coord_space. If action outcome is unknown, "
             "observe the page before retrying; do not replay the batch. Never use this tool "
             "to interact with human verification challenges. Stop this workflow and notify the user in chat; "
@@ -550,6 +555,7 @@ class DualFramingStdioServer:
                     mode="exclusive",
                     request_id=req_id,
                     tags=tags_arg,
+                    tab_resume=args.get("tab_resume"),
                 )
                 return {
                     "content": self._build_content_blocks(json.dumps(res, ensure_ascii=False, indent=2)),

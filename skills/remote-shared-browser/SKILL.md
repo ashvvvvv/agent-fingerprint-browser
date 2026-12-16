@@ -20,7 +20,7 @@ Always prefer the **`fp_browser` MCP tools** (registered in Hermes as `mcp__fp_b
 | MCP Tool Name | Hermes Tool Name | Purpose |
 | :--- | :--- | :--- |
 | `fp_list_envs` | `mcp__fp_browser__fp_list_envs` | List authorized workspaces, `tags`, `pool_eligible` (`true` = in auto-allocation pool; `false` = protected explicit-only account), border colors, running state, `availability`, active tab summary, lease status, and handoff state. Accepts optional `tag` filter (comma-separated for multi-tag AND matching). |
-| `fp_claim_env` | `mcp__fp_browser__fp_claim_env` | Claim an exclusive workspace lease (`env_id` or `"auto"`, optionally filtered by `tags: [...]` when claiming from the auto-allocation pool; workspaces with `pool_eligible=false` are skipped by `"auto"` and require an explicit `env_id`) and start the workspace in the background without stealing desktop focus. |
+| `fp_claim_env` | `mcp__fp_browser__fp_claim_env` | Claim an exclusive workspace lease (`env_id` or `"auto"`, optionally filtered by `tags: [...]` when claiming from the auto-allocation pool; workspaces with `pool_eligible=false` are skipped by `"auto"` and require an explicit `env_id`) and start the workspace in the background without stealing desktop focus. Pass `tab_resume` with a `TAB_RESUME` bookmark and explicit `env_id` to reclaim that exact open tab after a restart. |
 | `fp_observe` | `mcp__fp_browser__fp_observe` | Read-only workspace snapshot returning a 5-line HUD header, `@eN` interactive refs, and optional out-of-band `[N]` visual marks (`mode="som"`). |
 | `fp_act` | `mcp__fp_browser__fp_act` | Execute single or batched native actions (`click`, `type`, `fill`, `press`, `scroll`, `drag_slider`, `drag_to`, `navigate`, `switch_tab`, `back_or_close_popup`) with automatic micro-settle and popup tab following. |
 | `fp_verify_readonly` | `mcp__fp_browser__fp_verify_readonly` | Independent hardware-enforced read-only inspection (`mode="som"`), automatically acquiring and releasing a short-lived `readonly` lease. |
@@ -72,6 +72,20 @@ If a checkpoint fails, observe the page before deciding how to continue. Never r
 on `ACTION_OUTCOME_UNKNOWN` or `POST_ACTION_OBSERVATION_FAILED`. Inspect `executed_steps`,
 `verified_steps` (zero-based indices), and the stop reason when available. On
 `OBSERVATION_PAGE_CHANGED`, discard old references and observe again. Observation retries do not reload the page.
+
+When a torn read hits a document change on the same live tab, the client re-reads in place with
+backoff without replaying input; only a changed tab or connection surfaces `OBSERVATION_PAGE_CHANGED`.
+
+Every observation ends with a stable tab bookmark `[TAB_RESUME: tab1_<32 hex>]` (also in
+`meta.tab_resume`), and `POST_ACTION_OBSERVATION_FAILED.details.tab_resume` carries the same bookmark.
+After the MCP process exits or restarts, call `fp_claim_env(env_id=..., tab_resume="tab1_...")` with
+an explicit workspace ID to reclaim that exact tab (exclusive, non-ephemeral leases only). The bookmark
+is derived from gateway origin, workspace, browser instance, and tab ID only — it contains no URL,
+title, or gateway token. If the tab is missing, duplicated, or cannot be confirmed, the claim returns
+`409 TAB_RESUME_NOT_FOUND`, releases the newly claimed lease, and never silently falls back to a default
+tab. A resumed session never inherits `close_popup` rights. Omit `tab_resume` or call `fp_release_env`
+to return to normal default-tab selection.
+
 For ordinary text fields, `text_mode: "insert"` avoids per-key traffic; leave the default for
 widgets whose behavior depends on key events. If a freshly observed top-level text field
 does not require a pointer click, use `focus_mode: "element"` with its `ref` and
@@ -80,7 +94,7 @@ text to the previously focused element.
 
 ### Scrolling, readback, and constrained list sorting
 
-A `scroll` sends one wheel event by default. `wheel_steps` is scroll-only, accepts integers `1..3` (default `1`), and splits the same total delta across events for pages that need multiple wheel events; it does not repeat the full distance. Use a fresh named `ref` to direct the wheel to a local scroll area. When the browser reports a known range, the element state may include `[scroll-y=current/max]` in CSS pixels. `ROOT_SCROLL` is top-level only; a missing local state is not proof that a region cannot scroll.
+A `scroll` sends one wheel event by default. `wheel_steps` is scroll-only, accepts integers `1..3` (default `1`), and splits the same total delta across events for pages that need multiple wheel events; it does not repeat the full distance. Use a fresh named `ref` to direct the wheel to a local scroll area. When the browser reports a known range, the element state may include `[scroll-y=current/max]` in CSS pixels. `ROOT_SCROLL` is top-level only; a missing local state is not proof that a region cannot scroll. For a pure `scroll` batch with no `expect` and no interruption, the default `observe_after="receipt"` directly returns `[ROOT_SCROLL: x=... y=... CSS px]` (and `meta.root_scroll_css`) without a full DOM snapshot; it still reads the full accessibility tree for compliance gates and falls back to the full receipt when evidence is missing. Do not switch to `compact` just to read the scroll position.
 
 `[PAGE_STATUS]` is a small readout of accessible `status`, `alert`, or live-region text (up to five messages, 160 characters each, only when no compliance gate or dialog is active), not general page content. `fp_observe(full_ax=true)` adds at most 40 unique accessible names and may include offscreen text; it is not the full DOM. For `fp_act`, the summary is returned only with `observe_after=compact`, `som`, or `raw`; the default `receipt` and `none` do not include it.
 

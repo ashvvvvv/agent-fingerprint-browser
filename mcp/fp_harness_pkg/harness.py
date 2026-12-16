@@ -32,6 +32,11 @@ _REF_ACTIONS = {"drag_slider": (slider.validate, slider.drag_slider), "drag_to":
                 "scroll_panel": (scoped_keys.validate, scoped_keys.press),
                 "menu_key": (scoped_keys.validate, scoped_keys.press)}
 
+
+class _DocumentChanged(const.HarnessError):
+    """Only a torn read within one live target can be retried in place."""
+
+
 class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
     def __init__(self, default_owner: str | None = None) -> None:
         self._gw: const.GatewayEndpointConfig | None = None
@@ -48,14 +53,15 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         )[:40]
 
     @staticmethod
-    def _is_transient_page_failure(url: str, title: str, total_dom_nodes: int) -> str:
+    def _is_transient_page_failure(url: str, title: str, total_dom_nodes: int | None) -> str:
         u_low = (url or "").lower()
         if u_low.startswith("chrome-error://"):
             return "chrome_error_interstitial"
         for pat in const.TRANSIENT_HTTP_TITLE_PATTERNS:
             if pat.search(title or ""):
                 return f"http_gateway_error_title:{title[:40]}"
-        if u_low and not u_low.startswith(("about:", "chrome://", "data:")) and total_dom_nodes <= 3:
+        if (total_dom_nodes is not None and total_dom_nodes <= 3
+                and u_low and not u_low.startswith(("about:", "chrome://", "data:"))):
             return "empty_unready_document"
         return ""
 
@@ -84,10 +90,26 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         def require_same_page():
             if observed_page != page_identity():
                 cdp.invalidate_page_refs()
-                raise const.HarnessError(
+                raise _DocumentChanged(
                     "The active document changed during observation. Observe again for fresh references.",
                     "OBSERVATION_PAGE_CHANGED", 409, {"next_action": "observe_fresh_page"},
                 )
+
+        if mode == "scroll_receipt":
+            # Pure wheel batches need an offset and live gate signals, never a
+            # new coordinate table. Treat missing evidence as a full-read case.
+            metrics, ax, _ = await obs.gather_reads(
+                cdp.send("Page.getLayoutMetrics", session_id=sid, timeout=10.0),
+                cdp.send("Accessibility.getFullAXTree", session_id=sid, timeout=12.0),
+                cdp.refresh_tab_list(),
+            )
+            require_same_page()
+            offset = obs.root_scroll_offset(metrics)
+            if offset is not None and isinstance(ax.get("nodes"), list) and len(ax["nodes"]) > 3:
+                labels, _, _ = checkpoints.inspect_labels(ax, {})
+                if labels:
+                    return obs.build_action_receipt(cdp, labels, [], None, root_scroll=offset)
+            mode = "receipt"
 
         results = await obs.capture_read_bundle(
             cdp, sid, want_image=want_image, load_profile_meta=load_profile_meta
@@ -146,6 +168,10 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         )
 
         require_same_page()
+        # A hint can overlap two independent pointer reads. Input dispatch
+        # always rechecks fresh metrics and discards a mismatched prediction.
+        if observed_page[2] and "cssVisualViewport" in metrics_res:
+            cdp.pointer_viewport_hint = (observed_page, (page_x, page_y))
         cur_sigs = {r.signature() for r in refs}
         if cdp._prev_url_for_delta and cdp._prev_url_for_delta == cdp.active_url and cdp._prev_signatures:
             added_sigs = cur_sigs - cdp._prev_signatures
@@ -272,6 +298,16 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         st = f" [{','.join(r.states)}]" if r.states else ""
         return f"{prefix}@e{r.index} [{r.role}]{lbl}{val}{st} ({int(round(x))},{int(round(y))} {int(round(w))}x{int(round(h))})"
 
+    @staticmethod
+    async def _can_reread_document(cdp, binding, attempt: int) -> bool:
+        """Limit retries to the same live tab. Never reattach or replay an action here."""
+        sid, tid = binding
+        if not sid or not tid:
+            return False
+        await asyncio.sleep(0.08 * 2 ** min(attempt, 2))
+        return (cdp.is_open and cdp.active_session_id == sid and cdp.active_target_id == tid
+                and tid in cdp.known_pages)
+
     async def _observe_unlocked(
         self,
         env_id: str,
@@ -282,9 +318,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         max_retries: int = 3,
         action_session: tuple[cdp_session.NativeCDPSession, const.LeaseRecord] | None = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
-        """Observe under the workspace lock; reuse a live action session on the first attempt only."""
+        """Observe under the workspace lock, retrying reads only, within a single budget."""
         eff_mode = str(mode or "compact").strip().lower()
-        if eff_mode not in ("compact", "som", "raw", "raw_image", "receipt"):
+        if eff_mode not in ("compact", "som", "raw", "raw_image", "receipt", "scroll_receipt"):
             eff_mode = "compact"
 
         gw = self._get_gw()
@@ -294,10 +330,11 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
         for attempt in range(total_attempts):
             try:
-                if attempt == 0 and action_session is not None and action_session[0].is_open:
+                if action_session is not None and action_session[0].is_open:
                     cdp, lease = action_session
                 else:
                     cdp, lease = await self._get_exclusive_session(env_id)
+                action_session = None
                 if getattr(cdp, "open_dialogs", None):
                     return dialogs.receipt(cdp)
                 # A receipt gets its gate signals from a fresh page read and does
@@ -309,16 +346,24 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     val = pdata.get("profile") if st == 200 and isinstance(pdata, dict) else None
                     return val if isinstance(val, dict) else None
 
-                capture_options = {} if eff_mode == "receipt" else {"load_profile_meta": load_profile_meta}
-                text, img_bytes, meta = await self._capture_once_on_session(
-                    cdp,
-                    lease=lease,
-                    env_meta=None,
-                    mode=eff_mode,
-                    full_ax=full_ax,
-                    max_elements=max(10, min(150, int(max_elements))),
-                    **capture_options,
-                )
+                capture_options = {} if eff_mode in ("receipt", "scroll_receipt") else {"load_profile_meta": load_profile_meta}
+                binding = (getattr(cdp, "active_session_id", None), getattr(cdp, "active_target_id", None))
+                try:
+                    text, img_bytes, meta = await self._capture_once_on_session(
+                        cdp, lease=lease, env_meta=None, mode=eff_mode, full_ax=full_ax,
+                        max_elements=max(10, min(150, int(max_elements))), **capture_options,
+                    )
+                except _DocumentChanged:
+                    if attempt + 1 >= total_attempts or not await self._can_reread_document(cdp, binding, attempt):
+                        raise
+                    if eff_mode == "scroll_receipt":
+                        eff_mode = "receipt"
+                    action_session = (cdp, lease)
+                    retries_used += 1
+                    continue
+                if bookmark := self._tab_resume(cdp):
+                    meta["tab_resume"] = bookmark
+                    text += f"\n[TAB_RESUME: {bookmark}]"
                 transient_reason = self._is_transient_page_failure(
                     meta["url"], meta["title"], meta["total_dom_nodes"]
                 )
@@ -432,6 +477,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     if cdp is None or not cdp.is_open:
                         cdp = await self._connect_cdp_for_lease(ro_lease)
                     env_meta = claim_data.get("profile") if isinstance(claim_data.get("profile"), dict) else None
+                    binding = (cdp.active_session_id, cdp.active_target_id)
                     text, img_bytes, meta = await self._capture_once_on_session(
                         cdp,
                         lease=ro_lease,
@@ -449,6 +495,11 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         continue
                     meta["retries_used"] = retries_used
                     return text, img_bytes, meta
+                except _DocumentChanged:
+                    if attempt >= 3 or not await self._can_reread_document(cdp, binding, attempt):
+                        raise
+                    retries_used += 1
+                    continue
                 except const.HarnessError as he:
                     if he.status in (403, 409, 423) or he.error_code in (
                         "FORBIDDEN",
@@ -896,6 +947,10 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                 observation_start = clock() if include_timing else 0
                 obs_text, obs_img, obs_meta = "", None, {}
                 if obs_mode != "none":
+                    bookmark = self._tab_resume(cdp)
+                    if (obs_mode == "receipt" and not stopped_reason and not expected
+                            and all(kind == "scroll" for kind in kinds)):
+                        obs_mode = "scroll_receipt"
                     try:
                         obs_text, obs_img, obs_meta = await self._observe_unlocked(
                             clean_eid, mode=obs_mode, max_retries=max_retries, action_session=(cdp, action_lease),
@@ -912,6 +967,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             "verified_steps": [s["step"] for s in step_results if s.get("checkpoint", {}).get("ok")],
                             "next_action": summary_obj.get("next_action", "observe_before_retry"),
                         }
+                        if bookmark:
+                            details["tab_resume"] = bookmark
                         if stopped_at_step is not None:
                             details.update(stopped_at_step=stopped_at_step, reason=stopped_reason)
                         raise const.HarnessError(

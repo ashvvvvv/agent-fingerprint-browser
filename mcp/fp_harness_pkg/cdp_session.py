@@ -56,6 +56,7 @@ class NativeCDPSession:
         self._pending_page_input: set[int] = set()
         self._closed_code: int | None = None
         self._closed_reason: str = ""
+        self._last_reply_mono: float | None = None
 
         # Active page target tracking
         self.active_target_id: str = ""
@@ -121,6 +122,13 @@ class NativeCDPSession:
         self.last_compliance_reason = ""
         self.last_ax_texts = []
         self._last_compliance_url = ""
+
+    @property
+    def recently_responsive(self) -> bool:
+        """Only successful command replies count, never unsolicited events."""
+        return (self.is_open and self._reader_task is not None and not self._reader_task.done()
+                and self._closed_code is None and not self._pending and self._last_reply_mono is not None
+                and 0 <= time.monotonic() - self._last_reply_mono < 5.0)
 
     @property
     def is_open(self) -> bool:
@@ -228,6 +236,7 @@ class NativeCDPSession:
         await self._bootstrap_targets()
 
     async def close(self) -> None:
+        self._last_reply_mono = None
         ws = self._ws
         self._ws = None
         if self._reader_task is not None:
@@ -489,6 +498,7 @@ class NativeCDPSession:
                 raise self._build_disconnect_error() from None
             resp = await asyncio.wait_for(fut, timeout=timeout)
         except asyncio.TimeoutError:
+            self._last_reply_mono = None
             raise TimeoutError(f"CDP command '{method}' timed out after {timeout:.1f}s") from None
         finally:
             self._pending.pop(req_id, None)
@@ -506,6 +516,8 @@ class NativeCDPSession:
             msg = str(err_obj.get("message") or "CDP Error")
             raise const.HarnessError(f"CDP {method} error ({code}): {msg}", error_code="CDP_ERROR", details={"cdp_code": code})
         res = resp.get("result")
+        if isinstance(res, dict) and self._ws is socket:
+            self._last_reply_mono = time.monotonic()
         return res if isinstance(res, dict) else {}
 
     async def _bootstrap_targets(self) -> None:

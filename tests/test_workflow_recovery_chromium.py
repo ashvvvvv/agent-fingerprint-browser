@@ -133,6 +133,7 @@ async def verify():
         assert read.await_count > 1 and rpc["isError"]
         error = json.loads(rpc["content"][0]["text"])
         assert error["error_code"] == "POST_ACTION_OBSERVATION_FAILED"
+        assert error["details"].pop("tab_resume") == core._tab_resume(live)
         assert error["details"] == {
             "executed_steps": 1, "total_steps": 1, "verified_steps": [0],
             "observation_error": "TRANSIENT_EXHAUSTED", "next_action": "observe_before_retry",

@@ -107,7 +107,7 @@ def collect_checkpoints(actions: list[dict[str, Any]]) -> dict[int, dict[str, st
     return result
 
 
-def _inspect_labels(snapshot: dict, spec: dict[str, str]) -> tuple[list[str], bool, bool]:
+def inspect_labels(snapshot: dict, spec: dict[str, str]) -> tuple[list[str], bool, bool]:
     """Scan names once. Match beyond the summary without building a DOM index per poll."""
     contains = spec.get("accessible_text_contains", "").casefold()
     exact = spec.get("accessible_text_equals")
@@ -168,7 +168,7 @@ async def check_page(cdp, spec: dict[str, str], *, refresh: bool) -> CheckpointR
         return CheckpointResult("js_dialog_opened")
     if initial != identity() or target not in cdp.known_pages:
         return CheckpointResult("checkpoint_page_changed")
-    labels, matched, failed = _inspect_labels(snapshot, spec)
+    labels, matched, failed = inspect_labels(snapshot, spec)
     gate, reason = obs.detect_passive_compliance_gate(url, cdp.active_title, labels, [])
     if gate == "handoff_required":
         # Preserve the same local gate signal as a normal observation, even

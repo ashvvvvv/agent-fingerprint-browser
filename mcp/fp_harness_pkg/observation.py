@@ -725,7 +725,8 @@ def detect_passive_compliance_gate(
 
 
 def build_action_receipt(cdp: cdp_session.NativeCDPSession, ax_texts: list[str],
-                         raw_refs: list[const.InteractiveRef], total_dom_nodes: int
+                         raw_refs: list[const.InteractiveRef], total_dom_nodes: int | None,
+                         *, root_scroll: tuple[int | float, int | float] | None = None,
                          ) -> tuple[str, None, dict]:
     # Keep the same live policy inputs, but don't build or publish a
     # coordinate table. A later interaction needing refs must observe.
@@ -748,7 +749,13 @@ def build_action_receipt(cdp: cdp_session.NativeCDPSession, ax_texts: list[str],
         )
     elif cdp.open_dialogs:
         status += "\nA dialog is open; observe before continuing."
+    position = None
+    if gate == "clear" and not cdp.open_dialogs and root_scroll is not None:
+        x, y = root_scroll
+        status += f"\n[ROOT_SCROLL: x={x} y={y} CSS px]"
+        position = {"x": x, "y": y}
     return status, None, {
+        **({"root_scroll_css": position} if root_scroll is not None else {}),
         "url": cdp.active_url,
         "title": cdp.active_title,
         "total_dom_nodes": total_dom_nodes,

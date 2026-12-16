@@ -125,6 +125,38 @@ def test_closed_action_session_falls_back_to_normal_lookup():
     assert c._capture_once_on_session.await_args.args[0] is new
 
 
+def test_recently_responsive_counts_only_successful_command_replies():
+    async def run():
+        gw = constants.GatewayEndpointConfig("https://x", "wss://x", "https://x", "wss://x", "")
+        session = cdp_session.NativeCDPSession("env-01", "wss://x/test", "exclusive", gw)
+        outcome = {"reply": {"result": {"ok": True}}}
+
+        async def send(_):
+            for fut in session._pending.values():
+                if outcome["reply"] is not None:
+                    fut.set_result(outcome["reply"])
+
+        session._ws = SimpleNamespace(closed=False, send=send)
+        session._reader_task = asyncio.get_running_loop().create_future()
+        assert not session.recently_responsive
+        await session.send("Browser.getVersion")
+        assert session.recently_responsive
+        session._pending[999] = asyncio.get_running_loop().create_future()
+        assert not session.recently_responsive
+        session._pending.pop(999).cancel()
+        outcome["reply"] = {"error": {"code": -32000, "message": "nope"}}
+        session._last_reply_mono = None
+        with pytest.raises(constants.HarnessError) as err:
+            await session.send("Browser.getVersion")
+        assert err.value.error_code == "CDP_ERROR" and not session.recently_responsive
+        outcome["reply"] = None
+        with pytest.raises(TimeoutError):
+            await session.send("Browser.getVersion", timeout=0.02)
+        assert session._last_reply_mono is None and not session.recently_responsive
+
+    asyncio.run(run())
+
+
 def test_websocket_does_not_follow_redirect():
     async def verify():
         requests = []

@@ -112,6 +112,38 @@ def test_healthy_connection_keeps_original_probe_budget(rig):
     asyncio.run(check())
 
 
+def test_recent_reply_skips_liveness_probe_but_still_checks_handoff(rig):
+    async def check():
+        cdp, lease = await rig.core._get_exclusive_session(EID)
+        rig.commands.clear()
+        rig.http.clear()
+        cdp._reader_task = asyncio.get_running_loop().create_future()
+        cdp._last_reply_mono = time.monotonic()
+        assert cdp.recently_responsive
+        assert await rig.core._get_exclusive_session(EID) == (cdp, lease)
+        assert rig.commands == [] and rig.http == []
+        lease.paused_by_handoff = True
+        rig.core._ensure_exclusive_lease = AsyncMock(return_value=lease)
+        with pytest.raises(constants.HarnessError) as error:
+            await rig.core._get_exclusive_session(EID)
+        assert error.value.error_code == "OBSERVATION_PAGE_CHANGED" and not cdp.is_open
+
+    asyncio.run(check())
+
+
+def test_stale_reply_restores_liveness_probe(rig):
+    async def check():
+        cdp, _ = await rig.core._get_exclusive_session(EID)
+        rig.commands.clear()
+        cdp._reader_task = asyncio.get_running_loop().create_future()
+        cdp._last_reply_mono = time.monotonic() - 5.5
+        assert not cdp.recently_responsive
+        await rig.core._get_exclusive_session(EID)
+        assert rig.commands == [("Browser.getVersion", None)]
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("loss", ["idle", "timeout", "evicted", "renew"])
 def test_exact_target_and_only_surviving_owned_popup(rig, loss):
     async def check():

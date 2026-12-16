@@ -254,7 +254,7 @@ python -m venv $HOME\.fp-browser-venv
 | 工具名 | 作用 |
 | :--- | :--- |
 | `fp_list_envs` | 查看已授权的环境列表、标签、空闲状态和当前标签页（支持 `tag` 过滤） |
-| `fp_claim_env` | 锁定指定环境（或按 `tags` 自动挑一个空闲环境），未启动时在后台拉起 |
+| `fp_claim_env` | 锁定指定环境（或按 `tags` 自动挑一个空闲环境），未启动时在后台拉起；传入书签 `tab_resume` 可在脚本退出或重启后精确找回原标签页 |
 | `fp_observe` | 获取当前页面状态头、可交互元素列表（`@eN`）及可选离屏编号截图（`compact` / `som` / `raw`） |
 | `fp_act` | 执行单步或批量操作；默认返回轻量回执。需要新元素引用时传 `observe_after: "compact"`，需要截图时显式传 `som` 或 `raw`。传 `include_timing: true` 返回分段耗时。 |
 | `fp_verify_readonly` | 临时以只读租约抓一次页面快照，不改页面也不抢焦点 |
@@ -263,6 +263,8 @@ python -m venv $HOME\.fp-browser-venv
 | `fp_release_env` | 结束任务并释放环境锁 |
 
 默认回执报告此批动作的执行和现有验证门禁，不等同于业务结果已经成功，也不生成新的元素引用。下一个独立批次若需要 `@eN`，先调用 `fp_observe`，或在本批显式要求 `observe_after: "compact"`。从页面采集到的验证状态仍会检查；不要在接管期间继续交互。计时默认关闭，打开后仅返回数字（毫秒）。`settle_ms` 是 `execution_ms` 的子集，计直接动作等待；导航内部等待计入执行耗时，网络传输和模型等待未计入。
+
+纯 `scroll` 批次使用默认 `observe_after: "receipt"` 时，只要没有 `expect` 且未被中断，回执会直接附带 `[ROOT_SCROLL: x=... y=... CSS px]`（同时写入 `meta.root_scroll_css`），无需为了读取滚动位置改传 `compact`。该快路径跳过整页 DOM 快照，只读取布局滚动位置和完整无障碍树来检查验证门禁；证据不足时会自动退回完整回执。
 
 用键盘导航时，可发送 `{"type":"press","key":"Tab"}` 或 `Shift+Tab`，并给 `fp_act` 传 `observe_after: "compact"`。紧凑视图的 `KEYBOARD_FOCUS: @eN` 标出本次观察中唯一能对应到可见引用的焦点。焦点不明确、不可见、在子框架或超出本次元素上限时显示 `unavailable`；不使用上次的焦点，也不自动点击或聚焦。轻量回执不变。
 
@@ -301,7 +303,9 @@ python -m venv $HOME\.fp-browser-venv
 
 普通动作默认只检查一次。`expect_timeout_ms`（0–8000）让客户端等待异步结果，只重新读取页面。`include_timing: true` 会在步骤的 `checkpoint.reads` 记录读取次数。检查读取标签页和无障碍信息，不注入脚本。超时、来源不符、对话框或检查期间切页都会中断后续步骤。检查成功只说明页面出现了匹配的名称，请选用能区分本次操作和历史结果的提示。
 
-`OBSERVATION_PAGE_CHANGED` 表示观察时文档发生变化，请重新 `fp_observe` 获取引用。`POST_ACTION_OBSERVATION_FAILED` 表示执行后读取回执失败，先看 `details.executed_steps`、`verified_steps`（从 0 开始的已通过检查的步骤索引）和 `observation_error`，再观察当前页面。不要重放整批动作。观察重试不会刷新页面。
+`OBSERVATION_PAGE_CHANGED` 表示观察时文档发生变化，请重新 `fp_observe` 获取引用。同一存活标签页内读到文档切换时，客户端会在重试预算内原地退避重读新文档，不重放任何输入；只有标签页或连接变化时才直接返回该错误。`POST_ACTION_OBSERVATION_FAILED` 表示执行后读取回执失败，先看 `details.executed_steps`、`verified_steps`（从 0 开始的已通过检查的步骤索引）和 `observation_error`，再观察当前页面。不要重放整批动作。观察重试不会刷新页面。
+
+每次观察末尾以及 `POST_ACTION_OBSERVATION_FAILED` 的 `details.tab_resume` 都会给出当前标签页的稳定书签 `[TAB_RESUME: tab1_<32位十六进制>]`（仅由网关来源、工作区、浏览器实例和标签 ID 计算，不含 URL、标题、网关令牌或租约）。脚本退出或 MCP 进程重启后，可用 `fp_claim_env(env_id="env-01", tab_resume="tab1_...")` 精确认回同一标签页，要求显式 `env_id` 且为排他的非临时租约。书签失配、标签已关闭或页面无法确认时返回 `409 TAB_RESUME_NOT_FOUND`，并自动释放本次新领租约，不会静默回退到默认标签；恢复的会话也不会继承前任的 `close_popup` 关闭权限。不传 `tab_resume` 重新 `fp_claim_env` 或调用 `fp_release_env` 后，才恢复正常默认标签选择。
 
 对普通文本框，`text_mode: "insert"` 可以一次插入可打印文本；依赖逐键事件或快捷键的控件继续使用默认行为。普通文本框已有新鲜的 `ref` 时，可同时传 `focus_mode: "element"`：客户端直接聚焦，并确认该元素确实获得焦点后才输入，不会补做一次鼠标点击。只支持顶层页面可编辑的文本框；焦点被页面抢走时停止，不把内容写进别的字段。需要先点开或依赖鼠标事件的控件继续用默认 `pointer`。
 

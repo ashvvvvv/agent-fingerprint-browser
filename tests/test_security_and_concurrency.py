@@ -848,7 +848,16 @@ class ClusterTestEnv:
         for p in reversed(self._patches):
             p.stop()
         self._patches.clear()
-        self.tmp_obj.cleanup()
+        # Windows Edge/Chromium crashpad handlers may keep profile files (for example
+        # CrashpadMetrics-active.pma) locked for a short moment after the browser process exits.
+        for attempt in range(50):
+            try:
+                self.tmp_obj.cleanup()
+                break
+            except PermissionError:
+                if attempt == 49:
+                    raise
+                await asyncio.sleep(0.1)
 
     async def admin_login(self, session: aiohttp.ClientSession, extra_headers: dict[str, str] | None = None) -> str:
         async with session.post(

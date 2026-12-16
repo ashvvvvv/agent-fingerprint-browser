@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from dataclasses import dataclass, field
+from functools import cached_property
+import hashlib
 import re
 import secrets
 import time
@@ -31,6 +34,13 @@ def _page_ids(cdp: cdp_session.NativeCDPSession) -> set[str]:
             and not str(page.get("url") or "").startswith("devtools://")
             and "127.0.0.1:9300" not in str(page.get("url") or ""))
     }
+
+
+def _tab_not_found() -> const.HarnessError:
+    return const.HarnessError(
+        "Cannot confirm the requested tab. Claim explicitly with a current bookmark or omit tab_resume to start fresh.",
+        "TAB_RESUME_NOT_FOUND", 409,
+    )
 
 
 def _live_openers(stack: list[str] | tuple[str, ...], pages: set[str]) -> list[str]:
@@ -64,16 +74,32 @@ class _ExclusiveSession(cdp_session.NativeCDPSession):
         super().__init__(lease.env_id, ws_url, lease.mode, gw)
         self.lease = lease
         self.pooled = False
+        self.strict_tab = False
         suffix = ws_url.removeprefix(lease.leased_ws_base)
         self.browser = suffix if re.fullmatch(r"/devtools/browser/[A-Za-z0-9_-]+", suffix) else ""
 
+    def bookmark(self, tid: str) -> str:
+        # Public selector only. Exclude the gateway token/path, lease, owner and page content.
+        identity = "\0".join((self.gw.origin_ws, self.env_id, self.browser, tid))
+        return "tab1_" + hashlib.blake2s(identity.encode(), digest_size=16).hexdigest()
+
+    async def ensure_active_page(self) -> None:
+        if not self.strict_tab:
+            return await super().ensure_active_page()
+        # The target can disappear between claim and the first observation or action.
+        await self.refresh_tab_list()
+        if not self.active_session_id or self.active_target_id not in _page_ids(self):
+            raise _tab_not_found()
+
     async def _bootstrap_targets(self) -> None:
-        if self.lease.target is None:
+        if not self.strict_tab and self.lease.target is None:
             return await super()._bootstrap_targets()
-        # On reconnect, enumerate only. Do not attach a default or create a blank tab.
+        # For reconnects and explicit bookmarks, enumerate only. Never attach a default or create a tab.
         await self.send("Target.setDiscoverTargets", {"discover": True}, timeout=5.0)
         tabs, _ = await self.refresh_tab_list()
         if len(tabs) != len(self.known_pages):
+            if self.strict_tab:
+                raise _tab_not_found()
             raise const.HarnessError("Ambiguous reconnect target list.", "GATEWAY_PROTOCOL_ERROR", 409)
 
     async def close(self) -> None:
@@ -96,6 +122,18 @@ class _ExclusiveSession(cdp_session.NativeCDPSession):
 
 
 class HarnessLeaseMixin:
+    @cached_property
+    def _resume_only(self) -> set[str]:
+        # Never implicitly claim a default tab after a failed resume or expired resumed lease.
+        return set()
+
+    @staticmethod
+    def _tab_resume(cdp: cdp_session.NativeCDPSession) -> str | None:
+        if (isinstance(cdp, _ExclusiveSession) and cdp.browser and cdp.active_session_id
+                and cdp.active_target_id in _page_ids(cdp)):
+            return cdp.bookmark(cdp.active_target_id)
+        return None
+
     def _get_gw(self) -> const.GatewayEndpointConfig:
         if self._gw is None:
             self._gw = cfg.load_gateway_config()
@@ -245,6 +283,9 @@ class HarnessLeaseMixin:
         if not claimed_eid or not lid:
             raise const.HarnessError("Gateway claim response missing env_id or lease_id.", "GATEWAY_PROTOCOL_ERROR")
 
+        if clean_eid and claimed_eid != clean_eid:
+            raise const.HarnessError("Gateway claimed a different workspace.", "GATEWAY_PROTOCOL_ERROR", 409)
+
         lh, lw = self._build_leased_bases(claimed_eid, lid)
         rem = float(data.get("expires_in_sec") or eff_ttl)
         record_type = _ExclusiveLease if eff_mode == "exclusive" else const.LeaseRecord
@@ -307,9 +348,17 @@ class HarnessLeaseMixin:
         ephemeral: bool = False,
         request_id: str | None = None,
         tags: list[str] | str | None = None,
+        tab_resume: str | None = None,
     ) -> dict[str, Any]:
-        gw = self._get_gw()
         clean_eid = cfg._validate_env_id(env_id, allow_auto=True)
+        if tab_resume is not None and (
+            not clean_eid or mode != "exclusive" or ephemeral
+            or not isinstance(tab_resume, str) or not re.fullmatch(r"tab1_[0-9a-f]{32}", tab_resume)
+        ):
+            raise const.HarnessError(
+                "tab_resume requires a valid tab bookmark and an explicit exclusive env_id.", "BAD_REQUEST", 400,
+            )
+        gw = self._get_gw()
         eff_tags = tags
         if not clean_eid and not cfg.normalize_tags(tags):
             if gw.default_env_id:
@@ -318,7 +367,8 @@ class HarnessLeaseMixin:
                 eff_tags = list(gw.default_tags)
         if clean_eid:
             async with self._op_lock_for(clean_eid):
-                _, raw_data = await self._claim_lease_record(
+                previous = self._leases.get((clean_eid, "exclusive"))
+                rec, raw_data = await self._claim_lease_record(
                     clean_eid,
                     owner=owner,
                     purpose=purpose,
@@ -328,8 +378,11 @@ class HarnessLeaseMixin:
                     request_id=request_id,
                     tags=eff_tags,
                 )
+                if tab_resume is not None:
+                    await self._resume_claim(rec, previous, raw_data, tab_resume)
+                    raw_data = dict(raw_data, tab_resumed=True, tab_resume=tab_resume)
         else:
-            _, raw_data = await self._claim_lease_record(
+            rec, raw_data = await self._claim_lease_record(
                 None,
                 owner=owner,
                 purpose=purpose,
@@ -339,7 +392,35 @@ class HarnessLeaseMixin:
                 request_id=request_id,
                 tags=eff_tags,
             )
+        if tab_resume is None and not ephemeral and isinstance(rec, _ExclusiveLease):
+            self._resume_only.discard(rec.env_id)
+            current = self._sessions.get(rec.env_id)
+            if isinstance(current, _ExclusiveSession) and current.lease is rec:
+                current.strict_tab = False
         return cfg.sanitize_public_dict(raw_data, gw)
+
+    async def _resume_claim(
+        self, rec: const.LeaseRecord, previous: const.LeaseRecord | None, data: dict, bookmark: str,
+    ) -> None:
+        """Bind a fresh session under the claim lock, without automatic renewal or default selection."""
+        eid = rec.env_id
+        self._resume_only.add(eid)
+        try:
+            await self._discard_session(eid)
+            if (not isinstance(rec, _ExclusiveLease) or data.get("env_id") != eid
+                    or data.get("mode", rec.mode) != "exclusive"):
+                raise const.HarnessError("Invalid resume lease.", "GATEWAY_PROTOCOL_ERROR", 409)
+            rec.target = None
+            session = await self._connect_cdp_for_lease(rec, tab_resume=bookmark)
+        except BaseException:
+            # Never release a pre-existing lease on a failed renewal or a concurrent replacement.
+            if (self._leases.get((eid, "exclusive")) is rec
+                    and (previous is None or previous.lease_id != rec.lease_id)):
+                with suppress(Exception):
+                    await self._release_unlocked(eid)
+            raise
+        session.pooled = True
+        self._sessions[eid] = session
 
     async def _ensure_exclusive_lease(self, env_id: str) -> const.LeaseRecord:
         gw = self._get_gw()
@@ -404,6 +485,8 @@ class HarnessLeaseMixin:
             if st == 403 or rdata.get("error_code") != "LEASE_EXPIRED":
                 self._raise_gateway_http_error(st, rdata, env_id)
 
+        if env_id in self._resume_only:
+            raise _tab_not_found()
         fresh_rec, _ = await self._claim_lease_record(env_id, mode="exclusive")
         return fresh_rec
 
@@ -453,6 +536,7 @@ class HarnessLeaseMixin:
             raise cdp._build_disconnect_error()
         pages = _page_ids(cdp)
         if (cdp.active_target_id != target.active or not cdp.active_session_id
+                or self._leases.get((eid, "exclusive")) is not lease or lease.paused_by_handoff
                 or target.active not in pages or lease.expires_mono <= time.monotonic()):
             lease.target = None
             raise self._target_changed()
@@ -461,7 +545,12 @@ class HarnessLeaseMixin:
         cdp.new_popup_queue.clear()
         lease.target = None
 
-    async def _connect_cdp_for_lease(self, lease: const.LeaseRecord) -> cdp_session.NativeCDPSession:
+    async def _connect_cdp_for_lease(
+        self, lease: const.LeaseRecord, *, tab_resume: str | None = None,
+    ) -> cdp_session.NativeCDPSession:
+        strict = isinstance(lease, _ExclusiveLease) and lease.env_id in self._resume_only
+        if strict and lease.target is None and tab_resume is None:
+            raise _tab_not_found()
         gw = self._get_gw()
         st, vdata = await self._http.request_json(
             "GET",
@@ -479,6 +568,9 @@ class HarnessLeaseMixin:
         if isinstance(lease, _ExclusiveLease):
             cdp = _ExclusiveSession(lease, ws_url, gw)
             target = lease.target
+            cdp.strict_tab = strict or tab_resume is not None
+            if tab_resume is not None and (not cdp.browser or lease.handoff_seq is None):
+                raise _tab_not_found()
             if target is not None and (not target.browser or not target.active or lease.handoff_seq is None):
                 lease.target = None
                 raise self._target_changed()
@@ -487,11 +579,20 @@ class HarnessLeaseMixin:
             target = None
         try:
             await cdp.connect(timeout=15.0)
+            if tab_resume is not None:
+                matches = [tid for tid in _page_ids(cdp) if cdp.bookmark(tid) == tab_resume]
+                if len(matches) != 1:
+                    raise _tab_not_found()
+                # Share the reconnect checks, never the previous lease's popup rights.
+                target = _ReconnectTarget(cdp.browser, matches[0], frozenset(), ())
             if target is not None:
                 await self._restore_target(cdp, target)
             return cdp
-        except BaseException:
+        except BaseException as exc:
             await cdp.close()
+            if (tab_resume is not None and target is not None and isinstance(exc, const.HarnessError)
+                    and exc.error_code in ("OBSERVATION_PAGE_CHANGED", "ATTACH_FAILED", "CDP_ERROR")):
+                raise _tab_not_found() from None
             raise
 
     async def _get_exclusive_session(self, env_id: str) -> tuple[cdp_session.NativeCDPSession, const.LeaseRecord]:
@@ -506,7 +607,10 @@ class HarnessLeaseMixin:
                 if sess is not None:
                     if sess.is_open:
                         try:
-                            await sess.send("Browser.getVersion", timeout=2.5)
+                            # Lease and handoff checks still run on every lookup. Only
+                            # skip the extra liveness RTT after an actual successful reply.
+                            if not sess.recently_responsive:
+                                await sess.send("Browser.getVersion", timeout=2.5)
                         except (OSError, asyncio.TimeoutError):
                             pass
                         else:
@@ -543,23 +647,27 @@ class HarnessLeaseMixin:
 
     async def release_env(self, env_id: str) -> dict[str, Any]:
         clean_eid = cfg._validate_env_id(env_id, allow_auto=False)
-        gw = self._get_gw()
         async with self._op_lock_for(clean_eid):
+            self._resume_only.discard(clean_eid)
             await self._discard_session(clean_eid)
-            rec = self._leases.pop((clean_eid, "exclusive"), None)
-            if rec is None:
-                return {"ok": True, "env_id": clean_eid, "released": False, "note": "No active local lease held."}
-            status, data = await self._http.request_json(
-                "POST",
-                f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid, safe='')}/release",
-                json_body={"lease_id": rec.lease_id},
-                headers={"X-Lease-Id": rec.lease_id},
-                gw=gw,
-                retries=1,
-            )
-            if status >= 400 and status not in (404, 409):
-                self._raise_gateway_http_error(status, data, clean_eid)
-            return {"ok": True, "env_id": clean_eid, "released": True}
+            return await self._release_unlocked(clean_eid)
+
+    async def _release_unlocked(self, clean_eid: str) -> dict[str, Any]:
+        gw = self._get_gw()
+        rec = self._leases.pop((clean_eid, "exclusive"), None)
+        if rec is None:
+            return {"ok": True, "env_id": clean_eid, "released": False, "note": "No active local lease held."}
+        status, data = await self._http.request_json(
+            "POST",
+            f"{gw.http_base}/profiles/{urllib.parse.quote(clean_eid, safe='')}/release",
+            json_body={"lease_id": rec.lease_id},
+            headers={"X-Lease-Id": rec.lease_id},
+            gw=gw,
+            retries=1,
+        )
+        if status >= 400 and status not in (404, 409):
+            self._raise_gateway_http_error(status, data, clean_eid)
+        return {"ok": True, "env_id": clean_eid, "released": True}
 
     async def request_handoff(
         self,
@@ -691,6 +799,7 @@ class HarnessLeaseMixin:
                     )
                 except Exception:
                     pass
+        self._resume_only.clear()
         self._leases.clear()
         self._readonly_leases.clear()
         await self._http.close()
