@@ -856,7 +856,10 @@ class ClusterTestEnv:
                 break
             except PermissionError:
                 if attempt == 99:
-                    raise
+                    # A lingering crashpad handler can outlast the retry window;
+                    # leave the temp directory behind rather than failing the test.
+                    shutil.rmtree(self.tmp_obj.name, ignore_errors=True)
+                    break
                 await asyncio.sleep(0.1)
 
     async def admin_login(self, session: aiohttp.ClientSession, extra_headers: dict[str, str] | None = None) -> str:
