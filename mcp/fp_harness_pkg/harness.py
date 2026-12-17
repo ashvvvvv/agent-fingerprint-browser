@@ -562,6 +562,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
         for attempt in range(total_attempts):
             try:
+                mark = cdp.settle_mark() if hasattr(cdp, "settle_mark") else None
                 res = await cdp.send("Page.navigate", {"url": url}, session_id=sid, timeout=20.0)
                 err_txt = str(res.get("errorText") or "")
                 if err_txt:
@@ -573,7 +574,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         continue
                     raise const.HarnessError(f"Navigation to {url} failed: {err_txt}", error_code="NAVIGATION_ERROR")
 
-                await cdp.micro_settle(base_wait_ms=220, max_settle_ms=2500)
+                await cdp.micro_settle(base_wait_ms=220, max_settle_ms=2500, nav_mark=mark)
                 _, _ = await cdp.refresh_tab_list()
                 if any(p.search(cdp.active_title or "") for p in const.TRANSIENT_HTTP_TITLE_PATTERNS) and attempt + 1 < total_attempts:
                     retries_used += 1
@@ -649,7 +650,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                 execution_start = clock() if include_timing else 0
 
-                async def timed_settle(**kwargs: int) -> bool:
+                async def timed_settle(**kwargs: Any) -> bool:
                     nonlocal settle_ns
                     if not include_timing:
                         return await cdp.micro_settle(**kwargs)
@@ -658,6 +659,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         return await cdp.micro_settle(**kwargs)
                     finally:
                         settle_ns += clock() - started
+
+                def settle_mark() -> Any:
+                    return getattr(cdp, "settle_mark", lambda: None)()
 
                 cur_url_key = self._url_without_hash(cdp.active_url)
                 if cdp._last_compliance_url and cur_url_key and cur_url_key != cdp._last_compliance_url:
@@ -711,25 +715,27 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         options = {"modifiers": inp.mouse_modifiers(step)} if "modifiers" in step else {}
                         if ref is not None and kind != "hover":
                             options["target_ref"] = ref
+                        mark = settle_mark()
                         await inp.dispatch_mouse_click_sequence(
                             cdp, qx, qy, button=button, click_count=count, hover_only=(kind == "hover"), **options,
                         )
                         await timed_settle(
-                            base_wait_ms=80 if kind == "hover" else 160,
-                            max_settle_ms=int(step.get("max_settle_ms") or 2500),
-                        )
+                            base_wait_ms=80 if kind == "hover" else 160, max_settle_ms=int(step.get("max_settle_ms") or 2500),
+                            nav_window_ms=100 if kind == "hover" else 160, nav_mark=mark)
                         step_results.append({"step": idx, "type": kind, "x": qx, "y": qy})
 
                     elif kind in _REF_ACTIONS:
+                        mark = settle_mark()
                         if reason := await _REF_ACTIONS[kind][1](cdp, step):
                             stopped_at_step, stopped_reason = idx, f"compliance_gate_blocked ({reason})"
                             step_results.append({"step": idx, "type": kind, "status": "blocked_by_compliance_gate", "reason": reason})
                             break
-                        await timed_settle(base_wait_ms=80, max_settle_ms=1500)
+                        await timed_settle(base_wait_ms=80, max_settle_ms=1500, nav_window_ms=120, nav_mark=mark)
                         step_results.append({"step": idx, "type": kind, "ref": step["ref"], **({"checked": step["checked"]} if kind == "set_checked" else {})})
 
                     elif kind in ("type", "fill"):
                         txt = str(step.get("text") if step.get("text") is not None else (step.get("value") or ""))
+                        mark = settle_mark()
                         qx_used, qy_used, bnid, verify_focus = await inp.prepare_text_target(cdp, step, self._resolve_action_target)
                         clear_flag = bool(step.get("clear", kind == "fill"))
                         await inp.dispatch_text_input(
@@ -740,10 +746,11 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             await asyncio.sleep(0.03)
                             if verify_focus:
                                 await verify_focus("submit")
+                            enter_mark = settle_mark()
                             await inp.dispatch_key_chord(cdp, "Enter")
-                            await timed_settle(base_wait_ms=160, max_settle_ms=2500)
+                            await timed_settle(base_wait_ms=160, max_settle_ms=2500, nav_mark=enter_mark)
                         else:
-                            await timed_settle(base_wait_ms=80, max_settle_ms=1500)
+                            await timed_settle(base_wait_ms=80, max_settle_ms=1500, nav_window_ms=120, nav_mark=mark)
                         step_results.append({
                             "step": idx,
                             "type": kind,
@@ -753,13 +760,12 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                     elif kind == "press":
                         key_name = str(step.get("key") or "").strip()
+                        mark = settle_mark()
                         await inp.dispatch_key_chord(cdp, key_name)
                         navigates = key_name.lower() in ("enter", "return", "space")
                         await timed_settle(
-                            base_wait_ms=150 if navigates else 80,
-                            max_settle_ms=2500 if navigates else 450,
-                            network_wait=navigates,
-                        )
+                            base_wait_ms=150 if navigates else 80, max_settle_ms=2500 if navigates else 450,
+                            network_wait=navigates, nav_window_ms=0 if navigates else 100, nav_mark=mark)
                         step_results.append({"step": idx, "type": "press", "key": key_name})
 
                     elif kind == "scroll":
@@ -769,13 +775,16 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         else:
                             qx = inp.quantize_coord(cdp.css_w / 2.0, cdp.css_w, cdp.dpr)
                             qy = inp.quantize_coord(cdp.css_h / 2.0, cdp.css_h, cdp.dpr)
+                        mark = settle_mark()
                         dx, dy = await inp.dispatch_scroll(cdp, qx, qy, step)
-                        await timed_settle(base_wait_ms=100, max_settle_ms=600, network_wait=False)
+                        await timed_settle(base_wait_ms=100, max_settle_ms=600, network_wait=False,
+                                           nav_window_ms=100, nav_mark=mark)
                         step_results.append({"step": idx, "type": "scroll", "delta_x": dx, "delta_y": dy})
 
                     elif kind == "reload":
+                        mark = settle_mark()
                         await cdp.send("Page.reload", session_id=cdp.active_session_id, timeout=12.0)
-                        await timed_settle(base_wait_ms=220, max_settle_ms=2500)
+                        await timed_settle(base_wait_ms=220, max_settle_ms=2500, nav_mark=mark)
                         cdp.clear_compliance_state()
                         pre_gate, pre_reason = "clear", ""
                         step_results.append({"step": idx, "type": "reload"})
@@ -786,13 +795,14 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         entries = hist.get("entries") if isinstance(hist.get("entries"), list) else []
                         next_i = cur_i - 1 if kind == "back" else cur_i + 1
                         if 0 <= next_i < len(entries) and isinstance(entries[next_i], dict):
+                            mark = settle_mark()
                             await cdp.send(
                                 "Page.navigateToHistoryEntry",
                                 {"entryId": int(entries[next_i]["id"])},
                                 session_id=cdp.active_session_id,
                                 timeout=10.0,
                             )
-                            await timed_settle(base_wait_ms=200, max_settle_ms=2500)
+                            await timed_settle(base_wait_ms=200, max_settle_ms=2500, nav_mark=mark)
                             cdp.clear_compliance_state()
                             pre_gate, pre_reason = "clear", ""
                             step_results.append({"step": idx, "type": kind, "moved": True})
@@ -839,12 +849,13 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             cur_i = int(hist.get("currentIndex") or 0)
                             entries = hist.get("entries") if isinstance(hist.get("entries"), list) else []
                             if cur_i > 0 and cur_i - 1 < len(entries):
+                                mark = settle_mark()
                                 await cdp.send(
                                     "Page.navigateToHistoryEntry",
                                     {"entryId": int(entries[cur_i - 1]["id"])},
                                     session_id=cdp.active_session_id,
                                 )
-                                await timed_settle(base_wait_ms=180, max_settle_ms=2500)
+                                await timed_settle(base_wait_ms=180, max_settle_ms=2500, nav_mark=mark)
                                 cdp.clear_compliance_state()
                                 pre_gate, pre_reason = "clear", ""
                                 step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": True})
@@ -854,6 +865,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     elif kind == "new_tab":
                         new_u = str(step.get("url") or "about:blank").strip()
                         _, prev_idx = await cdp.refresh_tab_list()
+                        mark = settle_mark()
                         created = await cdp.send("Target.createTarget", {"url": new_u}, timeout=10.0)
                         ntid = str(created.get("targetId") or "")
                         if ntid:
@@ -862,7 +874,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             cdp.agent_opened_targets.add(ntid)
                             cdp.known_pages[ntid] = {"targetId": ntid, "type": "page", "url": new_u, "title": ""}
                             await cdp.attach_page(ntid, auto_followed_from_idx=prev_idx)
-                            await timed_settle(base_wait_ms=220, max_settle_ms=2500)
+                            await timed_settle(base_wait_ms=220, max_settle_ms=2500, nav_mark=mark)
                             pre_gate, pre_reason = "clear", ""
                         step_results.append({"step": idx, "type": "new_tab", "url": new_u})
 

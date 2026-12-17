@@ -77,6 +77,11 @@ class NativeCDPSession:
         self.last_net_activity_mono: float = 0.0
         self.last_nav_mono: float = 0.0
         self.last_load_fired_mono: float = 0.0
+        self.nav_scheduled_seq: int = 0
+        self.nav_commit_seq: int = 0
+        self.nav_scheduled_mono: float = 0.0
+        self.nav_committed_mono: float = 0.0
+        self.nav_load_pending: bool = False
         self.new_popup_queue: list[str] = []
         self.open_dialogs: list[dict[str, str]] = []
         self._action_window_until_mono: float = 0.0
@@ -114,6 +119,7 @@ class NativeCDPSession:
         self.active_title = ""
         self.active_loader_id = ""
         self.main_frame_id = ""
+        self.nav_load_pending = False
         self.inflight_requests.clear()
         self.open_dialogs.clear()
         self.invalidate_page_refs()
@@ -412,7 +418,11 @@ class NativeCDPSession:
                     self.inflight_requests.discard(rid)
                     self.last_net_activity_mono = now
             elif method == "Page.frameScheduledNavigation":
-                self.last_nav_mono = now
+                frame_id = str(params.get("frameId") or "")
+                if not self.main_frame_id or not frame_id or frame_id == self.main_frame_id:
+                    self.last_nav_mono = now
+                    self.nav_scheduled_seq += 1
+                    self.nav_scheduled_mono = now
             elif method == "Page.frameNavigated":
                 frame = params.get("frame") if isinstance(params.get("frame"), dict) else {}
                 if not frame.get("parentId"):
@@ -420,10 +430,18 @@ class NativeCDPSession:
                     self.active_loader_id = str(frame.get("loaderId") or self.active_loader_id)
                     self.main_frame_id = str(frame.get("id") or self.main_frame_id)
                     self.last_nav_mono = now
+                    self.nav_commit_seq += 1
+                    self.nav_committed_mono = now
+                    self.nav_load_pending = True
                     self.invalidate_page_refs()
                     self.clear_compliance_state()
             elif method == "Page.loadEventFired":
                 self.last_load_fired_mono = now
+                self.nav_load_pending = False
+            elif method == "Page.frameStoppedLoading":
+                frame_id = str(params.get("frameId") or "")
+                if not self.main_frame_id or not frame_id or frame_id == self.main_frame_id:
+                    self.nav_load_pending = False
             elif method == "Page.javascriptDialogOpening":
                 self.open_dialogs[:] = [{
                     "id": uuid.uuid4().hex[:12],
@@ -720,6 +738,7 @@ class NativeCDPSession:
             if frame.get("id"):
                 self.active_loader_id = str(frame.get("loaderId") or "")
                 self.main_frame_id = str(frame.get("id") or "")
+                self.nav_load_pending = False
         except Exception:
             pass
 
@@ -804,22 +823,89 @@ class NativeCDPSession:
                 return True
         return False
 
+    def settle_mark(self) -> tuple[int, int, str]:
+        """Snapshot local navigation state before dispatching an action."""
+        return (self.nav_scheduled_seq, self.nav_commit_seq, self.active_target_id)
+
+    def _nav_started_since(self, mark: tuple[int, int, str] | None) -> bool:
+        if mark is None:
+            return self.nav_load_pending or bool(self.new_popup_queue)
+        s0, c0, t0 = mark
+        return (self.nav_scheduled_seq != s0 or self.nav_commit_seq != c0
+                or self.active_target_id != t0 or bool(self.new_popup_queue))
+
+    def _nav_busy(self, now: float) -> bool:
+        """True while a started navigation has not finished loading."""
+        if self.nav_load_pending:
+            return True
+        # Scheduled but not committed yet: allow a bounded grace for commit.
+        if self.nav_scheduled_mono and self.nav_scheduled_mono >= self.nav_committed_mono:
+            elapsed = now - self.nav_scheduled_mono
+            if elapsed < 0.50:
+                return True
+            return elapsed < 1.20 and bool(self.inflight_requests)
+        return False
+
     async def micro_settle(
         self, *, base_wait_ms: int = 100, max_settle_ms: int = 2500, network_wait: bool = True,
+        nav_window_ms: int = 0, nav_mark: tuple[int, int, str] | None = None,
     ) -> bool:
-        """Event-driven micro-settle (80~2500ms) with popup auto-follow and optional network-quiet hold."""
-        start = time.monotonic()
-        deadline = start + (max(80, min(5000, max_settle_ms)) / 1000.0)
-        init_wait = max(0.080, min(0.500, base_wait_ms / 1000.0))
-        await asyncio.sleep(init_wait)
+        """Event-driven micro-settle with popup follow and two bounded wait modes.
 
+        nav_window_ms > 0: poll local event state for a bounded window (no CDP
+        round trips unless a popup is queued). If a navigation started, wait
+        until its load finishes (capped by max_settle_ms); otherwise return
+        immediately, ignoring in-flight XHR/fetch and hanging requests.
+        nav_window_ms == 0: network-quiet hold used for navigation actions.
+        """
+        start = time.monotonic()
+        base_ms = max(80, min(500, base_wait_ms))
+        deadline = start + (max(base_ms, min(5000, max_settle_ms)) / 1000.0)
+
+        if nav_window_ms > 0:
+            window_end = start + (max(base_ms, min(5000, nav_window_ms)) / 1000.0)
+            followed = False
+            while True:
+                if self.new_popup_queue and await self.check_and_follow_popup():
+                    followed = True
+                    await asyncio.sleep(0.18)
+                    return followed
+                if self.open_dialogs or self._nav_started_since(nav_mark):
+                    break
+                if time.monotonic() >= window_end:
+                    return followed
+                await asyncio.sleep(0.02)
+            if self.open_dialogs or not self._nav_started_since(nav_mark):
+                return followed
+            s0, c0, t0 = nav_mark if nav_mark is not None else (0, 0, "")
+            while time.monotonic() < deadline:
+                if self.new_popup_queue and await self.check_and_follow_popup():
+                    followed = True
+                if self.open_dialogs:
+                    break
+                now = time.monotonic()
+                committed = (
+                    (self.nav_commit_seq != c0 or self.active_target_id != t0)
+                    if nav_mark is not None else self.nav_load_pending
+                )
+                if committed:
+                    if not self.nav_load_pending:
+                        break
+                elif not self._nav_busy(now):
+                    break
+                await asyncio.sleep(0.025)
+            return followed
+
+        init_wait = base_ms / 1000.0
+        await asyncio.sleep(init_wait)
         followed = await self.check_and_follow_popup()
         if followed:
             await asyncio.sleep(0.18)
-
+        nav_started = (self._nav_started_since(nav_mark) if nav_mark is not None
+                       else (self.last_nav_mono >= start - 0.05))
         had_activity = (
             (network_wait and (bool(self.inflight_requests) or self.last_net_activity_mono >= start - 0.05))
-            or self.last_nav_mono >= start - 0.05
+            or nav_started
             or followed
         )
         if not had_activity:
@@ -833,8 +919,7 @@ class NativeCDPSession:
             if self.open_dialogs:
                 break
             now = time.monotonic()
-            nav_recent = (now - self.last_nav_mono) < 0.22 and self.last_load_fired_mono < self.last_nav_mono
-            if (not network_wait or not self.inflight_requests) and not nav_recent:
+            if (not network_wait or not self.inflight_requests) and not self._nav_busy(now):
                 if quiet_since is None:
                     quiet_since = now
                 elif (now - quiet_since) >= 0.15:

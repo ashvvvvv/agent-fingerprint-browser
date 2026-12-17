@@ -152,17 +152,20 @@ def test_press_and_scroll_use_short_non_network_settle(monkeypatch):
     asyncio.run(core.act("env-01", [{"type": "press", "key": "ArrowLeft"}], observe_after="none"))
     assert page.micro_settle.await_args.kwargs == {
         "base_wait_ms": 80, "max_settle_ms": 450, "network_wait": False,
+        "nav_window_ms": 100, "nav_mark": (0, 0, "tab"),
     }
     page.micro_settle.reset_mock()
     asyncio.run(core.act("env-01", [{"type": "press", "key": "Enter"}], observe_after="none"))
     assert page.micro_settle.await_args.kwargs == {
         "base_wait_ms": 150, "max_settle_ms": 2500, "network_wait": True,
+        "nav_window_ms": 0, "nav_mark": (0, 0, "tab"),
     }
     page.micro_settle.reset_mock()
     monkeypatch.setattr(harness.inp, "dispatch_scroll", AsyncMock(return_value=(0, 600)))
     asyncio.run(core.act("env-01", [{"type": "scroll", "delta_y": 600}], observe_after="none"))
     assert page.micro_settle.await_args.kwargs == {
         "base_wait_ms": 100, "max_settle_ms": 600, "network_wait": False,
+        "nav_window_ms": 100, "nav_mark": (0, 0, "tab"),
     }
 
 
