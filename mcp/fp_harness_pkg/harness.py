@@ -884,13 +884,19 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     if include_timing:
                         step_results[-1]["action_ms"] = round((clock() - step_start) / 1e6, 3)
                     if idx + 1 < len(actions) and kind not in ("navigate", "wait_until"):
-                        await cdp.refresh_tab_list()
-                        if (
-                            not cdp.active_target_id
-                            or not cdp.active_session_id
-                            or cdp.active_target_id not in cdp.known_pages
-                        ):
-                            await cdp.ensure_active_page()
+                        later_needs_page = any(self._step_depends_on_page_coords_or_refs(s) for s in actions[idx + 1:])
+                        key_l = str(step.get("key") or "").strip().lower()
+                        # Non-navigating keys feeding more key presses cannot need a
+                        # tab-list round trip; navigation and dialogs are event-driven.
+                        passive_keys = kind == "press" and key_l not in ("enter", "return", "space") and not later_needs_page
+                        if not passive_keys:
+                            await cdp.refresh_tab_list()
+                            if (
+                                not cdp.active_target_id
+                                or not cdp.active_session_id
+                                or cdp.active_target_id not in cdp.known_pages
+                            ):
+                                await cdp.ensure_active_page()
                         post_url = self._url_without_hash(cdp.active_url)
                         nav_changed = (
                             cdp.active_target_id != pre_tid
@@ -901,7 +907,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             stopped_at_step = idx
                             stopped_reason = "js_dialog_opened"
                             break
-                        if nav_changed and any(self._step_depends_on_page_coords_or_refs(s) for s in actions[idx + 1 :]):
+                        if nav_changed and later_needs_page:
                             stopped_at_step = idx
                             stopped_reason = "navigation_or_popup"
                             break

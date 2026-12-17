@@ -164,3 +164,15 @@ def test_press_and_scroll_use_short_non_network_settle(monkeypatch):
     assert page.micro_settle.await_args.kwargs == {
         "base_wait_ms": 100, "max_settle_ms": 600, "network_wait": False,
     }
+
+
+def test_passive_key_batches_skip_intermediate_tab_refresh(monkeypatch):
+    page = fixture_page("Ready")
+    core = harness.BrowserHarnessCore()
+    core._get_exclusive_session = AsyncMock(return_value=(page, None))
+    monkeypatch.setattr(harness.inp, "dispatch_key_chord", AsyncMock())
+    arrows = [{"type": "press", "key": k} for k in ("ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp")]
+    asyncio.run(core.act("env-01", arrows, observe_after="none"))
+    page.refresh_tab_list.assert_not_awaited()
+    asyncio.run(core.act("env-01", [{"type": "press", "key": "Enter"}, {"type": "press", "key": "ArrowLeft"}], observe_after="none"))
+    page.refresh_tab_list.assert_awaited_once()
