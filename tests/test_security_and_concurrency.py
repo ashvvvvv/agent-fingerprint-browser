@@ -850,12 +850,12 @@ class ClusterTestEnv:
         self._patches.clear()
         # Windows Edge/Chromium crashpad handlers may keep profile files (for example
         # CrashpadMetrics-active.pma) locked for a short moment after the browser process exits.
-        for attempt in range(50):
+        for attempt in range(100):
             try:
                 self.tmp_obj.cleanup()
                 break
             except PermissionError:
-                if attempt == 49:
+                if attempt == 99:
                     raise
                 await asyncio.sleep(0.1)
 

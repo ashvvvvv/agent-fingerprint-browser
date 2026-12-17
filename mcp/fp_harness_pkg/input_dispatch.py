@@ -397,7 +397,6 @@ async def dispatch_mouse_click_sequence(
     modifiers: int = 0,
     target_ref: const.InteractiveRef | None = None,
 ) -> None:
-    sid = cdp.active_session_id
     guarded = target_ref is not None and not target_ref.in_subframe and target_ref.frame_offset == (0.0, 0.0)
     identity = _pointer_identity(cdp) if guarded else None
     sx, sy = cdp.last_mouse_xy
@@ -405,11 +404,12 @@ async def dispatch_mouse_click_sequence(
     # Skip intermediate hover events, but always deliver the destination move
     # before checking the actual receiver. Keep explicit hover/coordinate paths.
     steps = 1 if guarded and not hover_only else 3
+    moves: list[tuple[str, dict[str, Any]]] = []
     for i in range(1, steps + 1):
         frac = i / float(steps)
         ix = quantize_coord(float(sx) + (float(qx) - float(sx)) * frac, cdp.css_w, cdp.dpr)
         iy = quantize_coord(float(sy) + (float(qy) - float(sy)) * frac, cdp.css_h, cdp.dpr)
-        await cdp.send(
+        moves.append((
             "Input.dispatchMouseEvent",
             {
                 "type": "mouseMoved",
@@ -420,10 +420,8 @@ async def dispatch_mouse_click_sequence(
                 "pointerType": "mouse",
                 **({"modifiers": modifiers} if modifiers else {}),
             },
-            session_id=sid,
-        )
-        if i < steps:
-            await asyncio.sleep(random.uniform(0.004, 0.009))
+        ))
+    await _send_events(cdp, moves)
 
     cdp.last_mouse_xy = (qx, qy)
     if hover_only:
@@ -435,35 +433,34 @@ async def dispatch_mouse_click_sequence(
     for c_idx in range(1, click_count + 1):
         px, py = (await verify_pointer_receiver(cdp, target_ref, qx, qy, identity=identity, completed=c_idx-1)
                   if guarded else (qx, qy))
-        await cdp.send(
-            "Input.dispatchMouseEvent",
-            {
-                "type": "mousePressed",
-                "x": px,
-                "y": py,
-                "button": btn,
-                "buttons": btn_mask,
-                "clickCount": c_idx,
-                "pointerType": "mouse",
-                **({"modifiers": modifiers} if modifiers else {}),
-            },
-            session_id=sid,
-        )
-        await asyncio.sleep(random.uniform(0.010, 0.022))
-        await cdp.send(
-            "Input.dispatchMouseEvent",
-            {
-                "type": "mouseReleased",
-                "x": px,
-                "y": py,
-                "button": btn,
-                "buttons": 0,
-                "clickCount": c_idx,
-                "pointerType": "mouse",
-                **({"modifiers": modifiers} if modifiers else {}),
-            },
-            session_id=sid,
-        )
+        await _send_events(cdp, [
+            (
+                "Input.dispatchMouseEvent",
+                {
+                    "type": "mousePressed",
+                    "x": px,
+                    "y": py,
+                    "button": btn,
+                    "buttons": btn_mask,
+                    "clickCount": c_idx,
+                    "pointerType": "mouse",
+                    **({"modifiers": modifiers} if modifiers else {}),
+                },
+            ),
+            (
+                "Input.dispatchMouseEvent",
+                {
+                    "type": "mouseReleased",
+                    "x": px,
+                    "y": py,
+                    "button": btn,
+                    "buttons": 0,
+                    "clickCount": c_idx,
+                    "pointerType": "mouse",
+                    **({"modifiers": modifiers} if modifiers else {}),
+                },
+            ),
+        ])
         if c_idx < click_count:
             await asyncio.sleep(random.uniform(0.035, 0.065))
 
@@ -508,15 +505,29 @@ def validate_key_chord(key_spec, *, action_index=None):
     return main_part, mods, mod_downs
 
 
-async def dispatch_key_chord(cdp: cdp_session.NativeCDPSession, key_spec: str) -> None:
-    main_part, mods, mod_downs = validate_key_chord(key_spec)
+async def _send_events(cdp: cdp_session.NativeCDPSession, events: list[tuple[str, dict[str, Any]]]) -> None:
+    """Write ordered input events in one round trip when the real transport supports it."""
+    if not events:
+        return
     sid = cdp.active_session_id
+    overrides = getattr(cdp, "__dict__", {})
+    socket = getattr(cdp, "_ws", None)
+    if (callable(getattr(type(cdp), "send_batch", None)) and callable(getattr(socket, "send", None))
+            and "send" not in overrides and "send_batch" not in overrides):
+        await cdp.send_batch([(method, params, sid) for method, params in events])
+        return
+    for method, params in events:
+        await cdp.send(method, params, session_id=sid)
+
+
+def _key_chord_events(key_spec: str) -> list[tuple[str, dict[str, Any]]]:
+    main_part, mods, mod_downs = validate_key_chord(key_spec)
+    events: list[tuple[str, dict[str, Any]]] = []
     for mk, mcode, mvk in mod_downs:
-        await cdp.send(
+        events.append((
             "Input.dispatchKeyEvent",
             {"type": "rawKeyDown", "key": mk, "code": mcode, "windowsVirtualKeyCode": mvk, "modifiers": mods},
-            session_id=sid,
-        )
+        ))
 
     low = main_part.lower()
     if low in _SPECIAL_KEYS:
@@ -532,13 +543,11 @@ async def dispatch_key_chord(cdp: cdp_session.NativeCDPSession, key_spec: str) -
         if txt and not (mods & 6):
             down_params["text"] = txt
             down_params["unmodifiedText"] = txt
-        await cdp.send("Input.dispatchKeyEvent", down_params, session_id=sid)
-        await asyncio.sleep(random.uniform(0.012, 0.025))
-        await cdp.send(
+        events.append(("Input.dispatchKeyEvent", down_params))
+        events.append((
             "Input.dispatchKeyEvent",
             {"type": "keyUp", "key": k, "code": code, "windowsVirtualKeyCode": vk, "modifiers": mods},
-            session_id=sid,
-        )
+        ))
     else:  # single printable ASCII key, as validated above
         k, code, vk, ch_mod = _char_key_spec(main_part)
         eff_mods = mods | (ch_mod if not mods else 0)
@@ -553,20 +562,22 @@ async def dispatch_key_chord(cdp: cdp_session.NativeCDPSession, key_spec: str) -
         if not (eff_mods & 6):
             down_params["text"] = k
             down_params["unmodifiedText"] = k
-        await cdp.send("Input.dispatchKeyEvent", down_params, session_id=sid)
-        await asyncio.sleep(random.uniform(0.012, 0.025))
-        await cdp.send(
+        events.append(("Input.dispatchKeyEvent", down_params))
+        events.append((
             "Input.dispatchKeyEvent",
             {"type": "keyUp", "key": down_params["key"], "code": code, "windowsVirtualKeyCode": vk, "modifiers": eff_mods},
-            session_id=sid,
-        )
+        ))
 
     for mk, mcode, mvk in reversed(mod_downs):
-        await cdp.send(
+        events.append((
             "Input.dispatchKeyEvent",
             {"type": "keyUp", "key": mk, "code": mcode, "windowsVirtualKeyCode": mvk, "modifiers": 0},
-            session_id=sid,
-        )
+        ))
+    return events
+
+
+async def dispatch_key_chord(cdp: cdp_session.NativeCDPSession, key_spec: str) -> None:
+    await _send_events(cdp, _key_chord_events(key_spec))
 
 
 async def prepare_text_target(cdp, step, resolve_target):
@@ -662,38 +673,42 @@ async def dispatch_text_input(
         except Exception:
             pass
 
+    pending: list[tuple[str, dict[str, Any]]] = []
     if clear_first:
-        await dispatch_key_chord(cdp, "Control+a")
-        await asyncio.sleep(0.02)
         if verify_focus:
+            await dispatch_key_chord(cdp, "Control+a")
+            await asyncio.sleep(0.02)
             await verify_focus("clear")
-        await dispatch_key_chord(cdp, "Backspace")
-        await asyncio.sleep(0.02)
-        if verify_focus and text:
-            await verify_focus("insert")
+            await dispatch_key_chord(cdp, "Backspace")
+            await asyncio.sleep(0.02)
+            if verify_focus and text:
+                await verify_focus("insert")
+        else:
+            # Pointer-focused fields have no per-keystroke verification; select-all,
+            # clear and the replacement text can travel in one round trip.
+            pending.extend(_key_chord_events("Control+a"))
+            pending.extend(_key_chord_events("Backspace"))
 
     if not text:
-        return
-    if text_mode == "insert":
-        await cdp.send("Input.insertText", {"text": text}, session_id=sid)
+        await _send_events(cdp, pending)
         return
 
     is_ascii_printable = all((32 <= ord(c) < 127) or c in ("\n", "\t") for c in text)
-    if is_ascii_printable and len(text) <= 60:
+    if text_mode != "insert" and is_ascii_printable and len(text) <= 60:
+        events = pending
         for ch in text:
             if ch == "\n":
-                await dispatch_key_chord(cdp, "Enter")
+                events.extend(_key_chord_events("Enter"))
             elif ch == "\t":
-                await dispatch_key_chord(cdp, "Tab")
+                events.extend(_key_chord_events("Tab"))
             else:
                 k, code, vk, mods = _char_key_spec(ch)
                 if mods & 8:
-                    await cdp.send(
+                    events.append((
                         "Input.dispatchKeyEvent",
                         {"type": "rawKeyDown", "key": "Shift", "code": "ShiftLeft", "windowsVirtualKeyCode": 16, "modifiers": 8},
-                        session_id=sid,
-                    )
-                await cdp.send(
+                    ))
+                events.append((
                     "Input.dispatchKeyEvent",
                     {
                         "type": "keyDown",
@@ -705,10 +720,8 @@ async def dispatch_text_input(
                         "text": ch,
                         "unmodifiedText": ch.lower() if "A" <= ch <= "Z" else ch,
                     },
-                    session_id=sid,
-                )
-                await asyncio.sleep(random.uniform(0.008, 0.016))
-                await cdp.send(
+                ))
+                events.append((
                     "Input.dispatchKeyEvent",
                     {
                         "type": "keyUp",
@@ -717,14 +730,15 @@ async def dispatch_text_input(
                         "windowsVirtualKeyCode": vk,
                         "modifiers": mods,
                     },
-                    session_id=sid,
-                )
+                ))
                 if mods & 8:
-                    await cdp.send(
+                    events.append((
                         "Input.dispatchKeyEvent",
                         {"type": "keyUp", "key": "Shift", "code": "ShiftLeft", "windowsVirtualKeyCode": 16, "modifiers": 0},
-                        session_id=sid,
-                    )
-            await asyncio.sleep(random.uniform(0.018, 0.045))
+                    ))
+        await _send_events(cdp, events)
+    elif pending:
+        pending.append(("Input.insertText", {"text": text}))
+        await _send_events(cdp, pending)
     else:
         await cdp.send("Input.insertText", {"text": text}, session_id=sid)

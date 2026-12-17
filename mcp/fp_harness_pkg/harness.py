@@ -754,9 +754,11 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     elif kind == "press":
                         key_name = str(step.get("key") or "").strip()
                         await inp.dispatch_key_chord(cdp, key_name)
+                        navigates = key_name.lower() in ("enter", "return", "space")
                         await timed_settle(
-                            base_wait_ms=150 if key_name.lower() in ("enter", "return") else 80,
-                            max_settle_ms=2500,
+                            base_wait_ms=150 if navigates else 80,
+                            max_settle_ms=2500 if navigates else 450,
+                            network_wait=navigates,
                         )
                         step_results.append({"step": idx, "type": "press", "key": key_name})
 
@@ -768,7 +770,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             qx = inp.quantize_coord(cdp.css_w / 2.0, cdp.css_w, cdp.dpr)
                             qy = inp.quantize_coord(cdp.css_h / 2.0, cdp.css_h, cdp.dpr)
                         dx, dy = await inp.dispatch_scroll(cdp, qx, qy, step)
-                        await timed_settle(base_wait_ms=100, max_settle_ms=1500)
+                        await timed_settle(base_wait_ms=100, max_settle_ms=600, network_wait=False)
                         step_results.append({"step": idx, "type": "scroll", "delta_x": dx, "delta_y": dy})
 
                     elif kind == "reload":

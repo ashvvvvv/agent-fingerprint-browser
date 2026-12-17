@@ -64,6 +64,7 @@ class NativeCDPSession:
         self.active_url: str = ""
         self.active_title: str = ""
         self.active_loader_id: str = ""
+        self.main_frame_id: str = ""
         self.auto_followed_from: int | None = None
         self.opener_stack: list[str] = []
         self.agent_opened_targets: set[str] = set()
@@ -112,6 +113,7 @@ class NativeCDPSession:
         self.active_url = ""
         self.active_title = ""
         self.active_loader_id = ""
+        self.main_frame_id = ""
         self.inflight_requests.clear()
         self.open_dialogs.clear()
         self.invalidate_page_refs()
@@ -395,7 +397,11 @@ class NativeCDPSession:
         elif sid and sid == self.active_session_id:
             if method == "Network.requestWillBeSent":
                 rtype = str(params.get("type") or "")
-                if rtype in ("Document", "XHR", "Fetch"):
+                frame_id = str(params.get("frameId") or "")
+                # Busy pages keep loading third-party ad iframes; only the main
+                # document's own traffic should extend an action's quiet hold.
+                if (rtype in ("Document", "XHR", "Fetch")
+                        and (not self.main_frame_id or not frame_id or frame_id == self.main_frame_id)):
                     rid = str(params.get("requestId") or "")
                     if rid:
                         self.inflight_requests.add(rid)
@@ -412,6 +418,7 @@ class NativeCDPSession:
                 if not frame.get("parentId"):
                     self.active_url = str(frame.get("url") or self.active_url)
                     self.active_loader_id = str(frame.get("loaderId") or self.active_loader_id)
+                    self.main_frame_id = str(frame.get("id") or self.main_frame_id)
                     self.last_nav_mono = now
                     self.invalidate_page_refs()
                     self.clear_compliance_state()
@@ -436,14 +443,7 @@ class NativeCDPSession:
     def _dialog_input_error():
         return const.HarnessError("A page dialog has paused input; observe before continuing.", "PAGE_DIALOG_INPUT", 409)
 
-    async def send(
-        self,
-        method: str,
-        params: dict[str, Any] | None = None,
-        *,
-        session_id: str | None = None,
-        timeout: float = 15.0,
-    ) -> dict[str, Any]:
+    def _validate_outbound(self, method: str, params: dict[str, Any] | None) -> None:
         # Strict client-side positive allowlist: never allow V8 runtime/debugger, script injection, or focus-steal!
         domain = method.split(".", 1)[0]
         if (
@@ -459,6 +459,17 @@ class NativeCDPSession:
                 raise const.HarnessError(f"CDP method '{method}' is not permitted in readonly mode.", "READONLY_RESTRICTED")
             if method == "Target.setAutoAttach" and (params or {}).get("waitForDebuggerOnStart"):
                 raise const.HarnessError("waitForDebuggerOnStart=True is forbidden.", "READONLY_RESTRICTED")
+
+    async def send(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        session_id: str | None = None,
+        timeout: float = 15.0,
+    ) -> dict[str, Any]:
+        self._validate_outbound(method, params)
+        domain = method.split(".", 1)[0]
 
         if not self.is_open:
             raise self._build_disconnect_error()
@@ -519,6 +530,92 @@ class NativeCDPSession:
         if isinstance(res, dict) and self._ws is socket:
             self._last_reply_mono = time.monotonic()
         return res if isinstance(res, dict) else {}
+
+    async def send_batch(
+        self,
+        commands: list[tuple[str, dict[str, Any] | None, str | None]],
+        *,
+        timeout: float = 15.0,
+    ) -> list[dict[str, Any]]:
+        """Pipeline ordered CDP commands into one network round trip.
+
+        Frames are written in order and Chromium executes them in the same
+        order; replies are awaited together. Only use this for already-validated
+        input events whose intermediate replies are not inspected.
+        """
+        if not commands:
+            return []
+        for method, params, _ in commands:
+            self._validate_outbound(method, params)
+        if not self.is_open:
+            raise self._build_disconnect_error()
+        page_input = [
+            method.split(".", 1)[0] == "Input" and bool(session_id) and session_id == self.active_session_id
+            for method, _, session_id in commands
+        ]
+        if any(page_input) and self.open_dialogs:
+            raise self._dialog_input_error()
+
+        loop = asyncio.get_running_loop()
+        entries: list[tuple[int, asyncio.Future, str, dict[str, Any]]] = []
+        for (method, params, session_id), is_input in zip(commands, page_input):
+            req_id = self._next_id
+            self._next_id += 1
+            pkt: dict[str, Any] = {"id": req_id, "method": method}
+            if params:
+                pkt["params"] = params
+            if session_id:
+                pkt["sessionId"] = session_id
+            fut: asyncio.Future = loop.create_future()
+            self._pending[req_id] = fut
+            if is_input:
+                self._pending_page_input.add(req_id)
+            entries.append((req_id, fut, method, pkt))
+        socket = self._ws
+        try:
+            try:
+                for *_, pkt in entries:
+                    await socket.send(json.dumps(pkt, ensure_ascii=False))
+            except Exception as exc:
+                if ws_exc is None or not isinstance(exc, ws_exc.ConnectionClosed):
+                    raise
+                frame = exc.rcvd
+                if frame is not None:
+                    self._closed_code = frame.code
+                    self._closed_reason = cfg.redact_secrets(frame.reason, self.gw)
+                elif self._closed_code is None:
+                    self._closed_code = getattr(socket, "close_code", None)
+                    self._closed_reason = cfg.redact_secrets(getattr(socket, "close_reason", "") or "", self.gw)
+                raise self._build_disconnect_error() from None
+            resps = await asyncio.wait_for(
+                asyncio.gather(*(fut for _, fut, _, _ in entries)), timeout=timeout,
+            )
+        except asyncio.TimeoutError:
+            self._last_reply_mono = None
+            raise TimeoutError(f"CDP batch ({len(commands)} commands) timed out after {timeout:.1f}s") from None
+        finally:
+            for req_id, fut, _, _ in entries:
+                self._pending.pop(req_id, None)
+                self._pending_page_input.discard(req_id)
+                if fut.done() and not fut.cancelled():
+                    fut.exception()
+                elif not fut.done():
+                    fut.cancel()
+
+        results: list[dict[str, Any]] = []
+        for (_, _, method, _), resp in zip(entries, resps):
+            if "error" in resp:
+                err_obj = resp["error"] if isinstance(resp["error"], dict) else {"message": str(resp["error"])}
+                code = int(err_obj.get("code") or -32000)
+                msg = str(err_obj.get("message") or "CDP Error")
+                raise const.HarnessError(
+                    f"CDP {method} error ({code}): {msg}", error_code="CDP_ERROR", details={"cdp_code": code},
+                )
+            res = resp.get("result")
+            results.append(res if isinstance(res, dict) else {})
+        if results and self._ws is socket:
+            self._last_reply_mono = time.monotonic()
+        return results
 
     async def _bootstrap_targets(self) -> None:
         if self.mode == "exclusive":
@@ -622,6 +719,7 @@ class NativeCDPSession:
                 self.active_url = str(frame["url"])
             if frame.get("id"):
                 self.active_loader_id = str(frame.get("loaderId") or "")
+                self.main_frame_id = str(frame.get("id") or "")
         except Exception:
             pass
 
@@ -706,8 +804,10 @@ class NativeCDPSession:
                 return True
         return False
 
-    async def micro_settle(self, *, base_wait_ms: int = 100, max_settle_ms: int = 2500) -> bool:
-        """Event-driven micro-settle (80~2500ms) with popup auto-follow and network-quiet hold."""
+    async def micro_settle(
+        self, *, base_wait_ms: int = 100, max_settle_ms: int = 2500, network_wait: bool = True,
+    ) -> bool:
+        """Event-driven micro-settle (80~2500ms) with popup auto-follow and optional network-quiet hold."""
         start = time.monotonic()
         deadline = start + (max(80, min(5000, max_settle_ms)) / 1000.0)
         init_wait = max(0.080, min(0.500, base_wait_ms / 1000.0))
@@ -718,9 +818,8 @@ class NativeCDPSession:
             await asyncio.sleep(0.18)
 
         had_activity = (
-            bool(self.inflight_requests)
+            (network_wait and (bool(self.inflight_requests) or self.last_net_activity_mono >= start - 0.05))
             or self.last_nav_mono >= start - 0.05
-            or self.last_net_activity_mono >= start - 0.05
             or followed
         )
         if not had_activity:
@@ -735,7 +834,7 @@ class NativeCDPSession:
                 break
             now = time.monotonic()
             nav_recent = (now - self.last_nav_mono) < 0.22 and self.last_load_fired_mono < self.last_nav_mono
-            if not self.inflight_requests and not nav_recent:
+            if (not network_wait or not self.inflight_requests) and not nav_recent:
                 if quiet_since is None:
                     quiet_since = now
                 elif (now - quiet_since) >= 0.15:
