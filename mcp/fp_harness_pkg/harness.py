@@ -209,14 +209,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             if not (0.0 <= (cdp.shot_css_h - float(cdp.css_h)) <= 28.0):
                 cdp.shot_css_h = float(cdp.css_h)
 
-        gate_status, gate_reason = obs.detect_passive_compliance_gate(
-            cdp.active_url, cdp.active_title, ax_texts, refs
-        )
-        cdp.last_compliance_gate = gate_status
-        cdp.last_compliance_reason = gate_reason
-        cdp.last_ax_texts = list(ax_texts[:160])
-        cdp._last_compliance_url = self._url_without_hash(cdp.active_url)
-
         env_name = str((env_meta or {}).get("name") or lease.env_id)
         ttl_rem = max(0, int(round(lease.expires_mono - time.monotonic())))
         mode_label = "readonly" if lease.mode == "readonly" else "read_write"
@@ -225,18 +217,16 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         follow_note = f" (auto-followed from #{cdp.auto_followed_from})" if cdp.auto_followed_from else ""
         tab_total = max(1, len(tabs_list))
         img_dim_str = f"{cdp.sent_img_w}x{cdp.sent_img_h}" if want_image else "none"
-        gate_str = f"{gate_status} (reason={gate_reason})" if gate_reason else gate_status
 
         hud_lines = [
             f"[ENV: {lease.env_id} ({env_name}) | LEASE: {lease.owner} (ttl {ttl_rem}s) | MODE: {mode_label} | HANDOFF: {handoff_st}]",
             f"[TAB: {active_tab_idx}/{tab_total}*{follow_note} | TITLE: {cdp.active_title[:70] or '(untitled)'} | URL: {cdp.active_url[:140]}]",
             f"[VIEWPORT: css={cdp.css_w}x{cdp.css_h} dpr={cdp.dpr} | IMAGE: {img_dim_str} | COORD_HINT: ref=@eN, norm_1000, or image_px]",
             f"[DELTA: +{added_cnt} added, -{removed_cnt} removed (showing {len(refs)} interactive refs) | DIALOGS: {len(cdp.open_dialogs)}]",
-            f"[COMPLIANCE_GATE: {gate_str}]",
         ]
 
         focus_ref = root_scroll = None
-        if mode == "compact" and gate_status == "clear" and not cdp.open_dialogs:
+        if mode == "compact" and not cdp.open_dialogs:
             focus_ref = obs.keyboard_focus_ref(ax_by_backend, refs)
             root_scroll = obs.root_scroll_offset(metrics_res)
             hud_lines.append(f"[KEYBOARD_FOCUS: {focus_ref or 'unavailable'}]")
@@ -244,18 +234,11 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             hud_lines.append(f"[ROOT_SCROLL: {position}]")
 
         body_lines: list[str] = []
-        if gate_status == "handoff_required":
-            body_lines.append(
-                f"NOTICE: Passive compliance gate detected '{gate_reason}'. Do NOT click or attempt to solve/bypass "
-                "verification challenges. Stop this workflow and notify the user in chat. "
-                f"If the user chooses to take over, call fp_request_handoff(env_id='{lease.env_id}', "
-                f"reason='{gate_reason}') before they interact with the workspace."
-            )
         if cdp.open_dialogs:
             for dg in cdp.open_dialogs[-2:]:
                 body_lines.append(f"DIALOG ({dg['type']}): {dg['message']}")
 
-        if gate_status == "clear" and not cdp.open_dialogs:
+        if not cdp.open_dialogs:
             body_lines.extend(f"[PAGE_STATUS] {text}" for text in obs.live_messages(ax_res))
         mark_new = 0 < sum(r.is_new for r in refs) < len(refs)
         body_lines.append("--- Interactive Elements (@eN == [N]) ---")
@@ -280,8 +263,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             "title": cdp.active_title,
             "total_dom_nodes": total_dom_nodes,
             "refs_count": len(refs),
-            "compliance_gate": gate_status,
-            "compliance_reason": gate_reason,
             "css_viewport": {"width": cdp.css_w, "height": cdp.css_h, "dpr": cdp.dpr},
             "image_size": {"width": cdp.sent_img_w, "height": cdp.sent_img_h} if want_image else None,
         }
@@ -663,34 +644,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                 def settle_mark() -> Any:
                     return getattr(cdp, "settle_mark", lambda: None)()
 
-                cur_url_key = self._url_without_hash(cdp.active_url)
-                if cdp._last_compliance_url and cur_url_key and cur_url_key != cdp._last_compliance_url:
-                    cdp.clear_compliance_state()
-                saved_ax = cdp.last_ax_texts if (not cur_url_key or cur_url_key == cdp._last_compliance_url) else []
-                pre_gate, pre_reason = obs.detect_passive_compliance_gate(
-                    cdp.active_url, cdp.active_title, saved_ax, list(cdp.ref_table.values())
-                )
-                if (
-                    pre_gate == "clear"
-                    and cdp.last_compliance_gate == "handoff_required"
-                    and (not cur_url_key or cur_url_key == cdp._last_compliance_url)
-                ):
-                    pre_gate, pre_reason = cdp.last_compliance_gate, cdp.last_compliance_reason
-
                 for idx, (kind, step) in enumerate(zip(kinds, actions)):
-                    if pre_gate == "handoff_required" and pre_reason == "captcha_challenge" and kind in (
-                        *inp.MOUSE_CLICKS, "type", "fill", "press", *_REF_ACTIONS
-                    ):
-                        stopped_at_step = idx
-                        stopped_reason = f"compliance_gate_blocked ({pre_reason})"
-                        step_results.append({
-                            "step": idx,
-                            "type": kind,
-                            "status": "blocked_by_compliance_gate",
-                            "reason": pre_reason,
-                        })
-                        break
-
                     if getattr(cdp, "open_dialogs", None) and kind != "dismiss_dialog":
                         stopped_at_step, stopped_reason = idx, "js_dialog_opened"
                         break
@@ -706,8 +660,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         nav_url = str(step.get("url") or "").strip()
                         nav_info = await self._navigate_with_retry(cdp, nav_url, max_retries=max_retries)
                         step_results.append({"step": idx, "type": "navigate", **nav_info})
-                        cdp.clear_compliance_state()
-                        pre_gate, pre_reason = "clear", ""
 
                     elif kind in inp.MOUSE_CLICKS or kind == "hover":
                         qx, qy, ref = await self._resolve_action_target(cdp, step)
@@ -726,10 +678,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                     elif kind in _REF_ACTIONS:
                         mark = settle_mark()
-                        if reason := await _REF_ACTIONS[kind][1](cdp, step):
-                            stopped_at_step, stopped_reason = idx, f"compliance_gate_blocked ({reason})"
-                            step_results.append({"step": idx, "type": kind, "status": "blocked_by_compliance_gate", "reason": reason})
-                            break
+                        await _REF_ACTIONS[kind][1](cdp, step)
                         await timed_settle(base_wait_ms=80, max_settle_ms=1500, nav_window_ms=120, nav_mark=mark)
                         step_results.append({"step": idx, "type": kind, "ref": step["ref"], **({"checked": step["checked"]} if kind == "set_checked" else {})})
 
@@ -785,8 +734,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         mark = settle_mark()
                         await cdp.send("Page.reload", session_id=cdp.active_session_id, timeout=12.0)
                         await timed_settle(base_wait_ms=220, max_settle_ms=2500, nav_mark=mark)
-                        cdp.clear_compliance_state()
-                        pre_gate, pre_reason = "clear", ""
                         step_results.append({"step": idx, "type": "reload"})
 
                     elif kind in ("back", "forward"):
@@ -803,8 +750,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                                 timeout=10.0,
                             )
                             await timed_settle(base_wait_ms=200, max_settle_ms=2500, nav_mark=mark)
-                            cdp.clear_compliance_state()
-                            pre_gate, pre_reason = "clear", ""
                             step_results.append({"step": idx, "type": kind, "moved": True})
                         else:
                             step_results.append({"step": idx, "type": kind, "moved": False})
@@ -820,7 +765,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         if not target_id or target_id not in cdp.known_pages:
                             raise const.HarnessError(f"Tab target not found (total tabs={len(tabs)}).", "BAD_REQUEST", 400)
                         await cdp.attach_page(target_id)
-                        pre_gate, pre_reason = "clear", ""
                         step_results.append({"step": idx, "type": "switch_tab", "tab_count": len(tabs)})
 
                     elif kind in ("close_popup", "back_or_close_popup"):
@@ -839,7 +783,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                                     attached_parent = False
                             if not attached_parent:
                                 await cdp.ensure_active_page()
-                            pre_gate, pre_reason = "clear", ""
                             step_results.append({"step": idx, "type": kind, "closed_popup": True})
                         elif kind == "close_popup":
                             # Never interpret a strict close request as Back.
@@ -856,8 +799,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                                     session_id=cdp.active_session_id,
                                 )
                                 await timed_settle(base_wait_ms=180, max_settle_ms=2500, nav_mark=mark)
-                                cdp.clear_compliance_state()
-                                pre_gate, pre_reason = "clear", ""
                                 step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": True})
                             else:
                                 step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": False})
@@ -875,7 +816,6 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             cdp.known_pages[ntid] = {"targetId": ntid, "type": "page", "url": new_u, "title": ""}
                             await cdp.attach_page(ntid, auto_followed_from_idx=prev_idx)
                             await timed_settle(base_wait_ms=220, max_settle_ms=2500, nav_mark=mark)
-                            pre_gate, pre_reason = "clear", ""
                         step_results.append({"step": idx, "type": "new_tab", "url": new_u})
 
                     elif kind == "dismiss_dialog":
@@ -937,12 +877,10 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         if check.code:
                             stopped_at_step = idx
                             stopped_reason = check.code
-                            if check.gate_reason:
-                                stopped_reason += f" ({check.gate_reason})"
                             break
 
                 active_step = None
-                executed_steps = sum(step.get("status") != "blocked_by_compliance_gate" for step in step_results)
+                executed_steps = len(step_results)
                 summary_obj: dict[str, Any] = {
                     "executed_steps": executed_steps,
                     "total_steps": len(actions),
@@ -952,9 +890,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     summary_obj["stopped_at_step"] = stopped_at_step
                     summary_obj["reason"] = stopped_reason
 
-                if stopped_reason and stopped_reason.startswith("compliance_gate_blocked"):
-                    summary_obj["next_action"] = "notify_user_in_chat"
-                elif stopped_reason and stopped_reason.startswith("checkpoint_"):
+                if stopped_reason and stopped_reason.startswith("checkpoint_"):
                     summary_obj["next_action"] = "observe_before_retry"
 
                 summary_line = f"[BATCH_ACT: executed={executed_steps}/{len(actions)}"

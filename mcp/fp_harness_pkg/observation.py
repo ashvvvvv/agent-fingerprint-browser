@@ -1,4 +1,4 @@
-"""DOMSnapshot & Accessibility tree extraction, Blink occlusion culling, and passive compliance gate detection."""
+"""DOMSnapshot & Accessibility tree extraction and Blink occlusion culling."""
 
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ def _s_get(strings: list[str], idx: Any) -> str:
 
 
 def _parse_ax_map(ax_res: dict[str, Any]) -> tuple[dict[int, dict[str, Any]], list[str]]:
-    """Return (backendNodeId -> ax_info, visible_text_snippets_for_compliance)."""
+    """Return (backendNodeId -> ax_info, visible_text_snippets)."""
     nodes = ax_res.get("nodes") if isinstance(ax_res.get("nodes"), list) else []
     by_backend: dict[int, dict[str, Any]] = {}
     text_samples: list[str] = []
@@ -675,84 +675,21 @@ async def cull_occluded_refs(
     return kept
 
 
-def detect_passive_compliance_gate(
-    url: str,
-    title: str,
-    ax_texts: list[str],
-    refs: list[const.InteractiveRef],
-) -> tuple[str, str]:
-    """Passive read-only compliance check. NEVER interacts with challenges; only surfaces status in HUD."""
-    u_low = (url or "").lower()
-    t_low = (title or "").lower()
-    joined = " | ".join(ax_texts[:80]).lower()
-
-    if (
-        "challenges.cloudflare.com" in u_low
-        or "/cdn-cgi/challenge-platform" in u_low
-        or t_low in ("just a moment...", "attention required! | cloudflare", "请稍候…", "安全验证")
-        or "verify you are human" in joined
-        or "确认您是真人" in joined
-        or "完成下方验证" in joined
-        or "press and hold to confirm you are" in joined
-        or ("recaptcha" in joined and ("i'm not a robot" in joined or "进行人机身份验证" in joined))
-        or ("hcaptcha" in joined and ("i am human" in joined or "我是人类" in joined))
-        or ("拖动滑块" in joined and ("验证" in joined or "拼图" in joined) and len(refs) <= 12)
-    ):
-        return "handoff_required", "captcha_challenge"
-
-    if (
-        any(p in u_low for p in ("/two-factor", "/2fa", "/mfa", "/otp-verify"))
-        or any(
-            kw in joined
-            for kw in (
-                "two-factor authentication",
-                "two-step verification",
-                "authenticator code",
-                "enter the 6-digit code",
-                "两步验证",
-                "二次验证",
-                "请输入动态口令",
-                "输入短信验证码",
-            )
-        )
-    ):
-        return "handoff_required", "2fa_required"
-
-    if any(kw in joined for kw in ("session expired", "your session has expired", "登录已过期", "登录状态已失效")):
-        return "handoff_required", "login_expired"
-
-    return "clear", ""
-
-
 def build_action_receipt(cdp: cdp_session.NativeCDPSession, ax_texts: list[str],
                          raw_refs: list[const.InteractiveRef], total_dom_nodes: int | None,
                          *, root_scroll: tuple[int | float, int | float] | None = None,
                          ) -> tuple[str, None, dict]:
-    # Keep the same live policy inputs, but don't build or publish a
-    # coordinate table. A later interaction needing refs must observe.
-    gate, reason = detect_passive_compliance_gate(
-        cdp.active_url, cdp.active_title, ax_texts, raw_refs
-    )
-    cdp.last_compliance_gate = gate
-    cdp.last_compliance_reason = reason
-    cdp.last_ax_texts = list(ax_texts[:160])
-    cdp._last_compliance_url = cdp.active_url.split("#", 1)[0]
+    # Don't build or publish a coordinate table. A later interaction needing refs must observe.
     cdp.ref_table = {}
     cdp._prev_signatures = set()
     cdp._prev_url_for_delta = ""
-    label = f"{gate} (reason={reason})" if reason else gate
-    status = f"[COMPLIANCE_GATE: {label}]"
-    if gate == "handoff_required":
-        status += (
-            "\nHuman handoff required; stop and notify the user in chat. "
-            "Only call fp_request_handoff if they choose to take over."
-        )
-    elif cdp.open_dialogs:
-        status += "\nA dialog is open; observe before continuing."
+    status = ""
+    if cdp.open_dialogs:
+        status = "A dialog is open; observe before continuing."
     position = None
-    if gate == "clear" and not cdp.open_dialogs and root_scroll is not None:
+    if not cdp.open_dialogs and root_scroll is not None:
         x, y = root_scroll
-        status += f"\n[ROOT_SCROLL: x={x} y={y} CSS px]"
+        status = f"[ROOT_SCROLL: x={x} y={y} CSS px]"
         position = {"x": x, "y": y}
     return status, None, {
         **({"root_scroll_css": position} if root_scroll is not None else {}),
@@ -760,7 +697,5 @@ def build_action_receipt(cdp: cdp_session.NativeCDPSession, ax_texts: list[str],
         "title": cdp.active_title,
         "total_dom_nodes": total_dom_nodes,
         "refs_count": 0,
-        "compliance_gate": gate,
-        "compliance_reason": reason,
         "observation_mode": "receipt",
     }

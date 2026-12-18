@@ -68,23 +68,12 @@ def test_invalid_checkpoint_prevents_earlier_actions():
     core._get_exclusive_session.assert_not_awaited()
 
 
-def test_checkpoint_gate_only_reports_chat_without_creating_handoff(monkeypatch):
-    core = harness.BrowserHarnessCore()
+def test_verification_page_text_is_matched_like_any_other_label():
     page = fixture_page("Verify you are human")
-    core._get_exclusive_session = AsyncMock(return_value=(page, None))
-    core._resolve_action_target = AsyncMock(return_value=(10, 10, None))
-    core.request_handoff = AsyncMock(side_effect=AssertionError("no automatic takeover"))
-    click = AsyncMock()
-    monkeypatch.setattr(harness.inp, "dispatch_mouse_click_sequence", click)
-    step = {"type": "click", "x": 10, "y": 10, "coord_space": "viewport_css"}
-    _, _, result = asyncio.run(core.act("env-01", [
-        {**step, "expect": {"title_contains": "receipt"}}, step,
-    ], observe_after="none"))
-    assert result["executed_steps"] == 1
-    assert result["next_action"] == "notify_user_in_chat"
-    assert page.last_compliance_gate == "handoff_required"
-    core.request_handoff.assert_not_awaited()
-    click.assert_awaited_once()
+    result = asyncio.run(checkpoints.check_page(
+        page, {"accessible_text_contains": "verify you are human"}, refresh=False,
+    ))
+    assert not result.code
 
 
 @_async_test
@@ -286,21 +275,6 @@ def test_async_checkpoint_stops_on_navigation_between_polls(monkeypatch):
     page.send.assert_awaited_once()
 
 
-def test_async_checkpoint_never_waits_through_a_live_verification_gate(monkeypatch):
-    page = fixture_page("Pending")
-    page.send.side_effect = [
-        {"nodes": [{"name": {"value": "Pending"}}]},
-        {"nodes": [{"name": {"value": "Verify you are human"}}]},
-    ]
-    monkeypatch.setattr(checkpoints.asyncio, "sleep", AsyncMock())
-    result = asyncio.run(checkpoints.wait_for_page(
-        page, {"accessible_text_contains": "Confirmed"}, refresh=True, timeout_ms=1000,
-    ))
-    assert result.code == "compliance_gate_blocked"
-    assert page.last_compliance_gate == "handoff_required"
-    assert page.send.await_count == 2
-
-
 def test_checkpoint_can_find_an_exposed_name_after_the_summary_limit():
     page = fixture_page("Ready")
     page.send.return_value = {"nodes": [
@@ -320,13 +294,6 @@ def test_checkpoint_still_ignores_hidden_nodes_and_values():
     ]}
     result = asyncio.run(checkpoints.check_page(page, {"accessible_text_contains": "Unique confirmation"}, refresh=False))
     assert result.code == "checkpoint_mismatch"
-
-
-def test_full_checkpoint_match_does_not_override_verification_gate():
-    page = fixture_page("Verify you are human")
-    page.send.return_value["nodes"].append({"name": {"value": "Unique confirmation"}})
-    result = asyncio.run(checkpoints.check_page(page, {"accessible_text_contains": "Unique confirmation"}, refresh=False))
-    assert result.gate_reason == "captcha_challenge"
 
 
 def test_interrupted_action_is_not_replayed_and_mcp_says_to_observe(monkeypatch):

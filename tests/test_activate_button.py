@@ -81,13 +81,6 @@ def test_failed_effect_stops_batch_without_repeating_enter():
     assert sent_events(calls) == [("keyDown", "Enter"), ("keyUp", "Enter")]
 
 
-def test_verification_prompt_only_reports_in_chat():
-    page, calls = button(before="Verify you are human")
-    _, _, result = run(page, ACTION)
-    assert result["executed_steps"] == 0 and result["next_action"] == "notify_user_in_chat"
-    assert not sent_events(calls)
-
-
 def test_missing_result_condition_rejects_batch_before_lease():
     core = harness.BrowserHarnessCore()
     core._get_exclusive_session = AsyncMock()
@@ -121,7 +114,7 @@ def test_button_metadata_overlaps_gate_but_focus_still_runs_last():
 
 
 def test_rejected_button_cancels_pending_dom_read_without_sending_input():
-    page, calls = button(before="Verify you are human")
+    page, calls = button(before="Panel opened")
     send = page.send
     dom_started = asyncio.Event()
     dom_cancelled = asyncio.Event()
@@ -138,13 +131,14 @@ def test_rejected_button_cancels_pending_dom_read_without_sending_input():
         return await send(method, params, **kw)
 
     page.send = blocked
-    _, _, result = run(page, ACTION)
+    with pytest.raises(const.HarnessError) as err:
+        run(page, ACTION)
+    assert err.value.error_code == "BUTTON_RESULT_ALREADY_VISIBLE"
     assert dom_cancelled.is_set()
-    assert result["executed_steps"] == 0 and result["next_action"] == "notify_user_in_chat"
     assert not sent_events(calls)
 
 
-@pytest.mark.parametrize("focus_effect", ["valid", "stolen", "verification", "submit", "already_done"])
+@pytest.mark.parametrize("focus_effect", ["valid", "stolen", "submit", "already_done"])
 def test_direct_button_revalidates_after_page_focus_handlers(focus_effect):
     page, calls = button(focused=False)
     send = page.send
@@ -160,10 +154,8 @@ def test_direct_button_revalidates_after_page_focus_handlers(focus_effect):
         if focus_called:
             if method == "Accessibility.getPartialAXTree" and focus_effect != "stolen":
                 response["nodes"][0]["properties"][0]["value"]["value"] = True
-            if method == "Accessibility.getFullAXTree" and focus_effect in ("verification", "already_done"):
-                response["nodes"][0]["name"]["value"] = (
-                    "Verify you are human" if focus_effect == "verification" else "Panel opened"
-                )
+            if method == "Accessibility.getFullAXTree" and focus_effect == "already_done":
+                response["nodes"][0]["name"]["value"] = "Panel opened"
             if method == "DOM.describeNode" and focus_effect == "submit":
                 response["node"]["attributes"] = ["type", "submit"]
         return response
@@ -176,10 +168,7 @@ def test_direct_button_revalidates_after_page_focus_handlers(focus_effect):
         assert err.value.error_code in ("BUTTON_UNSAFE", "BUTTON_RESULT_ALREADY_VISIBLE")
     else:
         _, _, result = run(page, action)
-        if focus_effect == "verification":
-            assert result["executed_steps"] == 0 and result["next_action"] == "notify_user_in_chat"
-        else:
-            assert result["steps"][0]["checkpoint"]["ok"]
+        assert result["steps"][0]["checkpoint"]["ok"]
     assert sum(method == "DOM.focus" for method, _ in calls) == 1
     assert sent_events(calls) == ([("keyDown", "Enter"), ("keyUp", "Enter")] if focus_effect == "valid" else [])
 

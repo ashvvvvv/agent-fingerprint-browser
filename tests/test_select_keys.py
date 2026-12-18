@@ -10,7 +10,7 @@ from test_checked_batches import fixture_page
 ACTION = {"type":"move_select", "ref":"@e1", "select_move":"next", "expected_label":"Standard"}
 
 
-def dropdown(states=(), *, tag="select", attrs=None, gate=False):
+def dropdown(states=(), *, tag="select", attrs=None):
     page = fixture_page("Settings")
     page.ref_table[1] = const.InteractiveRef(1, 21, "combobox", tag, "Delivery", "", (10, 10, 20, 20), (20, 20))
     calls = []
@@ -18,7 +18,7 @@ def dropdown(states=(), *, tag="select", attrs=None, gate=False):
     async def send(method, params=None, **_):
         calls.append((method, params))
         if method == "Accessibility.getFullAXTree":
-            return {"nodes": [{"name": {"value":"Verify you are human" if gate else "Settings"}}]}
+            return {"nodes": [{"name": {"value": "Settings"}}]}
         if method == "DOM.describeNode":
             return {"node":{"localName":tag,"attributes":attrs or []}}
         if method == "Accessibility.getPartialAXTree":
@@ -67,17 +67,6 @@ def test_wrong_label_is_not_replayed_or_followed_by_later_actions():
         asyncio.run(core.act("env-01",[ACTION,{"type":"press","key":"Tab"}],observe_after="none"))
     assert err.value.error_code=="SELECT_NOT_CONFIRMED"
     assert [p["key"] for m,p in calls if m.startswith("Input.")]==["ArrowDown","ArrowDown"]
-
-
-def test_human_check_only_reports_chat():
-    page,calls=dropdown(gate=True)
-    core=harness.BrowserHarnessCore()
-    core._get_exclusive_session=AsyncMock(return_value=(page,None))
-    core.request_handoff=AsyncMock()
-    _,_,result=asyncio.run(core.act("env-01",[ACTION],observe_after="none"))
-    assert result["executed_steps"]==0 and result["next_action"]=="notify_user_in_chat"
-    core.request_handoff.assert_not_awaited()
-    assert [m for m,_ in calls]==["Accessibility.getFullAXTree"]
 
 
 @pytest.mark.parametrize("invalid", [{"expected_label":""},{"select_move":"choose"},{"select_move":[]},{"ref":"1"},{"x":50}])

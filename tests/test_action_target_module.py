@@ -1,5 +1,6 @@
 """The extracted resolver does not emit input or change the shared action contract."""
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -17,13 +18,18 @@ def test_coordinate_resolution_is_pure():
 
 
 @pytest.mark.parametrize("kind", ["click", "type"])
-def test_verification_reference_stops_before_scroll_or_input(kind):
+def test_verification_reference_resolves_like_any_other_element(kind):
     page = fixture_page("form")
+    page.css_w, page.css_h, page.dpr = 200, 200, 1
     page.ref_table[1] = const.InteractiveRef(1,21,"textbox","input","Verify you are human","",(10,10,20,20),(20,20))
+    page.send = AsyncMock(side_effect=[{}, {"quads": [[20,20,40,20,40,40,20,40]]}])
     step = {"type":kind,"ref":"@e1"}
     if kind == "type":
         step.update(focus_mode="element",text_mode="insert")
-    with pytest.raises(const.HarnessError) as err:
-        asyncio.run(action_target.resolve(page, step))
-    assert err.value.error_code == "COMPLIANCE_GATE_BLOCKED"
-    page.send.assert_not_awaited()
+    qx, qy, ref = asyncio.run(action_target.resolve(page, step))
+    assert ref is page.ref_table[1]
+    if kind == "click":
+        assert qx is not None and qy is not None
+    else:
+        assert qx is None and qy is None
+    page.send.assert_awaited()

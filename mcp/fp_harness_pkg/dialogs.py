@@ -21,7 +21,7 @@ def receipt(cdp):
 
 
 async def dismiss(cdp, step):
-    if (cdp.last_compliance_gate == "handoff_required" or not cdp.active_session_id
+    if (not cdp.active_session_id
             or not cdp.open_dialogs or cdp.open_dialogs[-1].get("id") != step["dialog_id"]):
         raise const.HarnessError(
             "The dialog is stale or unavailable. Observe the page again; do not retry an old ID.",

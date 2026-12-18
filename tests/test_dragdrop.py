@@ -11,7 +11,7 @@ STEP = {"type": "drag_to", "ref": "@e1", "target_ref": "@e2",
         "expect": {"accessible_text_contains": "Card moved"}}
 
 
-def setup_page(unmarked=False, covered=False, subframe=False, gate=False, board=False, member=True, skewed=False):
+def setup_page(unmarked=False, covered=False, subframe=False, board=False, member=True, skewed=False):
     page = fixture_page("Card ready")
     coords = {21: (80, 340), 22: (400, 40)}
     for index, (node, (x, y)) in enumerate(coords.items(), 1):
@@ -22,8 +22,7 @@ def setup_page(unmarked=False, covered=False, subframe=False, gate=False, board=
     events = []
     async def send(method, params=None, **_):
         if method == "Accessibility.getFullAXTree":
-            text = "Verify you are human" if gate else "Card ready"
-            return {"nodes": [{"name": {"value": text}}]}
+            return {"nodes": [{"name": {"value": "Card ready"}}]}
         if method == "DOM.describeNode":
             node = params["backendNodeId"]
             attrs = ["data-fp-drag-source" if node == 21 else "data-fp-drop-target", ""]
@@ -62,18 +61,6 @@ def test_bad_endpoint_rejected_without_input(kwargs):
     with pytest.raises(const.HarnessError) as err:
         asyncio.run(dragdrop.drag_to(page, STEP))
     assert err.value.error_code == "DRAG_TARGET_UNSAFE"
-    assert not events
-
-
-def test_gate_detected_on_fresh_read_remains_chat_only():
-    page, events = setup_page(gate=True)
-    core = harness.BrowserHarnessCore()
-    core._get_exclusive_session = AsyncMock(return_value=(page, None))
-    core.request_handoff = AsyncMock()
-    _, _, result = asyncio.run(core.act("env-01", [STEP], observe_after="none"))
-    assert result["executed_steps"] == 0
-    assert result["next_action"] == "notify_user_in_chat"
-    core.request_handoff.assert_not_awaited()
     assert not events
 
 
@@ -138,7 +125,3 @@ def test_placement_coordinate_validation(fields):
     assert err.value.error_code == "BAD_REQUEST"
 
 
-def test_placement_uses_same_verification_gate():
-    page, events = setup_page(board=True, gate=True)
-    assert asyncio.run(dragdrop.drag_to(page, PLACEMENT)) == "captcha_challenge"
-    assert not events

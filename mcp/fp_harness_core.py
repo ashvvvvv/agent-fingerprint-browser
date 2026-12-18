@@ -93,7 +93,6 @@ _parse_ax_map = _obs._parse_ax_map
 _extract_candidates_from_snapshot = _obs._extract_candidates_from_snapshot
 _is_related_in_dom = _obs._is_related_in_dom
 cull_occluded_refs = _obs.cull_occluded_refs
-detect_passive_compliance_gate = _obs.detect_passive_compliance_gate
 _load_som_font = _som._load_som_font
 _rect_overlap_ratio = _som._rect_overlap_ratio
 render_out_of_band_som_png = _som.render_out_of_band_som_png

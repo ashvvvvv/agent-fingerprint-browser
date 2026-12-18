@@ -61,8 +61,6 @@ async def press(cdp, step):
 
     current()
     before = await checkpoints.check_page(cdp, checkpoints.text_condition(step["expect"]), refresh=False)
-    if before.gate_reason:
-        return before.gate_reason
     if not before.code:
         raise const.HarnessError("Expected text was already present; no key sent.", "CONTROL_RESULT_ALREADY_VISIBLE", 409)
     if before.code != "checkpoint_mismatch":

@@ -79,8 +79,6 @@ async def drag_slider(cdp, step):
 
     # Check live page signals, not only the cached state from fp_observe.
     gate = await checkpoints.check_page(cdp, {}, refresh=False)
-    if gate.gate_reason:
-        return gate.gate_reason
     if gate.code or not current():
         raise unsafe()
 

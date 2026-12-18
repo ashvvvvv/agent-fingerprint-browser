@@ -53,8 +53,6 @@ async def set_checked(cdp, step):
 
     current()
     gate = await checkpoints.check_page(cdp, {}, refresh=False)
-    if gate.gate_reason:
-        return gate.gate_reason
     if gate.code:
         raise unsafe()
 
@@ -162,8 +160,6 @@ async def move_select(cdp, step):
 
     current()
     gate = await checkpoints.check_page(cdp, {}, refresh=False)
-    if gate.gate_reason:
-        return gate.gate_reason
     if gate.code:
         raise unsafe()
 
@@ -262,8 +258,6 @@ async def activate_button(cdp, step):
         dom_task = asyncio.create_task(read("DOM.describeNode", params))
         try:
             before = await checkpoints.check_page(cdp, text_spec, refresh=False)
-            if before.gate_reason:
-                return before.gate_reason
             if not before.code:
                 raise const.HarnessError("Expected text was already present; no key sent. Use a newly visible result.",
                                          "BUTTON_RESULT_ALREADY_VISIBLE", 409)

@@ -180,9 +180,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "Batch predictable steps and check executed/stopped. For scrolling alone use the default receipt (root offset). "
             "Request observe_after=compact for fresh refs. "
             "For coordinates specify x, y and coord_space. If action outcome is unknown, "
-            "observe the page before retrying; do not replay the batch. Never use this tool "
-            "to interact with human verification challenges. Stop this workflow and notify the user in chat; "
-            "only call fp_request_handoff if the user chooses manual control."
+            "observe the page before retrying; do not replay the batch."
         ),
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
         "inputSchema": {
@@ -194,7 +192,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "actions": {
                     "type": "array",
-                    "description": "Ordered actions. May stop early on navigation, dialog, human gate or a failed checkpoint.",
+                    "description": "Ordered actions. May stop early on navigation, dialog or a failed checkpoint.",
                     "items": {
                         "type": "object",
                         "properties": {

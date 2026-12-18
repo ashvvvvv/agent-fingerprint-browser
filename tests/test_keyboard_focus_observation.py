@@ -33,12 +33,11 @@ def test_focus_resolves_only_to_unambiguous_published_ref(nodes, refs, expected)
     assert observation.keyboard_focus_ref(by_backend, refs) == expected
 
 
-@pytest.mark.parametrize(("changes_document", "gate", "expected"), [
-    (False, "clear", "@e2"),
-    (True, "clear", None),
-    (False, "handoff_required", None),
+@pytest.mark.parametrize(("changes_document", "expected"), [
+    (False, "@e2"),
+    (True, None),
 ])
-def test_compact_focus_header_reuses_existing_observation_reads(monkeypatch, changes_document, gate, expected):
+def test_compact_focus_header_reuses_existing_observation_reads(monkeypatch, changes_document, expected):
     core = harness.BrowserHarnessCore()
     cdp = fixture_page("Fixture")
 
@@ -65,7 +64,6 @@ def test_compact_focus_header_reuses_existing_observation_reads(monkeypatch, cha
 
     monkeypatch.setattr(observation, "_extract_candidates_from_snapshot", extract)
     monkeypatch.setattr(observation, "cull_occluded_refs", cull)
-    monkeypatch.setattr(observation, "detect_passive_compliance_gate", lambda *a: (gate, ""))
     lease = constants.LeaseRecord("env-01", "exclusive", "lease", "tester", 90, "", "", 0)
     capture = core._capture_once_on_session(
         cdp, lease=lease, env_meta=None, mode="compact", full_ax=False, max_elements=10,
@@ -78,17 +76,10 @@ def test_compact_focus_header_reuses_existing_observation_reads(monkeypatch, cha
         assert cdp.ref_table == {}
         return
     text, image, meta = asyncio.run(capture)
-    if gate == "clear":
-        assert f"[KEYBOARD_FOCUS: {expected or 'unavailable'}]" in text
-    else:
-        assert "KEYBOARD_FOCUS" not in text
+    assert f"[KEYBOARD_FOCUS: {expected or 'unavailable'}]" in text
     assert meta["keyboard_focus_ref"] == expected
-    if gate != "clear":
-        assert meta["root_scroll_css"] is None
-        assert "[ROOT_SCROLL: x=" not in text
-    else:
-        assert meta["root_scroll_css"] == {"x": 2, "y": 9}
-        assert "[ROOT_SCROLL: x=2 y=9 CSS px]" in text
+    assert meta["root_scroll_css"] == {"x": 2, "y": 9}
+    assert "[ROOT_SCROLL: x=2 y=9 CSS px]" in text
     assert image is None
     assert [call.args[0] for call in cdp.send.await_args_list] == [
         "Page.getLayoutMetrics", "Accessibility.getFullAXTree", "DOMSnapshot.captureSnapshot",

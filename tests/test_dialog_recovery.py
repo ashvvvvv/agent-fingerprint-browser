@@ -49,15 +49,6 @@ def test_dialog_close_and_reopen_invalidates_old_id():
     page.send.assert_not_awaited()
 
 
-def test_verification_gate_prevents_dismissal():
-    page = fixture_page("Verification")
-    token = open_confirm(page)
-    page.last_compliance_gate = "handoff_required"
-    with pytest.raises(const.HarnessError):
-        asyncio.run(dialogs.dismiss(page, {"dialog_id":token}))
-    page.send.assert_not_awaited()
-
-
 def test_synchronous_dialog_unblocks_pending_input_without_waiting_for_ack():
     page = fixture_page("Editable")
     del page.send

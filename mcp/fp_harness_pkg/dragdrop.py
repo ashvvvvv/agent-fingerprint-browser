@@ -171,8 +171,6 @@ async def drag_to(cdp, step):
 
     # A sort checkpoint must describe an actual change, not a label already on the page.
     gate = await checkpoints.check_page(cdp, checkpoints.text_condition(step["expect"]) if sorting else {}, refresh=False)
-    if gate.gate_reason:
-        return gate.gate_reason
     if gate.code != ("checkpoint_mismatch" if sorting else None) or not current():
         raise unsafe()
     row_nodes = set()

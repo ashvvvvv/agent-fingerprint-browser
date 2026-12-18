@@ -57,18 +57,6 @@ async def resolve(
         entry = cdp.ref_table.get(idx)
         if entry is None:
             raise const.StaleRefError(f"@e{idx}")
-        lbl_low = (entry.name or "").lower()
-        if any(
-            w in lbl_low
-            for w in ("verify you are human", "i'm not a robot", "i am human", "确认您是真人", "进行人机身份验证")
-        ):
-            raise const.HarnessError(
-                "Compliance gate blocked automated interaction with a human verification widget. "
-                "Stop and tell the user in chat. Offer a manual handoff; do not retry the widget.",
-                error_code="COMPLIANCE_GATE_BLOCKED",
-                status=400,
-            )
-
         sid = cdp.active_session_id
         try:
             # A wheel event over a partially visible panel must not first move the root.

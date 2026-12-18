@@ -17,7 +17,6 @@ _FIELDS = frozenset({"origin", "title_contains", *_TEXT_FIELDS, _FAILURE})
 @dataclass(frozen=True)
 class CheckpointResult:
     code: str | None = None
-    gate_reason: str | None = None
     unmatched: tuple[str, ...] = ()
     reads: int = 1
 
@@ -169,15 +168,6 @@ async def check_page(cdp, spec: dict[str, str], *, refresh: bool) -> CheckpointR
     if initial != identity() or target not in cdp.known_pages:
         return CheckpointResult("checkpoint_page_changed")
     labels, matched, failed = inspect_labels(snapshot, spec)
-    gate, reason = obs.detect_passive_compliance_gate(url, cdp.active_title, labels, [])
-    if gate == "handoff_required":
-        # Preserve the same local gate signal as a normal observation, even
-        # when this batch requested no trailing snapshot.
-        cdp.last_compliance_gate = gate
-        cdp.last_compliance_reason = reason
-        cdp.last_ax_texts = labels[:160]
-        cdp._last_compliance_url = url.split("#", 1)[0]
-        return CheckpointResult("compliance_gate_blocked", gate_reason=reason)
     missing = []
     if "origin" in spec and _origin(url) != _origin(spec["origin"], origin_only=True):
         missing.append("origin")

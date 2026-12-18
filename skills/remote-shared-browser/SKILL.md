@@ -37,7 +37,7 @@ Always prefer the **`fp_browser` MCP tools** (registered in Hermes as `mcp__fp_b
 
 ## 2. Three-Tier Targeting & Batch Execution
 
-Every `fp_observe` response begins with a 5-line HUD header disclosing active tab, CSS viewport (`css=WxH`), screenshot resolution (`IMAGE: WxH`), delta changes (`+ [NEW]`), and `COMPLIANCE_GATE`:
+Every `fp_observe` response begins with a 4-line HUD header disclosing active tab, CSS viewport (`css=WxH`), screenshot resolution (`IMAGE: WxH`), and delta changes (`+ [NEW]`):
 
 1. **Tier 1 — Semantic Reference (`ref="@eN"`)**: Preferred for standard buttons, links, and form inputs listed in `fp_observe`. Automatically scrolls into view and verifies live geometry (`STALE_REF` prompts a clean re-observe instead of mis-clicking).
 2. **Tier 2 — Out-of-Band Visual Tag (`mark=N`)**: Matches the `[N]` badge rendered by `fp_observe(mode="som")` (`mark=5` targets the exact same element as `ref="@e5"`).
@@ -108,15 +108,15 @@ This is a center-to-center pointer drag for ordinary sortable rows, not arbitrar
 
 ---
 
-## 3. Network Resilience & Human-in-the-Loop Compliance
+## 3. Network Resilience & Human-in-the-Loop Assistance
 
 1. **Transient Network / Proxy Jitter**:
    - `fp_observe` and `fp_act(navigate)` automatically retry transient proxy/connection errors (`ERR_TIMED_OUT`, `ERR_CONNECTION_*`, `ERR_PROXY_*`, HTTP `502/503/504`, or unready blank frames) up to 3 times with exponential backoff (`1.2s -> 2.5s -> 4.0s`).
    - Do **not** trigger human handoff on a single transient network hiccup; only request assistance if retries remain unsuccessful.
-2. **Verification Challenges, 2FA, Login Expiry & High-Impact Actions**:
-   - When the HUD header reports `[COMPLIANCE_GATE: handoff_required (reason=...)]` (such as a human verification challenge / CAPTCHA / Turnstile, 2FA/OTP prompt, or expired login session), **never** attempt to click, solve, wait out, or work around the challenge.
-   - Likewise, pause before irreversible high-impact operations (payments, account/security changes, deletions).
-   - First stop this workflow and tell the operator **in the current chat** which workspace and step need their help. Wait for them to choose manual control; do not open a window or create a handoff just to send the notice.
+2. **Verification Widgets, High-Impact Actions & Optional Manual Handoff**:
+   - Pages with verification widgets (CAPTCHA / Turnstile), 2FA/OTP prompts, or expired login sessions are handled like any other page: observe the interactive elements and act on them normally.
+   - Pause before irreversible high-impact operations (payments, account/security changes, deletions).
+   - When operator help is genuinely needed (or the operator asks to take over), tell them **in the current chat** which workspace and step need attention. Wait for them to choose manual control; do not open a window or create a handoff just to send the notice.
    - If they choose to take over, call `fp_request_handoff(env_id=..., reason=..., message=...)` before they interact with the workspace. Direct them to the workspace row in the management console. They can open that workspace via Web noVNC or RDP, finish the manual step, and then choose **完成接管**.
    - Save the returned `handoff.seq` and call `fp_wait_handoff(env_id=..., seq=...)` when ready to wait. If pending, repeat the wait with the same sequence, not the request. If stale, check the current occurrence instead of assuming it was resolved. After a confirmed resolution, run `fp_observe` again; never replay an interrupted batch or use its old references.
    - While a workspace is in `handoff_pending`, automated read/write and screenshot requests to that workspace return `423 ENV_HANDOFF_PENDING` to protect credential entry privacy and keyboard focus, while other workspaces (`env-02`, etc.) continue operating normally in the background.

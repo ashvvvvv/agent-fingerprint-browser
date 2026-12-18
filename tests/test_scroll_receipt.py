@@ -1,4 +1,4 @@
-"""Pure-scroll receipts read the root offset and live gate signals without a DOM snapshot."""
+"""Pure-scroll receipts read the root offset without a DOM snapshot."""
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -40,22 +40,23 @@ def _capture(core, page, mode="scroll_receipt"):
     ))
 
 
-def test_scroll_receipt_reads_root_offset_and_gate_without_snapshot():
+def test_scroll_receipt_reads_root_offset_without_snapshot():
     page = _page()
     text, img, meta = _capture(harness.BrowserHarnessCore(), page)
     assert img is None
-    assert "[COMPLIANCE_GATE: clear]" in text and "[ROOT_SCROLL: x=0 y=640 CSS px]" in text
+    assert "[ROOT_SCROLL: x=0 y=640 CSS px]" in text
     assert meta["root_scroll_css"] == {"x": 0, "y": 640} and meta["total_dom_nodes"] is None
     assert [call.args[0] for call in page.send.await_args_list] == [
         "Page.getLayoutMetrics", "Accessibility.getFullAXTree",
     ]
 
 
-def test_scroll_receipt_keeps_compliance_gate_and_omits_offset():
+def test_scroll_receipt_handles_verification_text_like_any_other_page():
     page = _page(ax=_ax("Verify you are human", "Home", "Story title", "More"))
     text, _, meta = _capture(harness.BrowserHarnessCore(), page)
-    assert "handoff_required" in text and "captcha_challenge" in text
-    assert "ROOT_SCROLL" not in text and meta["root_scroll_css"] is None
+    assert "handoff_required" not in text and "COMPLIANCE_GATE" not in text
+    assert "[ROOT_SCROLL: x=0 y=640 CSS px]" in text
+    assert meta["root_scroll_css"] == {"x": 0, "y": 640}
 
 
 @pytest.mark.parametrize("metrics, ax", [
@@ -78,7 +79,7 @@ def test_pure_scroll_receipt_batch_uses_scroll_receipt_and_reports_root_scroll(m
     core._gw = page.gw
     core._get_exclusive_session = AsyncMock(return_value=(page, None))
     core._capture_once_on_session = AsyncMock(return_value=(
-        "[COMPLIANCE_GATE: clear]\n[ROOT_SCROLL: x=0 y=640 CSS px]", None,
+        "[ROOT_SCROLL: x=0 y=640 CSS px]", None,
         {"url": page.active_url, "title": page.active_title, "total_dom_nodes": None,
          "root_scroll_css": {"x": 0, "y": 640}},
     ))
@@ -97,7 +98,7 @@ def test_scroll_batch_with_checkpoint_keeps_full_receipt(monkeypatch):
     core._gw = page.gw
     core._get_exclusive_session = AsyncMock(return_value=(page, None))
     core._capture_once_on_session = AsyncMock(return_value=(
-        "[COMPLIANCE_GATE: clear]", None,
+        "[RECEIPT]", None,
         {"url": page.active_url, "title": page.active_title, "total_dom_nodes": 12},
     ))
     monkeypatch.setattr(harness.inp, "dispatch_scroll", AsyncMock(return_value=(0, 640)))

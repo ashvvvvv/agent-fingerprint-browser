@@ -134,16 +134,10 @@ def test_keyboard_preflight_requires_whole_name(action, role, key, error, before
         assert events == [(down, key), ("keyUp", key)]
 
 
-@pytest.mark.parametrize("gate, expected", [
-    (False, "checkpoint_mismatch"),
-    (True, "compliance_gate_blocked"),
-])
-def test_origin_and_handoff_take_priority_over_failure_label(gate, expected):
+def test_origin_takes_priority_over_failure_label():
     page = fixture_page("Failed")
-    if gate:
-        page.send.return_value = tree("Failed", "Verify you are human")
     spec = {EXACT: "Saved", FAILURE: "Failed", "origin": "https://other.test"}
     result = asyncio.run(checkpoints.wait_for_page(page, spec, refresh=True, timeout_ms=1000))
-    assert result.code == expected
-    assert gate or "origin" in result.unmatched
+    assert result.code == "checkpoint_mismatch"
+    assert "origin" in result.unmatched
     page.send.assert_awaited_once()

@@ -58,10 +58,9 @@ def test_confirmed_condition_permits_next_action_once(monkeypatch):
     ("timeout", "checkpoint_timeout"),
     ("page", "checkpoint_page_changed"),
     ("dialog", "js_dialog_opened"),
-    ("gate", "compliance_gate_blocked (captcha_challenge)"),
 ])
 def test_unsatisfied_or_changed_page_stops_the_batch(change, reason):
-    page = fixture_page("Verify you are human" if change == "gate" else "Pending")
+    page = fixture_page("Pending")
     core = attach(page)
     core.request_handoff = AsyncMock()
     core._resolve_action_target = AsyncMock()

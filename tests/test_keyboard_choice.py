@@ -10,7 +10,7 @@ STEP = {"type": "set_checked", "ref": "@e1", "checked": True}
 
 
 def fixture(*, sequence=(("false", False), ("false", True), ("true", True)), role="checkbox",
-            disabled=False, native_type=None, gate=False):
+            disabled=False, native_type=None):
     page = fixture_page("Settings")
     page.ref_table[1] = const.InteractiveRef(1, 21, role, "input", "Test choice", "", (10, 10, 20, 20), (20, 20))
     states = iter(sequence)
@@ -19,7 +19,7 @@ def fixture(*, sequence=(("false", False), ("false", True), ("true", True)), rol
     async def send(method, params=None, **_):
         commands.append((method, params))
         if method == "Accessibility.getFullAXTree":
-            return {"nodes": [{"name": {"value": "Verify you are human" if gate else "Settings"}}]}
+            return {"nodes": [{"name": {"value": "Settings"}}]}
         if method == "DOM.describeNode":
             attrs = ["type", native_type or role] + (["disabled", ""] if disabled else [])
             return {"node": {"localName": "input", "attributes": attrs}}
@@ -71,18 +71,6 @@ def test_failed_effect_is_not_replayed():
         asyncio.run(choice.set_checked(page, {**STEP, "checked": False}))
     assert err.value.error_code == "CHOICE_NOT_CONFIRMED"
     assert len([m for m, _ in commands if m == "Input.dispatchKeyEvent"]) == 2
-
-
-def test_verification_gate_stays_chat_only():
-    page, commands = fixture(gate=True)
-    core = harness.BrowserHarnessCore()
-    core._get_exclusive_session = AsyncMock(return_value=(page, None))
-    core.request_handoff = AsyncMock()
-    _, _, result = asyncio.run(core.act("env-01", [STEP], observe_after="none"))
-    assert result["executed_steps"] == 0
-    assert result["next_action"] == "notify_user_in_chat"
-    core.request_handoff.assert_not_awaited()
-    assert [m for m, _ in commands] == ["Accessibility.getFullAXTree"]
 
 
 def test_radio_false_fails_before_interaction():

@@ -36,19 +36,6 @@ def test_middle_click_sends_auxiliary_button(monkeypatch):
     assert "modifiers" not in pressed
 
 
-@pytest.mark.parametrize("kind", ["middle_click", "triple_click"])
-def test_new_clicks_respect_chat_only_gate(kind):
-    core = harness.BrowserHarnessCore()
-    page = fixture_page("Verification")
-    page.last_ax_texts = ["Verify you are human"]
-    page._last_compliance_url = page.active_url
-    core._get_exclusive_session = AsyncMock(return_value=(page, None))
-    _, _, result = asyncio.run(core.act("env-01", [{"type": kind, "ref": "@e1"}], observe_after="none"))
-    assert result["executed_steps"] == 0
-    assert result["next_action"] == "notify_user_in_chat"
-    page.send.assert_not_awaited()
-
-
 @pytest.mark.parametrize("step, expected", [
     ({}, (0, 480)),
     ({"direction": "up", "amount": 481}, (0, -481)),

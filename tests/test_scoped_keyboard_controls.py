@@ -8,7 +8,7 @@ from fp_harness_pkg import constants as const, harness
 from test_checked_batches import fixture_page
 
 
-def run(kind, movement, *, focused=True, marked=True, gate=False, stale=False, done=False):
+def run(kind, movement, *, focused=True, marked=True, stale=False, done=False):
     page = fixture_page("Ready")
     role, tag, marker = (("region", "div", "data-fp-scroll-panel") if kind == "scroll_panel"
                          else ("menuitem", "button", "data-fp-menu-item"))
@@ -25,7 +25,7 @@ def run(kind, movement, *, focused=True, marked=True, gate=False, stale=False, d
     async def send(method, params=None, **_):
         calls.append(method)
         if method == "Accessibility.getFullAXTree":
-            name = "Verify you are human" if gate else "New result" if sent or done else "Ready"
+            name = "New result" if sent or done else "Ready"
             return {"nodes": [{"name": {"value": name}}]}
         if method == "DOM.describeNode":
             return {"node": {"localName": tag, "attributes": attrs}}
@@ -63,13 +63,6 @@ def test_no_input_when_scope_cannot_be_confirmed(kwargs):
         asyncio.run(operation)
     assert err.value.error_code in ("SCOPED_CONTROL_UNSAFE", "CONTROL_RESULT_ALREADY_VISIBLE")
     assert not sent
-
-
-def test_gate_still_requires_chat_without_input():
-    operation, sent, calls = run("scroll_panel", "down", gate=True)
-    _, _, result = asyncio.run(operation)
-    assert result["next_action"] == "notify_user_in_chat"
-    assert not sent and calls == ["Accessibility.getFullAXTree"]
 
 
 @pytest.mark.parametrize("malformed", [{"control_move": "activate"}, {"expect": {}}, {"ref": "e1"}])

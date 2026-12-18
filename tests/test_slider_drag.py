@@ -72,18 +72,6 @@ def test_navigation_during_drag_does_not_send_more_input_into_new_page():
     assert [e["type"] for e in events] == ["mousePressed"]
 
 
-def test_live_gate_blocks_slider_drag_without_creating_handoff():
-    page, events = setup_page(label="Verify you are human")
-    core = harness.BrowserHarnessCore()
-    core._get_exclusive_session = AsyncMock(return_value=(page, None))
-    core.request_handoff = AsyncMock()
-    _, _, result = asyncio.run(core.act("env-01", [STEP], observe_after="none"))
-    assert result["executed_steps"] == 0
-    assert result["next_action"] == "notify_user_in_chat"
-    assert not events
-    core.request_handoff.assert_not_awaited()
-
-
 def test_failed_move_releases_button_without_replaying_press():
     page, events = setup_page()
     original = page.send
