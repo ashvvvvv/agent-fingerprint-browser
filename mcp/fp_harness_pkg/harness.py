@@ -75,7 +75,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         full_ax: bool,
         max_elements: int,
         load_profile_meta: Callable[[], Awaitable[dict[str, Any] | None]] | None = None,
-        crop: tuple[float, float, float, float] | None = None,
+        crop: tuple[float, float, float, float] | str | None = None,
         zoom: float | None = None,
         montage: Any = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
@@ -198,12 +198,14 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         img_bytes: bytes | None = None
         montage_info: dict[str, Any] | None = None
         if raw_png is not None:
+            resolved_crop = som.resolve_crop(crop, canvases)
             if montage is not None:
                 img_bytes, montage_info = tiles.render_montage_for_session(
-                    cdp, raw_png, raw_png_w, raw_png_h, canvases, crop=crop, spec=montage)
+                    cdp, raw_png, raw_png_w, raw_png_h, canvases, crop=resolved_crop, spec=montage)
             else:
                 img_bytes = som.render_observation_for_session(
-                    cdp, raw_png, raw_png_w, raw_png_h, refs, annotate=(mode == "som"), crop=crop, zoom=zoom,
+                    cdp, raw_png, raw_png_w, raw_png_h, refs, annotate=(mode == "som"),
+                    crop=resolved_crop, zoom=zoom,
                 )
         else:
             if not (0.0 <= (cdp.shot_css_w - float(cdp.css_w)) <= 28.0):
@@ -317,7 +319,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         max_elements: int = 80,
         max_retries: int = 3,
         action_session: tuple[cdp_session.NativeCDPSession, const.LeaseRecord] | None = None,
-        crop: tuple[float, float, float, float] | None = None,
+        crop: tuple[float, float, float, float] | str | None = None,
         zoom: float | None = None,
         montage: Any = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
@@ -325,7 +327,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         eff_mode = str(mode or "compact").strip().lower()
         if eff_mode not in ("compact", "som", "raw", "raw_image", "receipt", "scroll_receipt"):
             eff_mode = "compact"
-        if montage is not None and eff_mode not in ("som", "raw", "raw_image"):
+        if (montage is not None or crop is not None or zoom is not None) and eff_mode not in (
+            "som", "raw", "raw_image"
+        ):
             eff_mode = "som"
 
         gw = self._get_gw()
@@ -441,7 +445,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         full_ax: bool = False,
         max_elements: int = 80,
         max_retries: int = 3,
-        crop: tuple[float, float, float, float] | None = None,
+        crop: tuple[float, float, float, float] | str | None = None,
         zoom: float | None = None,
         montage: Any = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
@@ -545,7 +549,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         include_timing: bool = False,
         full_ax: bool = False,
         settle: str = "each",
-        crop: tuple[float, float, float, float] | None = None,
+        crop: tuple[float, float, float, float] | str | None = None,
         zoom: float | None = None,
         montage: Any = None,
         post_wait_ms: int = 0,
@@ -945,7 +949,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                 if post_wait_ms:
                     await asyncio.sleep(max(0, min(5000, int(post_wait_ms))) / 1000.0)
-                if montage is not None and obs_mode == "receipt":
+                if obs_mode == "receipt" and (montage is not None or crop is not None or zoom is not None):
                     obs_mode = "som"
                 observation_start = clock() if include_timing else 0
                 obs_text, obs_img, obs_meta = "", None, {}

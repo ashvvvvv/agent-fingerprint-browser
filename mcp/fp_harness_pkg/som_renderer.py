@@ -44,16 +44,25 @@ def _rect_overlap_ratio(a: tuple[int, int, int, int], b: tuple[int, int, int, in
     return inter / area_a
 
 
-def parse_crop_zoom(crop: Any, zoom: Any) -> tuple[tuple[float, float, float, float] | None, float | None]:
-    """Validate optional observe crop (viewport CSS px) and zoom factor."""
-    crop_t = None
-    if crop is not None:
+def parse_crop_zoom(crop: Any, zoom: Any) -> tuple[tuple[float, float, float, float] | str | None, float | None]:
+    """Validate optional observe crop (viewport CSS px, or 'canvas' sentinel) and zoom factor."""
+    crop_t: tuple[float, float, float, float] | str | None = None
+    if isinstance(crop, str):
+        token = crop.strip().lower()
+        if token not in ("canvas", "auto"):
+            raise const.HarnessError(
+                "crop must be {x, y, w, h} in viewport CSS px or 'canvas'.", "BAD_REQUEST", 400,
+            )
+        crop_t = "canvas"
+    elif crop is not None:
         if isinstance(crop, dict):
             vals = [crop.get(k) for k in ("x", "y", "w", "h")]
         elif isinstance(crop, (list, tuple)) and len(crop) == 4:
             vals = list(crop)
         else:
-            raise const.HarnessError("crop must be {x, y, w, h} in viewport CSS px.", "BAD_REQUEST", 400)
+            raise const.HarnessError(
+                "crop must be {x, y, w, h} in viewport CSS px or 'canvas'.", "BAD_REQUEST", 400,
+            )
         try:
             fx, fy, fw, fh = [float(v) for v in vals]
         except (TypeError, ValueError):
@@ -73,6 +82,22 @@ def parse_crop_zoom(crop: Any, zoom: Any) -> tuple[tuple[float, float, float, fl
         if not math.isfinite(zoom_f) or not 1.0 <= zoom_f <= 5.0:
             raise const.HarnessError("zoom must be between 1 and 5.", "BAD_REQUEST", 400)
     return crop_t, zoom_f
+
+
+def resolve_crop(crop: Any, canvases: list[dict[str, Any]] | None) -> tuple[float, float, float, float] | None:
+    """Resolve the 'canvas' sentinel to the largest detected canvas rect (None when absent)."""
+    if not isinstance(crop, str):
+        return crop
+    if not canvases:
+        return None
+    cv = max(canvases, key=lambda c: float(c.get("w") or 0) * float(c.get("h") or 0))
+    try:
+        x, y, w, h = float(cv["x"]), float(cv["y"]), float(cv["w"]), float(cv["h"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if w <= 0 or h <= 0:
+        return None
+    return (x, y, w, h)
 
 
 def _raw_crop_box(crop: tuple[float, float, float, float], raw_w: int, raw_h: int,

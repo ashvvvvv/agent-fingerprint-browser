@@ -180,10 +180,16 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "description": "Maximum number of visible interactive elements to index (10..150).",
                 },
                 "crop": {
-                    "type": "object",
-                    "description": "Optional viewport CSS-px region {x,y,w,h} cropped from the returned image (som/raw).",
-                    "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"}},
-                    "required": ["x", "y", "w", "h"],
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "properties": {"x": {"type": "number"}, "y": {"type": "number"},
+                                           "w": {"type": "number"}, "h": {"type": "number"}},
+                            "required": ["x", "y", "w", "h"],
+                        },
+                        {"type": "string", "enum": ["canvas"]},
+                    ],
+                    "description": "Optional viewport CSS-px region {x,y,w,h} cropped from the returned image (som/raw), or 'canvas' to crop to the largest detected canvas after the action.",
                 },
                 "zoom": {
                     "type": "number", "minimum": 1, "maximum": 5,
@@ -406,10 +412,16 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "description": "end defers settle for non-navigating press/scroll/type steps to batch end or before a step needing fresh page state.",
                 },
                 "crop": {
-                    "type": "object",
-                    "description": "Optional viewport CSS-px region {x,y,w,h} cropped from the post-action som/raw image.",
-                    "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"}},
-                    "required": ["x", "y", "w", "h"],
+                    "anyOf": [
+                        {
+                            "type": "object",
+                            "properties": {"x": {"type": "number"}, "y": {"type": "number"},
+                                           "w": {"type": "number"}, "h": {"type": "number"}},
+                            "required": ["x", "y", "w", "h"],
+                        },
+                        {"type": "string", "enum": ["canvas"]},
+                    ],
+                    "description": "Optional viewport CSS-px region {x,y,w,h} cropped from the post-action som/raw image, or 'canvas' to crop to the largest detected canvas after the action.",
                 },
                 "zoom": {
                     "type": "number", "minimum": 1, "maximum": 5,

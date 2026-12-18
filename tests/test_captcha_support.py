@@ -30,6 +30,8 @@ def test_parse_crop_zoom_validation():
     assert som.parse_crop_zoom({"x": 10, "y": 20, "w": 100, "h": 50}, 2) == ((10.0, 20.0, 100.0, 50.0), 2.0)
     assert som.parse_crop_zoom([1, 2, 3, 4], None) == ((1.0, 2.0, 3.0, 4.0), None)
     assert som.parse_crop_zoom(None, None) == (None, None)
+    assert som.parse_crop_zoom("canvas", 2.5) == ("canvas", 2.5)
+    assert som.parse_crop_zoom(" Auto ", None) == ("canvas", None)
     for bad_crop, bad_zoom in (
         ({"x": 0, "y": 0, "w": 0, "h": 10}, None),
         ({"x": -1, "y": 0, "w": 10, "h": 10}, None),
@@ -170,3 +172,74 @@ def test_stale_ref_inside_repeat_reports_group_state(monkeypatch):
     assert meta["executed_steps"] == 1 and meta["reason"] == "stale_ref"
     assert meta["repeat"] == [{"group": 0, "iterations": 1, "count": 4, "stop": "stale_ref"}]
     assert "reason=stale_ref" in text
+
+
+def test_resolve_crop_canvas_sentinel_picks_largest_canvas():
+    canvases = [
+        {"x": 5.0, "y": 5.0, "w": 40.0, "h": 40.0},
+        {"x": 99.0, "y": 21.0, "w": 500.0, "h": 470.0, "in_subframe": True},
+    ]
+    assert som.resolve_crop("canvas", canvases) == (99.0, 21.0, 500.0, 470.0)
+    assert som.resolve_crop("canvas", []) is None
+    assert som.resolve_crop("canvas", None) is None
+    assert som.resolve_crop((1.0, 2.0, 3.0, 4.0), canvases) == (1.0, 2.0, 3.0, 4.0)
+    assert som.resolve_crop(None, canvases) is None
+
+
+def test_observe_crop_canvas_resolves_after_action_and_sets_mapping(monkeypatch):
+    core = harness.BrowserHarnessCore()
+    page = fixture_page("Challenge")
+    page.css_w, page.css_h, page.dpr = 400, 300, 1.0
+    png = _quadrant_png(400, 300)
+
+    async def send(method, *args, **kwargs):
+        if method == "Page.getLayoutMetrics":
+            return {"cssVisualViewport": {"pageX": 0, "pageY": 0, "clientWidth": 400, "clientHeight": 300},
+                    "cssLayoutViewport": {"pageX": 0, "pageY": 0, "clientWidth": 400, "clientHeight": 300}}
+        if method == "Page.captureScreenshot":
+            import base64
+            return {"data": base64.b64encode(png).decode()}
+        return {}
+
+    page.send = AsyncMock(side_effect=send)
+
+    def extract(snap, ax, **kw):
+        kw["canvas_out"].extend([
+            {"x": 10.0, "y": 10.0, "w": 20.0, "h": 20.0, "visible": [10.0, 10.0, 20.0, 20.0], "in_subframe": False},
+            {"x": 100.0, "y": 50.0, "w": 200.0, "h": 100.0, "visible": [100.0, 50.0, 200.0, 100.0], "in_subframe": True},
+        ])
+        return [], {}, 5
+
+    monkeypatch.setattr(observation, "_extract_candidates_from_snapshot", extract)
+    monkeypatch.setattr(observation, "cull_occluded_refs", AsyncMock(return_value=[]))
+    lease = constants.LeaseRecord("env-01", "exclusive", "lease", "tester", 90, "", "", 0)
+    text, img, meta = asyncio.run(core._capture_once_on_session(
+        page, lease=lease, env_meta=None, mode="som", full_ax=False, max_elements=10,
+        crop="canvas", zoom=2.0,
+    ))
+    assert img is not None
+    assert "crop_css=(100,50 200x100) zoom=2" in text, text[:400]
+    assert meta["image_crop"]["x"] == 100.0 and meta["image_crop"]["w"] == 200.0
+    assert meta["image_size"] == {"width": 400, "height": 200}
+    assert page.img_crop_css == (100.0, 50.0, 200.0, 100.0)
+    # image_px clicks map inside the resolved canvas rect.
+    x, y = inp.convert_tier3_coords(
+        200, 100, "image_px", css_w=400, css_h=300, sent_img_w=400, sent_img_h=200, dpr=1.0,
+        shot_css_w=400.0, shot_css_h=300.0, img_crop_css=page.img_crop_css,
+    )
+    assert (x, y) == (200, 100)
+
+
+def test_crop_without_mode_still_returns_image(monkeypatch):
+    core = harness.BrowserHarnessCore()
+    page = fixture_page("Ready")
+    core._get_exclusive_session = AsyncMock(return_value=(page, None))
+    core._gw = constants.GatewayEndpointConfig("https://x", "wss://x", "https://x", "wss://x", "")
+    core._http = SimpleNamespace(request_json=AsyncMock(return_value=(404, {})))
+    meta = {"url": "https://example.test/", "title": "Ready", "total_dom_nodes": 10}
+    core._capture_once_on_session = AsyncMock(return_value=("obs", None, meta))
+    asyncio.run(core.observe("env-01", mode="compact", crop=(0.0, 0.0, 50.0, 40.0)))
+    assert core._capture_once_on_session.await_args.kwargs["mode"] == "som"
+    core._capture_once_on_session.reset_mock()
+    asyncio.run(core.observe("env-01", mode="compact", zoom=2))
+    assert core._capture_once_on_session.await_args.kwargs["mode"] == "som"

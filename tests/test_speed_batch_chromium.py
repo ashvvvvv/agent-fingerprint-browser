@@ -20,6 +20,8 @@ HTML = b"""<!doctype html><html><head><title>Speed Batch Fixture</title></head><
 <div id="dragsrc" style="position:absolute;left:20px;top:260px;width:60px;height:40px;background:#333"></div>
 <div id="dragdst" style="position:absolute;left:400px;top:260px;width:120px;height:60px;border:2px solid #888"></div>
 <div id="dragpos">idle</div>
+<canvas id="pad" width="200" height="100" style="position:absolute;left:600px;top:20px;width:200px;height:100px;border:1px solid #444" onclick="const r=this.getBoundingClientRect();document.getElementById('canvasout').textContent='Canvas hit '+Math.round((event.clientX-r.left)*200/r.width)+','+Math.round((event.clientY-r.top)*100/r.height)"></canvas>
+<div id="canvasout">canvas idle</div>
 <script>
 let n = 0;
 document.addEventListener('keydown', e => {
@@ -130,6 +132,18 @@ async def verify(env, real_exec):
     assert "[MONTAGE: 2x2 tiles=4" in montage_text and "#1 (" in montage_text, montage_text[:600]
     mimg = base64.b64decode([b for b in mrsp["content"] if b.get("type") == "image"][0]["data"])
     assert struct.unpack(">II", mimg[16:24]) == (464, 508)
+
+    # 5c) crop="canvas" resolves to the detected canvas and image_px clicks map inside it.
+    await tool("fp_act", actions=[{"type": "scroll", "delta_y": -900}], observe_after="none")
+    ctext, crsp = await tool_rsp("fp_observe", crop="canvas", zoom=2, mode="som")
+    assert "crop_css=(600,20 202x102) zoom=2" in ctext, ctext[:600]
+    cimg = base64.b64decode([b for b in crsp["content"] if b.get("type") == "image"][0]["data"])
+    assert struct.unpack(">II", cimg[16:24]) == (404, 204)
+    reply = await tool("fp_act", actions=[{
+        "type": "click", "x": 100, "y": 100, "coord_space": "image_px",
+        "expect_timeout_ms": 1500, "expect": {"accessible_text_contains": "Canvas hit"},
+    }], observe_after="compact", post_wait_ms=50)
+    assert "executed=1/1" in reply and "stopped_at_step=" not in reply, reply
 
     # 6) stale ref mid-batch returns a partial receipt instead of swallowing completed steps.
     reply = await tool("fp_act", actions=[
