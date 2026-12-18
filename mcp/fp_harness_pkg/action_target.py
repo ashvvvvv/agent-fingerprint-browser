@@ -188,6 +188,7 @@ async def resolve(
             shot_css_w=cdp.shot_css_w,
             shot_css_h=cdp.shot_css_h,
             img_crop_css=getattr(cdp, "img_crop_css", None),
+            img_is_montage=bool(getattr(cdp, "img_is_montage", False)),
         )
         return qx, qy, None
 

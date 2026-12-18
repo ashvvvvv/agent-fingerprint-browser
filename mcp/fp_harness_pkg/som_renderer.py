@@ -237,7 +237,7 @@ def render_observation_for_session(
     )
     cdp.shot_css_w, cdp.shot_css_h = shot_w, shot_h
     cdp.sent_img_w, cdp.sent_img_h = sent_w, sent_h
-    cdp.img_crop_css, cdp.img_zoom = None, 1.0
+    cdp.img_crop_css, cdp.img_zoom, cdp.img_is_montage = None, 1.0, False
     if crop is not None:
         box, eff = _raw_crop_box(crop, raw_w, raw_h, shot_w, shot_h)
         cdp.img_crop_css = eff

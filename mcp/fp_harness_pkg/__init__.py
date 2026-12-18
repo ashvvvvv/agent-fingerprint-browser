@@ -22,6 +22,7 @@ from . import (
     choice,
     scoped_keys,
     som_renderer,
+    tiles,
     lease_mixin,
     harness,
 )
@@ -44,6 +45,7 @@ SUBMODULES = (
     choice,
     scoped_keys,
     som_renderer,
+    tiles,
     lease_mixin,
     harness,
 )

@@ -128,6 +128,7 @@ def convert_tier3_coords(
     shot_css_w: float | None = None,
     shot_css_h: float | None = None,
     img_crop_css: tuple[float, float, float, float] | None = None,
+    img_is_montage: bool = False,
 ) -> tuple[int | float, int | float]:
     cs = str(coord_space or "").strip().lower()
     if cs not in const.VALID_COORD_SPACES:
@@ -154,6 +155,10 @@ def convert_tier3_coords(
         raw_x = (fx / 1000.0) * eff_shot_w
         raw_y = (fy / 1000.0) * eff_shot_h
     elif cs == "image_px":
+        if img_is_montage:
+            raise const.CoordValidationError(
+                "The last image was a tile montage; click with viewport_css centers from [MONTAGE]."
+            )
         iw = max(1, sent_img_w)
         ih = max(1, sent_img_h)
         if not (0.0 <= fx <= iw + 2 and 0.0 <= fy <= ih + 2):

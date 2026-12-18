@@ -189,6 +189,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "type": "number", "minimum": 1, "maximum": 5,
                     "description": "Upscale factor for the cropped image; defaults to auto (up to 3x) when crop is set.",
                 },
+                "montage": {
+                    "type": "string",
+                    "description": "Return one enlarged labeled tile montage instead of the plain screenshot: 'auto' detects tiles (region: crop, else largest canvas, else viewport) or 'ROWSxCOLS' like '4x4'. Implies mode som; click using viewport_css centers listed in [MONTAGE].",
+                },
             },
             "required": ["env_id"],
         },
@@ -406,6 +410,14 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "type": "number", "minimum": 1, "maximum": 5,
                     "description": "Upscale factor for the cropped post-action image; auto (up to 3x) when crop is set.",
                 },
+                "montage": {
+                    "type": "string",
+                    "description": "Post-action image becomes one enlarged labeled tile montage ('auto' or 'ROWSxCOLS'); implies som observation.",
+                },
+                "post_wait_ms": {
+                    "type": "integer", "minimum": 0, "maximum": 5000, "default": 0,
+                    "description": "Optional bounded wait before the post-action observation, e.g. 1200 after a checkbox opens a challenge iframe.",
+                },
                 "full_ax": {
                     "type": "boolean", "default": False,
                     "description": "Add bounded page text to compact/som/raw after acting. Does not change receipt or none.",
@@ -613,12 +625,15 @@ class DualFramingStdioServer:
 
             if name == "fp_observe":
                 env_id = _validate_mcp_env_id(args.get("env_id"), allow_auto=False)
+                extra = _crop_zoom_kwargs(args)
+                if args.get("montage") is not None:
+                    extra["montage"] = str(args["montage"])
                 text, img, _ = await self.core.observe(
                     env_id,
                     mode=str(args.get("mode") or "compact"),
                     full_ax=bool(args.get("full_ax", False)),
                     max_elements=int(args.get("max_elements") or 80),
-                    **_crop_zoom_kwargs(args),
+                    **extra,
                 )
                 return {
                     "content": self._build_content_blocks(text, img),
@@ -632,6 +647,10 @@ class DualFramingStdioServer:
                     raise HarnessError("Parameter 'actions' must be a list.", "BAD_REQUEST", 400)
                 extra = {"settle": str(args["settle"])} if args.get("settle") else {}
                 extra.update(_crop_zoom_kwargs(args))
+                if args.get("montage") is not None:
+                    extra["montage"] = str(args["montage"])
+                if args.get("post_wait_ms"):
+                    extra["post_wait_ms"] = int(args["post_wait_ms"])
                 text, img, _ = await self.core.act(
                     env_id,
                     actions,

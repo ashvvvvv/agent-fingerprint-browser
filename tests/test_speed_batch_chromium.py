@@ -111,8 +111,14 @@ async def verify(env, real_exec):
     assert struct.unpack(">II", png[16:24]) == (600, 160)
     # Name input center css ~ (96, 22) -> crop image_px (192, 44)
     reply = await tool("fp_act", actions=[{"type": "click", "x": 192, "y": 44, "coord_space": "image_px"}],
-                       observe_after="compact")
+                       observe_after="compact", post_wait_ms=50)
     assert "executed=1/1" in reply and "KEYBOARD_FOCUS: @e1" in reply, reply
+
+    # 5b) built-in tile montage: one call returns an enlarged labeled grid with CSS centers.
+    montage_text, mrsp = await tool_rsp("fp_observe", montage="2x2", crop={"x": 0, "y": 0, "w": 300, "h": 80})
+    assert "[MONTAGE: 2x2 tiles=4" in montage_text and "#1 (" in montage_text, montage_text[:600]
+    mimg = base64.b64decode([b for b in mrsp["content"] if b.get("type") == "image"][0]["data"])
+    assert struct.unpack(">II", mimg[16:24]) == (464, 508)
 
     # 6) stale ref mid-batch returns a partial receipt instead of swallowing completed steps.
     reply = await tool("fp_act", actions=[
