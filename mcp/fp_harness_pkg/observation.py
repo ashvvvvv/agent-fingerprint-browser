@@ -236,6 +236,7 @@ def _extract_candidates_from_snapshot(
     page_scroll_y: float,
     dpr: float,
     layout_metrics: dict[str, Any] | None = None,
+    canvas_out: list[dict[str, Any]] | None = None,
 ) -> tuple[list[const.InteractiveRef], dict[int, int], int]:
     """Extract visible interactive elements from DOMSnapshot + AXTree."""
     strings = snap_res.get("strings") if isinstance(snap_res.get("strings"), list) else []
@@ -419,6 +420,12 @@ def _extract_candidates_from_snapshot(
             tag = _s_get(strings, node_names[n_idx] if n_idx < len(node_names) else -1).upper()
             if not tag or tag.startswith("#") or tag in ("HTML", "BODY", "HEAD", "SCRIPT", "STYLE", "NOSCRIPT"):
                 continue
+            if tag == "CANVAS" and canvas_out is not None and len(canvas_out) < 8:
+                canvas_out.append({
+                    "x": round(vx, 1), "y": round(vy, 1), "w": round(bw, 1), "h": round(bh, 1),
+                    "visible": [round(ix1, 1), round(iy1, 1), round(iw, 1), round(ih, 1)],
+                    "in_subframe": doc_idx > 0,
+                })
 
             attr_pairs = attrs_list[n_idx] if n_idx < len(attrs_list) and isinstance(attrs_list[n_idx], list) else []
             attr_map: dict[str, str] = {}

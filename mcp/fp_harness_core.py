@@ -96,6 +96,7 @@ cull_occluded_refs = _obs.cull_occluded_refs
 _load_som_font = _som._load_som_font
 _rect_overlap_ratio = _som._rect_overlap_ratio
 render_out_of_band_som_png = _som.render_out_of_band_som_png
+parse_crop_zoom = _som.parse_crop_zoom
 
 # Main orchestrator
 HarnessLeaseMixin = _lease.HarnessLeaseMixin

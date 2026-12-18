@@ -94,6 +94,8 @@ class NativeCDPSession:
         self.shot_css_h: float = 860.0
         self.sent_img_w: int = 1280
         self.sent_img_h: int = 860
+        self.img_crop_css: tuple[float, float, float, float] | None = None
+        self.img_zoom: float = 1.0
         # Lead only for overlapping read-only pointer probes. Never used without fresh metrics.
         self.pointer_viewport_hint: tuple[tuple[str, str, str, str], tuple[float, float]] | None = None
         self.last_mouse_xy: tuple[int | float, int | float] = (640, 430)
@@ -116,6 +118,7 @@ class NativeCDPSession:
         self.nav_load_pending = False
         self.inflight_requests.clear()
         self.open_dialogs.clear()
+        self.img_crop_css, self.img_zoom = None, 1.0
         self.invalidate_page_refs()
 
     @property
@@ -694,6 +697,7 @@ class NativeCDPSession:
         self.invalidate_page_refs()
         self.shot_css_w = float(self.css_w)
         self.shot_css_h = float(self.css_h)
+        self.img_crop_css, self.img_zoom = None, 1.0
 
         # Detach previous session ONLY after updating active_session_id and only when prev_sid != sid
         if prev_sid and prev_sid != sid:

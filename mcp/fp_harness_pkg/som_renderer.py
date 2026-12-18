@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+import math
 import os
+from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -42,6 +44,55 @@ def _rect_overlap_ratio(a: tuple[int, int, int, int], b: tuple[int, int, int, in
     return inter / area_a
 
 
+def parse_crop_zoom(crop: Any, zoom: Any) -> tuple[tuple[float, float, float, float] | None, float | None]:
+    """Validate optional observe crop (viewport CSS px) and zoom factor."""
+    crop_t = None
+    if crop is not None:
+        if isinstance(crop, dict):
+            vals = [crop.get(k) for k in ("x", "y", "w", "h")]
+        elif isinstance(crop, (list, tuple)) and len(crop) == 4:
+            vals = list(crop)
+        else:
+            raise const.HarnessError("crop must be {x, y, w, h} in viewport CSS px.", "BAD_REQUEST", 400)
+        try:
+            fx, fy, fw, fh = [float(v) for v in vals]
+        except (TypeError, ValueError):
+            raise const.HarnessError("crop x, y, w, h must be numbers.", "BAD_REQUEST", 400) from None
+        if (not all(math.isfinite(v) for v in (fx, fy, fw, fh)) or fw <= 0 or fh <= 0
+                or fx < 0 or fy < 0 or fw > 20000 or fh > 20000):
+            raise const.HarnessError(
+                "crop requires finite x>=0, y>=0, w>0, h>0 in viewport CSS px.", "BAD_REQUEST", 400,
+            )
+        crop_t = (fx, fy, fw, fh)
+    zoom_f = None
+    if zoom is not None:
+        try:
+            zoom_f = float(zoom)
+        except (TypeError, ValueError):
+            raise const.HarnessError("zoom must be a number between 1 and 5.", "BAD_REQUEST", 400) from None
+        if not math.isfinite(zoom_f) or not 1.0 <= zoom_f <= 5.0:
+            raise const.HarnessError("zoom must be between 1 and 5.", "BAD_REQUEST", 400)
+    return crop_t, zoom_f
+
+
+def _raw_crop_box(crop: tuple[float, float, float, float], raw_w: int, raw_h: int,
+                  shot_css_w: float, shot_css_h: float) -> tuple[tuple[int, int, int, int], tuple[float, float, float, float]]:
+    sx = raw_w / float(shot_css_w)
+    sy = raw_h / float(shot_css_h)
+    cx, cy, cw, ch = crop
+    bx1 = max(0, min(raw_w - 1, int(round(cx * sx))))
+    by1 = max(0, min(raw_h - 1, int(round(cy * sy))))
+    bx2 = max(bx1 + 1, min(raw_w, int(round((cx + cw) * sx))))
+    by2 = max(by1 + 1, min(raw_h, int(round((cy + ch) * sy))))
+    return (bx1, by1, bx2, by2), (bx1 / sx, by1 / sy, (bx2 - bx1) / sx, (by2 - by1) / sy)
+
+
+def _effective_zoom(box: tuple[int, int, int, int], zoom: float | None) -> float:
+    if zoom is not None:
+        return float(zoom)
+    return min(3.0, max(1.0, 900.0 / float(max(1, box[2] - box[0], box[3] - box[1]))))
+
+
 def render_out_of_band_som_png(
     raw_png: bytes,
     refs: list[const.InteractiveRef],
@@ -51,8 +102,14 @@ def render_out_of_band_som_png(
     dpr: float = 1.0,
     annotate: bool = True,
     max_dim: int = 1344,
+    crop: tuple[float, float, float, float] | None = None,
+    zoom: float | None = None,
 ) -> tuple[bytes, int, int]:
-    """Composite Set-of-Marks `[N]` strictly on local decoded PNG pixels (ZERO DOM injection!)."""
+    """Composite Set-of-Marks `[N]` strictly on local decoded PNG pixels (ZERO DOM injection!).
+
+    Optional `crop` is a viewport CSS-px rect; the annotated image is cropped and
+    optionally upscaled by `zoom` (auto up to 3x when omitted) before size limits.
+    """
     with Image.open(io.BytesIO(raw_png)) as src_im:
         base = src_im.convert("RGBA")
 
@@ -138,6 +195,17 @@ def render_out_of_band_som_png(
         base = Image.alpha_composite(base, overlay)
 
     out_img = base.convert("RGB")
+    if crop is not None and css_w > 0 and css_h > 0:
+        shot_w, shot_h = inp.compute_shot_css_size(raw_w, raw_h, css_w, css_h, dpr)
+        box, _ = _raw_crop_box(crop, raw_w, raw_h, shot_w, shot_h)
+        out_img = out_img.crop(box)
+        eff_zoom = _effective_zoom(box, zoom)
+        if abs(eff_zoom - 1.0) > 0.01:
+            resample = getattr(Image, "Resampling", Image).LANCZOS
+            out_img = out_img.resize(
+                (max(1, int(round(out_img.size[0] * eff_zoom))), max(1, int(round(out_img.size[1] * eff_zoom)))),
+                resample=resample,
+            )
     sent_w, sent_h = out_img.size
     if max_dim and max(sent_w, sent_h) > max_dim:
         ratio = max_dim / float(max(sent_w, sent_h))
@@ -149,3 +217,38 @@ def render_out_of_band_som_png(
     buf = io.BytesIO()
     out_img.save(buf, format="PNG", optimize=True)
     return buf.getvalue(), sent_w, sent_h
+
+
+def render_observation_for_session(
+    cdp: Any,
+    raw_png: bytes,
+    raw_w: int,
+    raw_h: int,
+    refs: list[const.InteractiveRef],
+    *,
+    annotate: bool,
+    crop: tuple[float, float, float, float] | None = None,
+    zoom: float | None = None,
+) -> bytes:
+    """Render the observation image, update session geometry, and remember any crop mapping."""
+    shot_w, shot_h = inp.compute_shot_css_size(raw_w, raw_h, cdp.css_w, cdp.css_h, cdp.dpr)
+    img, sent_w, sent_h = render_out_of_band_som_png(
+        raw_png, refs, css_w=cdp.css_w, css_h=cdp.css_h, dpr=cdp.dpr, annotate=annotate, crop=crop, zoom=zoom,
+    )
+    cdp.shot_css_w, cdp.shot_css_h = shot_w, shot_h
+    cdp.sent_img_w, cdp.sent_img_h = sent_w, sent_h
+    cdp.img_crop_css, cdp.img_zoom = None, 1.0
+    if crop is not None:
+        box, eff = _raw_crop_box(crop, raw_w, raw_h, shot_w, shot_h)
+        cdp.img_crop_css = eff
+        cdp.img_zoom = round(_effective_zoom(box, zoom), 3)
+    return img
+
+
+def crop_hud(cdp: Any) -> str:
+    crop = getattr(cdp, "img_crop_css", None)
+    if not crop:
+        return ""
+    x, y, w, h = crop
+    z = float(getattr(cdp, "img_zoom", 1.0) or 1.0)
+    return f" crop_css=({x:.0f},{y:.0f} {w:.0f}x{h:.0f}) zoom={z:g} [image_px maps inside this crop rect]"

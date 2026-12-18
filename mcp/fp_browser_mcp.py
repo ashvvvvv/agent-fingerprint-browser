@@ -36,6 +36,7 @@ from fp_harness_core import (  # noqa: E402
     BrowserHarnessCore,
     HarnessError,
     normalize_tags,
+    parse_crop_zoom,
     redact_secrets,
     sanitize_public_dict,
 )
@@ -45,6 +46,13 @@ SERVER_VERSION = "2.0.0"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 _DATE_VER_RE = re.compile(r"\A202\d-\d{2}-\d{2}\Z")
 ENV_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,31}\Z")
+
+
+def _crop_zoom_kwargs(args: dict[str, Any]) -> dict[str, Any]:
+    if args.get("crop") is None and args.get("zoom") is None:
+        return {}
+    crop, zoom = parse_crop_zoom(args.get("crop"), args.get("zoom"))
+    return {"crop": crop, "zoom": zoom}
 _MAX_LSP_CONTENT_LENGTH = 64 * 1024 * 1024  # 64 MiB
 _LSP_HEADER_LINE_RE = re.compile(rb"^[A-Za-z][A-Za-z0-9-]*\s*:")
 
@@ -142,7 +150,9 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "Capture a read-only workspace snapshot with page status and "
             "interactive element table (@e1, @e2, ...). Use mode='compact' for fast text-only "
             "inspection, mode='som' to attach an out-of-band annotated screenshot with [N] visual "
-            "boxes matching @eN, or mode='raw' for an unannotated screenshot. Automatically "
+            "boxes matching @eN, or mode='raw' for an unannotated screenshot. Optional crop "
+            "({x,y,w,h} viewport CSS px) and zoom (1-5) return a magnified region; image_px "
+            "coordinates then map inside that crop. Automatically "
             "retries transient network jitter without triggering handoff."
         ),
         "annotations": {"readOnlyHint": True, "destructiveHint": False},
@@ -168,6 +178,16 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "type": "integer",
                     "default": 80,
                     "description": "Maximum number of visible interactive elements to index (10..150).",
+                },
+                "crop": {
+                    "type": "object",
+                    "description": "Optional viewport CSS-px region {x,y,w,h} cropped from the returned image (som/raw).",
+                    "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"}},
+                    "required": ["x", "y", "w", "h"],
+                },
+                "zoom": {
+                    "type": "number", "minimum": 1, "maximum": 5,
+                    "description": "Upscale factor for the cropped image; defaults to auto (up to 3x) when crop is set.",
                 },
             },
             "required": ["env_id"],
@@ -375,6 +395,16 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "settle": {
                     "type": "string", "enum": ["each", "end"], "default": "each",
                     "description": "end defers settle for non-navigating press/scroll/type steps to batch end or before a step needing fresh page state.",
+                },
+                "crop": {
+                    "type": "object",
+                    "description": "Optional viewport CSS-px region {x,y,w,h} cropped from the post-action som/raw image.",
+                    "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"}},
+                    "required": ["x", "y", "w", "h"],
+                },
+                "zoom": {
+                    "type": "number", "minimum": 1, "maximum": 5,
+                    "description": "Upscale factor for the cropped post-action image; auto (up to 3x) when crop is set.",
                 },
                 "full_ax": {
                     "type": "boolean", "default": False,
@@ -588,6 +618,7 @@ class DualFramingStdioServer:
                     mode=str(args.get("mode") or "compact"),
                     full_ax=bool(args.get("full_ax", False)),
                     max_elements=int(args.get("max_elements") or 80),
+                    **_crop_zoom_kwargs(args),
                 )
                 return {
                     "content": self._build_content_blocks(text, img),
@@ -600,6 +631,7 @@ class DualFramingStdioServer:
                 if not isinstance(actions, list):
                     raise HarnessError("Parameter 'actions' must be a list.", "BAD_REQUEST", 400)
                 extra = {"settle": str(args["settle"])} if args.get("settle") else {}
+                extra.update(_crop_zoom_kwargs(args))
                 text, img, _ = await self.core.act(
                     env_id,
                     actions,

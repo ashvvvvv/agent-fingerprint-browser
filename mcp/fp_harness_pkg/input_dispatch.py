@@ -127,6 +127,7 @@ def convert_tier3_coords(
     dpr: float,
     shot_css_w: float | None = None,
     shot_css_h: float | None = None,
+    img_crop_css: tuple[float, float, float, float] | None = None,
 ) -> tuple[int | float, int | float]:
     cs = str(coord_space or "").strip().lower()
     if cs not in const.VALID_COORD_SPACES:
@@ -159,8 +160,13 @@ def convert_tier3_coords(
             raise const.CoordValidationError(
                 f"image_px coordinates ({fx}, {fy}) exceed last screenshot dimensions ({iw}x{ih})."
             )
-        raw_x = fx * (eff_shot_w / float(iw))
-        raw_y = fy * (eff_shot_h / float(ih))
+        if img_crop_css:
+            cx, cy, cw, ch = [float(v) for v in img_crop_css]
+            raw_x = cx + (fx / float(iw)) * cw
+            raw_y = cy + (fy / float(ih)) * ch
+        else:
+            raw_x = fx * (eff_shot_w / float(iw))
+            raw_y = fy * (eff_shot_h / float(ih))
     else:  # viewport_css
         if not (0.0 <= fx <= css_w + 2 and 0.0 <= fy <= css_h + 2):
             raise const.CoordValidationError(

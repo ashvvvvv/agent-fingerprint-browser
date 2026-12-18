@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import re
+import struct
 import sys
 
 from test_security_and_concurrency import _async_test
@@ -46,10 +47,14 @@ async def verify(env, real_exec):
         assert out["id"] == seq
         return out["result"]
 
-    async def tool(name, **kw):
+    async def tool_rsp(name, **kw):
         rsp = await rpc("tools/call", {"name": name, "arguments": {"env_id": "env-01", **kw}})
         text = "\n".join(item["text"] for item in rsp["content"] if item.get("type") == "text")
         assert not rsp.get("isError"), text[:500]
+        return text, rsp
+
+    async def tool(name, **kw):
+        text, _ = await tool_rsp(name, **kw)
         return text
 
     def ref(text, role, name):
@@ -95,5 +100,26 @@ async def verify(env, real_exec):
     assert "executed=3/3" in reply and "ROOT_SCROLL" in reply, reply
     match = re.search(r"ROOT_SCROLL: x=[-\d.]+ y=(\d+)", reply)
     assert match and int(match[1]) >= 100, reply
+
+    # 5) crop + zoom returns a magnified region and image_px maps inside the crop rect.
+    await tool("fp_act", actions=[{"type": "scroll", "delta_y": -900}], observe_after="none")
+    crop_text, rsp = await tool_rsp("fp_observe", mode="som", crop={"x": 0, "y": 0, "w": 300, "h": 80}, zoom=2)
+    assert "crop_css=(0,0 300x80) zoom=2" in crop_text, crop_text[:500]
+    images = [b for b in rsp["content"] if b.get("type") == "image"]
+    assert images, "crop observe returned no image"
+    png = base64.b64decode(images[0]["data"])
+    assert struct.unpack(">II", png[16:24]) == (600, 160)
+    # Name input center css ~ (96, 22) -> crop image_px (192, 44)
+    reply = await tool("fp_act", actions=[{"type": "click", "x": 192, "y": 44, "coord_space": "image_px"}],
+                       observe_after="compact")
+    assert "executed=1/1" in reply and "KEYBOARD_FOCUS: @e1" in reply, reply
+
+    # 6) stale ref mid-batch returns a partial receipt instead of swallowing completed steps.
+    reply = await tool("fp_act", actions=[
+        {"type": "press", "key": "ArrowRight"},
+        {"type": "click", "ref": "@e99"},
+    ], observe_after="none")
+    assert "executed=1/2" in reply and "stopped_at_step=1 reason=stale_ref" in reply, reply
+    assert "next_action=observe_before_retry" in reply and "failed_step=" in reply, reply
 
     await tool("fp_act", actions=[{"type": "close_popup"}], observe_after="none")

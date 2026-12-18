@@ -19,7 +19,7 @@ from . import config as cfg
 from . import constants as const
 from . import http_client
 from . import input_dispatch as inp
-from . import lease_mixin
+from . import lease_mixin, readonly_verify
 from . import observation as obs
 from . import som_renderer as som
 from . import slider, dragdrop, dialogs, choice, scoped_keys
@@ -33,8 +33,7 @@ _REF_ACTIONS = {"drag_slider": (slider.validate, slider.drag_slider), "drag_to":
                 "menu_key": (scoped_keys.validate, scoped_keys.press)}
 
 
-class _DocumentChanged(const.HarnessError):
-    """Only a torn read within one live target can be retried in place."""
+_DocumentChanged = const.DocumentChanged
 
 
 class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
@@ -75,6 +74,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         full_ax: bool,
         max_elements: int,
         load_profile_meta: Callable[[], Awaitable[dict[str, Any] | None]] | None = None,
+        crop: tuple[float, float, float, float] | None = None,
+        zoom: float | None = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         """Overlap independent observation reads; build the view after all finish."""
         if not cdp.active_session_id or not cdp.active_target_id:
@@ -144,6 +145,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             cdp.css_w, cdp.css_h, cdp.dpr = cw, ch, dpr
 
         ax_by_backend, ax_texts = obs._parse_ax_map(ax_res)
+        canvases: list[dict[str, Any]] = []
         raw_refs, parent_map, total_dom_nodes = obs._extract_candidates_from_snapshot(
             snap_res,
             ax_by_backend,
@@ -153,6 +155,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             page_scroll_y=page_y,
             dpr=cdp.dpr,
             layout_metrics=metrics_res,
+            canvas_out=canvases,
         )
 
         if mode == "receipt":
@@ -192,24 +195,15 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
         img_bytes: bytes | None = None
         if raw_png is not None:
-            cdp.shot_css_w, cdp.shot_css_h = inp.compute_shot_css_size(
-                raw_png_w, raw_png_h, cdp.css_w, cdp.css_h, cdp.dpr
+            img_bytes = som.render_observation_for_session(
+                cdp, raw_png, raw_png_w, raw_png_h, refs, annotate=(mode == "som"), crop=crop, zoom=zoom,
             )
-            img_bytes, sent_w, sent_h = som.render_out_of_band_som_png(
-                raw_png,
-                refs,
-                css_w=cdp.css_w,
-                css_h=cdp.css_h,
-                dpr=cdp.dpr,
-                annotate=(mode == "som"),
-            )
-            cdp.sent_img_w = sent_w
-            cdp.sent_img_h = sent_h
         else:
             if not (0.0 <= (cdp.shot_css_w - float(cdp.css_w)) <= 28.0):
                 cdp.shot_css_w = float(cdp.css_w)
             if not (0.0 <= (cdp.shot_css_h - float(cdp.css_h)) <= 28.0):
                 cdp.shot_css_h = float(cdp.css_h)
+            cdp.img_crop_css, cdp.img_zoom = None, 1.0
 
         env_name = str((env_meta or {}).get("name") or lease.env_id)
         ttl_rem = max(0, int(round(lease.expires_mono - time.monotonic())))
@@ -218,7 +212,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
         follow_note = f" (auto-followed from #{cdp.auto_followed_from})" if cdp.auto_followed_from else ""
         tab_total = max(1, len(tabs_list))
-        img_dim_str = f"{cdp.sent_img_w}x{cdp.sent_img_h}" if want_image else "none"
+        img_dim_str = f"{cdp.sent_img_w}x{cdp.sent_img_h}{som.crop_hud(cdp)}" if want_image else "none"
 
         hud_lines = [
             f"[ENV: {lease.env_id} ({env_name}) | LEASE: {lease.owner} (ttl {ttl_rem}s) | MODE: {mode_label} | HANDOFF: {handoff_st}]",
@@ -227,6 +221,13 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             f"[DELTA: +{added_cnt} added, -{removed_cnt} removed (showing {len(refs)} interactive refs) | DIALOGS: {len(cdp.open_dialogs)}]",
         ]
 
+        if canvases:
+            cv = canvases[0]
+            more = f" (+{len(canvases) - 1} more)" if len(canvases) > 1 else ""
+            hud_lines.append(
+                f"[CANVAS: x={cv['x']:.0f} y={cv['y']:.0f} w={cv['w']:.0f} h={cv['h']:.0f}"
+                f"{' iframe' if cv['in_subframe'] else ''}{more}]"
+            )
         focus_ref = root_scroll = None
         if mode == "compact" and not cdp.open_dialogs:
             focus_ref = obs.keyboard_focus_ref(ax_by_backend, refs)
@@ -267,6 +268,12 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         }
         if truncation.get("omitted"):
             meta["truncated"] = {"omitted": truncation["omitted"], "candidates_total": truncation["total"]}
+        if want_image and getattr(cdp, "img_crop_css", None):
+            cx, cy, cw, ch = cdp.img_crop_css
+            meta["image_crop"] = {"x": round(cx, 1), "y": round(cy, 1), "w": round(cw, 1), "h": round(ch, 1),
+                                  "zoom": cdp.img_zoom, "image_size": {"width": cdp.sent_img_w, "height": cdp.sent_img_h}}
+        if canvases:
+            meta["canvases"] = canvases
         if mode == "compact":
             meta["keyboard_focus_ref"] = focus_ref
             meta["root_scroll_css"] = None if root_scroll is None else {"x": root_scroll[0], "y": root_scroll[1]}
@@ -299,6 +306,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         max_elements: int = 80,
         max_retries: int = 3,
         action_session: tuple[cdp_session.NativeCDPSession, const.LeaseRecord] | None = None,
+        crop: tuple[float, float, float, float] | None = None,
+        zoom: float | None = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         """Observe under the workspace lock, retrying reads only, within a single budget."""
         eff_mode = str(mode or "compact").strip().lower()
@@ -329,6 +338,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     return val if isinstance(val, dict) else None
 
                 capture_options = {} if eff_mode in ("receipt", "scroll_receipt") else {"load_profile_meta": load_profile_meta}
+                if crop is not None or zoom is not None:
+                    capture_options.update(crop=crop, zoom=zoom)
                 binding = (getattr(cdp, "active_session_id", None), getattr(cdp, "active_target_id", None))
                 try:
                     text, img_bytes, meta = await self._capture_once_on_session(
@@ -414,6 +425,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         full_ax: bool = False,
         max_elements: int = 80,
         max_retries: int = 3,
+        crop: tuple[float, float, float, float] | None = None,
+        zoom: float | None = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         clean_eid = cfg._validate_env_id(env_id, allow_auto=False)
         async with self._op_lock_for(clean_eid):
@@ -423,6 +436,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                 full_ax=full_ax,
                 max_elements=max_elements,
                 max_retries=max_retries,
+                crop=crop,
+                zoom=zoom,
             )
 
     async def verify_readonly(
@@ -435,93 +450,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         request_id: str | None = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         """Independent Verifier read-only inspection via an isolated ephemeral readonly lease."""
-        clean_eid = cfg._validate_env_id(env_id, allow_auto=False)
-        eff_mode = str(mode or "som").strip().lower()
-        if eff_mode not in ("som", "compact", "raw", "raw_image"):
-            eff_mode = "som"
-
-        gw = self._get_gw()
-        ro_lease, claim_data = await self._claim_ephemeral_readonly(
-            clean_eid,
-            owner="verifier",
-            purpose="readonly_verify",
-            ttl_sec=60,
-            request_id=request_id,
+        return await readonly_verify.run(
+            self, env_id, mode=mode, full_ax=full_ax, max_elements=max_elements, request_id=request_id,
         )
-        claimed_eid = ro_lease.env_id
-
-        cdp: cdp_session.NativeCDPSession | None = None
-        try:
-            retries_used = 0
-            last_err: Exception | None = None
-            for attempt in range(4):
-                try:
-                    if cdp is None or not cdp.is_open:
-                        cdp = await self._connect_cdp_for_lease(ro_lease)
-                    env_meta = claim_data.get("profile") if isinstance(claim_data.get("profile"), dict) else None
-                    binding = (cdp.active_session_id, cdp.active_target_id)
-                    text, img_bytes, meta = await self._capture_once_on_session(
-                        cdp,
-                        lease=ro_lease,
-                        env_meta=env_meta,
-                        mode=eff_mode,
-                        full_ax=full_ax,
-                        max_elements=max(10, min(150, int(max_elements))),
-                    )
-                    transient_reason = self._is_transient_page_failure(
-                        meta["url"], meta["title"], meta["total_dom_nodes"]
-                    )
-                    if transient_reason and attempt < 3:
-                        retries_used += 1
-                        await asyncio.sleep(const.BACKOFF_DELAYS[min(attempt, len(const.BACKOFF_DELAYS) - 1)])
-                        continue
-                    meta["retries_used"] = retries_used
-                    return text, img_bytes, meta
-                except _DocumentChanged:
-                    if attempt >= 3 or not await self._can_reread_document(cdp, binding, attempt):
-                        raise
-                    retries_used += 1
-                    continue
-                except const.HarnessError as he:
-                    if he.status in (403, 409, 423) or he.error_code in (
-                        "FORBIDDEN",
-                        "ENV_HANDOFF_PENDING",
-                        "ENV_LOCKED",
-                        "READONLY_RESTRICTED",
-                        "LEASE_EXPIRED",
-                    ):
-                        raise
-                    last_err = he
-                except (TimeoutError, asyncio.TimeoutError, ConnectionError, OSError) as exc:
-                    last_err = exc
-                if cdp is not None:
-                    await cdp.close()
-                    cdp = None
-                if attempt < 3:
-                    retries_used += 1
-                    await asyncio.sleep(const.BACKOFF_DELAYS[min(attempt, len(const.BACKOFF_DELAYS) - 1)])
-            raise const.HarnessError(
-                f"Readonly verification failed after {retries_used} retries: {cfg.redact_secrets(last_err, gw)}",
-                error_code="VERIFY_FAILED",
-            )
-        finally:
-            self._readonly_leases.pop(ro_lease.lease_id, None)
-            if cdp is not None:
-                try:
-                    await cdp.close()
-                except Exception:
-                    pass
-            try:
-                await self._http.request_json(
-                    "POST",
-                    f"{gw.http_base}/profiles/{urllib.parse.quote(claimed_eid, safe='')}/release",
-                    json_body={"lease_id": ro_lease.lease_id},
-                    headers={"X-Lease-Id": ro_lease.lease_id},
-                    gw=gw,
-                    retries=1,
-                )
-            except Exception:
-                pass
 
     async def _resolve_action_target(
         self,
@@ -596,6 +527,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         include_timing: bool = False,
         full_ax: bool = False,
         settle: str = "each",
+        crop: tuple[float, float, float, float] | None = None,
+        zoom: float | None = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         clean_eid = cfg._validate_env_id(env_id, allow_auto=False)
         if not isinstance(actions, list) or not actions:
@@ -675,266 +608,278 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     elif cdp.open_dialogs or not callable(nav_fn) or nav_fn(mark_d):
                         await timed_settle(base_wait_ms=150, max_settle_ms=2500, nav_mark=mark_d)
 
-                for idx, (kind, step) in enumerate(zip(kinds, actions)):
-                    origin = origins[idx] if idx < len(origins) else {}
-                    in_repeat = bool(origin.get("g"))
-                    if in_repeat and macro_deadline is None:
-                        macro_deadline = time.monotonic() + macro.MAX_MACRO_MS / 1000.0
-                    if in_repeat and time.monotonic() > macro_deadline:
-                        stopped_at_step, stopped_reason = idx, "macro_time_limit"
-                        break
-                    step_deferred = False
-                    if getattr(cdp, "open_dialogs", None) and kind != "dismiss_dialog":
-                        stopped_at_step, stopped_reason = idx, "js_dialog_opened"
-                        break
-                    needs_fresh = (kind in inp.MOUSE_CLICKS or kind in ("hover", "type", "fill", *_REF_ACTIONS)
-                                   or any(k in step for k in ("ref", "mark", "x", "y")))
-                    if deferred_pending and needs_fresh:
-                        prev_id = (cdp.active_target_id, self._url_without_hash(cdp.active_url), cdp.active_loader_id)
-                        await flush_deferred(False)
-                        if (cdp.active_target_id != prev_id[0] or (prev_id[1] and self._url_without_hash(cdp.active_url) != prev_id[1])
-                                or (prev_id[2] and cdp.active_loader_id != prev_id[2])):
-                            stopped_at_step, stopped_reason = idx - 1, "navigation_or_popup"
+                failed_step: dict[str, Any] | None = None
+                try:
+                    for idx, (kind, step) in enumerate(zip(kinds, actions)):
+                        origin = origins[idx] if idx < len(origins) else {}
+                        in_repeat = bool(origin.get("g"))
+                        if in_repeat and macro_deadline is None:
+                            macro_deadline = time.monotonic() + macro.MAX_MACRO_MS / 1000.0
+                        if in_repeat and time.monotonic() > macro_deadline:
+                            stopped_at_step, stopped_reason = idx, "macro_time_limit"
                             break
-                    active_step = idx
-                    step_start = clock() if include_timing else 0
-                    pre_tid = cdp.active_target_id
-                    pre_url = self._url_without_hash(cdp.active_url)
-                    pre_loader = cdp.active_loader_id
-                    if kind != "wait_until":
-                        cdp._action_window_until_mono = time.monotonic() + 0.90
+                        step_deferred = False
+                        if getattr(cdp, "open_dialogs", None) and kind != "dismiss_dialog":
+                            stopped_at_step, stopped_reason = idx, "js_dialog_opened"
+                            break
+                        needs_fresh = (kind in inp.MOUSE_CLICKS or kind in ("hover", "type", "fill", *_REF_ACTIONS)
+                                       or any(k in step for k in ("ref", "mark", "x", "y")))
+                        if deferred_pending and needs_fresh:
+                            prev_id = (cdp.active_target_id, self._url_without_hash(cdp.active_url), cdp.active_loader_id)
+                            await flush_deferred(False)
+                            if (cdp.active_target_id != prev_id[0] or (prev_id[1] and self._url_without_hash(cdp.active_url) != prev_id[1])
+                                    or (prev_id[2] and cdp.active_loader_id != prev_id[2])):
+                                stopped_at_step, stopped_reason = idx - 1, "navigation_or_popup"
+                                break
+                        active_step = idx
+                        step_start = clock() if include_timing else 0
+                        pre_tid = cdp.active_target_id
+                        pre_url = self._url_without_hash(cdp.active_url)
+                        pre_loader = cdp.active_loader_id
+                        if kind != "wait_until":
+                            cdp._action_window_until_mono = time.monotonic() + 0.90
 
-                    if kind == "navigate":
-                        nav_url = str(step.get("url") or "").strip()
-                        nav_info = await self._navigate_with_retry(cdp, nav_url, max_retries=max_retries)
-                        step_results.append({"step": idx, "type": "navigate", **nav_info})
+                        if kind == "navigate":
+                            nav_url = str(step.get("url") or "").strip()
+                            nav_info = await self._navigate_with_retry(cdp, nav_url, max_retries=max_retries)
+                            step_results.append({"step": idx, "type": "navigate", **nav_info})
 
-                    elif kind in inp.MOUSE_CLICKS or kind == "hover":
-                        qx, qy, ref = await self._resolve_action_target(cdp, step)
-                        button, count = inp.MOUSE_CLICKS.get(kind, ("left", 1))
-                        options = {"modifiers": inp.mouse_modifiers(step)} if "modifiers" in step else {}
-                        if ref is not None and kind != "hover":
-                            options["target_ref"] = ref
-                        mark = settle_mark()
-                        await inp.dispatch_mouse_click_sequence(
-                            cdp, qx, qy, button=button, click_count=count, hover_only=(kind == "hover"), **options,
-                        )
-                        await timed_settle(
-                            base_wait_ms=80 if kind == "hover" else 160, max_settle_ms=int(step.get("max_settle_ms") or 2500),
-                            nav_window_ms=100 if kind == "hover" else 160, nav_mark=mark)
-                        step_results.append({"step": idx, "type": kind, "x": qx, "y": qy})
-
-                    elif kind in _REF_ACTIONS:
-                        mark = settle_mark()
-                        await _REF_ACTIONS[kind][1](cdp, step)
-                        await timed_settle(base_wait_ms=80, max_settle_ms=1500, nav_window_ms=120, nav_mark=mark)
-                        step_results.append({"step": idx, "type": kind, "ref": step["ref"], **({"checked": step["checked"]} if kind == "set_checked" else {})})
-
-                    elif kind in ("type", "fill"):
-                        txt = str(step.get("text") if step.get("text") is not None else (step.get("value") or ""))
-                        mark = settle_mark()
-                        qx_used, qy_used, bnid, verify_focus = await inp.prepare_text_target(cdp, step, self._resolve_action_target)
-                        clear_flag = bool(step.get("clear", kind == "fill"))
-                        await inp.dispatch_text_input(
-                            cdp, txt, backend_node_id=bnid, clear_first=clear_flag,
-                            text_mode=step.get("text_mode", "keys"), verify_focus=verify_focus,
-                        )
-                        if step.get("press_enter") or step.get("submit"):
-                            await asyncio.sleep(0.03)
-                            if verify_focus:
-                                await verify_focus("submit")
-                            enter_mark = settle_mark()
-                            await inp.dispatch_key_chord(cdp, "Enter")
-                            await timed_settle(base_wait_ms=160, max_settle_ms=2500, nav_mark=enter_mark)
-                        else:
-                            await maybe_settle(True, base_wait_ms=80, max_settle_ms=1500, nav_window_ms=120, nav_mark=mark)
-                        step_results.append({
-                            "step": idx,
-                            "type": kind,
-                            "chars": len(txt),
-                            **({"x": qx_used, "y": qy_used} if qx_used is not None else {}),
-                        })
-
-                    elif kind == "press":
-                        key_name = str(step.get("key") or "").strip()
-                        mark = settle_mark()
-                        await inp.dispatch_key_chord(cdp, key_name)
-                        navigates = key_name.lower() in ("enter", "return", "space")
-                        await maybe_settle(
-                            not navigates, base_wait_ms=150 if navigates else 80, max_settle_ms=2500 if navigates else 450,
-                            network_wait=navigates, nav_window_ms=0 if navigates else 100, nav_mark=mark)
-                        step_results.append({"step": idx, "type": "press", "key": key_name})
-
-                    elif kind == "scroll":
-                        has_target = any(k in step for k in ("ref", "mark", "x", "y"))
-                        if has_target:
-                            qx, qy, _ = await self._resolve_action_target(cdp, step)
-                        else:
-                            qx = inp.quantize_coord(cdp.css_w / 2.0, cdp.css_w, cdp.dpr)
-                            qy = inp.quantize_coord(cdp.css_h / 2.0, cdp.css_h, cdp.dpr)
-                        mark = settle_mark()
-                        dx, dy = await inp.dispatch_scroll(cdp, qx, qy, step)
-                        await maybe_settle(True, base_wait_ms=100, max_settle_ms=600, network_wait=False,
-                                           nav_window_ms=100, nav_mark=mark)
-                        step_results.append({"step": idx, "type": "scroll", "delta_x": dx, "delta_y": dy})
-
-                    elif kind == "reload":
-                        mark = settle_mark()
-                        await cdp.send("Page.reload", session_id=cdp.active_session_id, timeout=12.0)
-                        await timed_settle(base_wait_ms=220, max_settle_ms=2500, nav_mark=mark)
-                        step_results.append({"step": idx, "type": "reload"})
-
-                    elif kind in ("back", "forward"):
-                        hist = await cdp.send("Page.getNavigationHistory", session_id=cdp.active_session_id, timeout=5.0)
-                        cur_i = int(hist.get("currentIndex") or 0)
-                        entries = hist.get("entries") if isinstance(hist.get("entries"), list) else []
-                        next_i = cur_i - 1 if kind == "back" else cur_i + 1
-                        if 0 <= next_i < len(entries) and isinstance(entries[next_i], dict):
+                        elif kind in inp.MOUSE_CLICKS or kind == "hover":
+                            qx, qy, ref = await self._resolve_action_target(cdp, step)
+                            button, count = inp.MOUSE_CLICKS.get(kind, ("left", 1))
+                            options = {"modifiers": inp.mouse_modifiers(step)} if "modifiers" in step else {}
+                            if ref is not None and kind != "hover":
+                                options["target_ref"] = ref
                             mark = settle_mark()
-                            await cdp.send(
-                                "Page.navigateToHistoryEntry",
-                                {"entryId": int(entries[next_i]["id"])},
-                                session_id=cdp.active_session_id,
-                                timeout=10.0,
+                            await inp.dispatch_mouse_click_sequence(
+                                cdp, qx, qy, button=button, click_count=count, hover_only=(kind == "hover"), **options,
                             )
-                            await timed_settle(base_wait_ms=200, max_settle_ms=2500, nav_mark=mark)
-                            step_results.append({"step": idx, "type": kind, "moved": True})
-                        else:
-                            step_results.append({"step": idx, "type": kind, "moved": False})
+                            await timed_settle(
+                                base_wait_ms=80 if kind == "hover" else 160, max_settle_ms=int(step.get("max_settle_ms") or 2500),
+                                nav_window_ms=100 if kind == "hover" else 160, nav_mark=mark)
+                            step_results.append({"step": idx, "type": kind, "x": qx, "y": qy})
 
-                    elif kind == "switch_tab":
-                        tabs, _ = await cdp.refresh_tab_list()
-                        target_id = str(step.get("target_id") or "").strip()
-                        tab_idx = step.get("tab_index")
-                        if not target_id and tab_idx is not None:
-                            ti = int(tab_idx)
-                            if 1 <= ti <= len(tabs):
-                                target_id = str(tabs[ti - 1].get("targetId") or "")
-                        if not target_id or target_id not in cdp.known_pages:
-                            raise const.HarnessError(f"Tab target not found (total tabs={len(tabs)}).", "BAD_REQUEST", 400)
-                        await cdp.attach_page(target_id)
-                        step_results.append({"step": idx, "type": "switch_tab", "tab_count": len(tabs)})
+                        elif kind in _REF_ACTIONS:
+                            mark = settle_mark()
+                            await _REF_ACTIONS[kind][1](cdp, step)
+                            await timed_settle(base_wait_ms=80, max_settle_ms=1500, nav_window_ms=120, nav_mark=mark)
+                            step_results.append({"step": idx, "type": kind, "ref": step["ref"], **({"checked": step["checked"]} if kind == "set_checked" else {})})
 
-                    elif kind in ("close_popup", "back_or_close_popup"):
-                        cur_tid = cdp.active_target_id
-                        if cur_tid in cdp.agent_opened_targets and cdp.opener_stack:
-                            parent_tid = cdp.opener_stack.pop()
-                            cdp.agent_opened_targets.discard(cur_tid)
-                            await cdp.send("Target.closeTarget", {"targetId": cur_tid}, timeout=5.0)
-                            await cdp.refresh_tab_list()
-                            attached_parent = False
-                            if parent_tid in cdp.known_pages:
-                                try:
-                                    await cdp.attach_page(parent_tid)
-                                    attached_parent = True
-                                except const.HarnessError:
-                                    attached_parent = False
-                            if not attached_parent:
-                                await cdp.ensure_active_page()
-                            step_results.append({"step": idx, "type": kind, "closed_popup": True})
-                        elif kind == "close_popup":
-                            # Never interpret a strict close request as Back.
-                            step_results.append({"step": idx, "type": kind, "closed_popup": False})
-                        else:
+                        elif kind in ("type", "fill"):
+                            txt = str(step.get("text") if step.get("text") is not None else (step.get("value") or ""))
+                            mark = settle_mark()
+                            qx_used, qy_used, bnid, verify_focus = await inp.prepare_text_target(cdp, step, self._resolve_action_target)
+                            clear_flag = bool(step.get("clear", kind == "fill"))
+                            await inp.dispatch_text_input(
+                                cdp, txt, backend_node_id=bnid, clear_first=clear_flag,
+                                text_mode=step.get("text_mode", "keys"), verify_focus=verify_focus,
+                            )
+                            if step.get("press_enter") or step.get("submit"):
+                                await asyncio.sleep(0.03)
+                                if verify_focus:
+                                    await verify_focus("submit")
+                                enter_mark = settle_mark()
+                                await inp.dispatch_key_chord(cdp, "Enter")
+                                await timed_settle(base_wait_ms=160, max_settle_ms=2500, nav_mark=enter_mark)
+                            else:
+                                await maybe_settle(True, base_wait_ms=80, max_settle_ms=1500, nav_window_ms=120, nav_mark=mark)
+                            step_results.append({
+                                "step": idx,
+                                "type": kind,
+                                "chars": len(txt),
+                                **({"x": qx_used, "y": qy_used} if qx_used is not None else {}),
+                            })
+
+                        elif kind == "press":
+                            key_name = str(step.get("key") or "").strip()
+                            mark = settle_mark()
+                            await inp.dispatch_key_chord(cdp, key_name)
+                            navigates = key_name.lower() in ("enter", "return", "space")
+                            await maybe_settle(
+                                not navigates, base_wait_ms=150 if navigates else 80, max_settle_ms=2500 if navigates else 450,
+                                network_wait=navigates, nav_window_ms=0 if navigates else 100, nav_mark=mark)
+                            step_results.append({"step": idx, "type": "press", "key": key_name})
+
+                        elif kind == "scroll":
+                            has_target = any(k in step for k in ("ref", "mark", "x", "y"))
+                            if has_target:
+                                qx, qy, _ = await self._resolve_action_target(cdp, step)
+                            else:
+                                qx = inp.quantize_coord(cdp.css_w / 2.0, cdp.css_w, cdp.dpr)
+                                qy = inp.quantize_coord(cdp.css_h / 2.0, cdp.css_h, cdp.dpr)
+                            mark = settle_mark()
+                            dx, dy = await inp.dispatch_scroll(cdp, qx, qy, step)
+                            await maybe_settle(True, base_wait_ms=100, max_settle_ms=600, network_wait=False,
+                                               nav_window_ms=100, nav_mark=mark)
+                            step_results.append({"step": idx, "type": "scroll", "delta_x": dx, "delta_y": dy})
+
+                        elif kind == "reload":
+                            mark = settle_mark()
+                            await cdp.send("Page.reload", session_id=cdp.active_session_id, timeout=12.0)
+                            await timed_settle(base_wait_ms=220, max_settle_ms=2500, nav_mark=mark)
+                            step_results.append({"step": idx, "type": "reload"})
+
+                        elif kind in ("back", "forward"):
                             hist = await cdp.send("Page.getNavigationHistory", session_id=cdp.active_session_id, timeout=5.0)
                             cur_i = int(hist.get("currentIndex") or 0)
                             entries = hist.get("entries") if isinstance(hist.get("entries"), list) else []
-                            if cur_i > 0 and cur_i - 1 < len(entries):
+                            next_i = cur_i - 1 if kind == "back" else cur_i + 1
+                            if 0 <= next_i < len(entries) and isinstance(entries[next_i], dict):
                                 mark = settle_mark()
                                 await cdp.send(
                                     "Page.navigateToHistoryEntry",
-                                    {"entryId": int(entries[cur_i - 1]["id"])},
+                                    {"entryId": int(entries[next_i]["id"])},
                                     session_id=cdp.active_session_id,
+                                    timeout=10.0,
                                 )
-                                await timed_settle(base_wait_ms=180, max_settle_ms=2500, nav_mark=mark)
-                                step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": True})
+                                await timed_settle(base_wait_ms=200, max_settle_ms=2500, nav_mark=mark)
+                                step_results.append({"step": idx, "type": kind, "moved": True})
                             else:
-                                step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": False})
+                                step_results.append({"step": idx, "type": kind, "moved": False})
 
-                    elif kind == "new_tab":
-                        new_u = str(step.get("url") or "about:blank").strip()
-                        _, prev_idx = await cdp.refresh_tab_list()
-                        mark = settle_mark()
-                        created = await cdp.send("Target.createTarget", {"url": new_u}, timeout=10.0)
-                        ntid = str(created.get("targetId") or "")
-                        if ntid:
-                            if cdp.active_target_id:
-                                cdp.opener_stack.append(cdp.active_target_id)
-                            cdp.agent_opened_targets.add(ntid)
-                            cdp.known_pages[ntid] = {"targetId": ntid, "type": "page", "url": new_u, "title": ""}
-                            await cdp.attach_page(ntid, auto_followed_from_idx=prev_idx)
-                            await timed_settle(base_wait_ms=220, max_settle_ms=2500, nav_mark=mark)
-                        step_results.append({"step": idx, "type": "new_tab", "url": new_u})
+                        elif kind == "switch_tab":
+                            tabs, _ = await cdp.refresh_tab_list()
+                            target_id = str(step.get("target_id") or "").strip()
+                            tab_idx = step.get("tab_index")
+                            if not target_id and tab_idx is not None:
+                                ti = int(tab_idx)
+                                if 1 <= ti <= len(tabs):
+                                    target_id = str(tabs[ti - 1].get("targetId") or "")
+                            if not target_id or target_id not in cdp.known_pages:
+                                raise const.HarnessError(f"Tab target not found (total tabs={len(tabs)}).", "BAD_REQUEST", 400)
+                            await cdp.attach_page(target_id)
+                            step_results.append({"step": idx, "type": "switch_tab", "tab_count": len(tabs)})
 
-                    elif kind == "dismiss_dialog":
-                        await dialogs.dismiss(cdp, step)
-                        step_results.append({"step": idx, "type": kind, "dismissed": True})
+                        elif kind in ("close_popup", "back_or_close_popup"):
+                            cur_tid = cdp.active_target_id
+                            if cur_tid in cdp.agent_opened_targets and cdp.opener_stack:
+                                parent_tid = cdp.opener_stack.pop()
+                                cdp.agent_opened_targets.discard(cur_tid)
+                                await cdp.send("Target.closeTarget", {"targetId": cur_tid}, timeout=5.0)
+                                await cdp.refresh_tab_list()
+                                attached_parent = False
+                                if parent_tid in cdp.known_pages:
+                                    try:
+                                        await cdp.attach_page(parent_tid)
+                                        attached_parent = True
+                                    except const.HarnessError:
+                                        attached_parent = False
+                                if not attached_parent:
+                                    await cdp.ensure_active_page()
+                                step_results.append({"step": idx, "type": kind, "closed_popup": True})
+                            elif kind == "close_popup":
+                                # Never interpret a strict close request as Back.
+                                step_results.append({"step": idx, "type": kind, "closed_popup": False})
+                            else:
+                                hist = await cdp.send("Page.getNavigationHistory", session_id=cdp.active_session_id, timeout=5.0)
+                                cur_i = int(hist.get("currentIndex") or 0)
+                                entries = hist.get("entries") if isinstance(hist.get("entries"), list) else []
+                                if cur_i > 0 and cur_i - 1 < len(entries):
+                                    mark = settle_mark()
+                                    await cdp.send(
+                                        "Page.navigateToHistoryEntry",
+                                        {"entryId": int(entries[cur_i - 1]["id"])},
+                                        session_id=cdp.active_session_id,
+                                    )
+                                    await timed_settle(base_wait_ms=180, max_settle_ms=2500, nav_mark=mark)
+                                    step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": True})
+                                else:
+                                    step_results.append({"step": idx, "type": kind, "closed_popup": False, "navigated_back": False})
 
-                    elif kind == "wait_until":
-                        step_results.append({"step": idx, "type": kind})
+                        elif kind == "new_tab":
+                            new_u = str(step.get("url") or "about:blank").strip()
+                            _, prev_idx = await cdp.refresh_tab_list()
+                            mark = settle_mark()
+                            created = await cdp.send("Target.createTarget", {"url": new_u}, timeout=10.0)
+                            ntid = str(created.get("targetId") or "")
+                            if ntid:
+                                if cdp.active_target_id:
+                                    cdp.opener_stack.append(cdp.active_target_id)
+                                cdp.agent_opened_targets.add(ntid)
+                                cdp.known_pages[ntid] = {"targetId": ntid, "type": "page", "url": new_u, "title": ""}
+                                await cdp.attach_page(ntid, auto_followed_from_idx=prev_idx)
+                                await timed_settle(base_wait_ms=220, max_settle_ms=2500, nav_mark=mark)
+                            step_results.append({"step": idx, "type": "new_tab", "url": new_u})
 
-                    elif kind == "wait":
-                        ms = max(50, min(5000, int(step.get("ms") or 500)))
-                        await asyncio.sleep(ms / 1000.0)
-                        step_results.append({"step": idx, "type": "wait", "ms": ms})
+                        elif kind == "dismiss_dialog":
+                            await dialogs.dismiss(cdp, step)
+                            step_results.append({"step": idx, "type": kind, "dismissed": True})
 
-                    else:
-                        raise AssertionError(f"Validated action is not implemented: {kind}")
+                        elif kind == "wait_until":
+                            step_results.append({"step": idx, "type": kind})
 
-                    if include_timing:
-                        step_results[-1]["action_ms"] = round((clock() - step_start) / 1e6, 3)
-                    if step_deferred:
-                        nav_fn = getattr(cdp, "_nav_started_since", None)
-                        if cdp.open_dialogs or not callable(nav_fn) or nav_fn(deferred_mark):
-                            await flush_deferred(True)
-                    if idx + 1 < len(actions) and kind not in ("navigate", "wait_until"):
-                        later_needs_page = any(self._step_depends_on_page_coords_or_refs(s) for s in actions[idx + 1:])
-                        key_l = str(step.get("key") or "").strip().lower()
-                        # Non-navigating keys feeding more key presses cannot need a
-                        # tab-list round trip; navigation and dialogs are event-driven.
-                        passive_keys = kind == "press" and key_l not in ("enter", "return", "space") and not later_needs_page
-                        if not (passive_keys or step_deferred):
-                            await cdp.refresh_tab_list()
-                            if (
-                                not cdp.active_target_id
-                                or not cdp.active_session_id
-                                or cdp.active_target_id not in cdp.known_pages
-                            ):
-                                await cdp.ensure_active_page()
-                        post_url = self._url_without_hash(cdp.active_url)
-                        nav_changed = (
-                            cdp.active_target_id != pre_tid
-                            or (pre_url and post_url and post_url != pre_url)
-                            or (pre_loader and cdp.active_loader_id and cdp.active_loader_id != pre_loader)
-                        )
-                        if cdp.open_dialogs:
-                            stopped_at_step = idx
-                            stopped_reason = "js_dialog_opened"
-                            break
-                        if nav_changed and (later_needs_page or in_repeat):
-                            stopped_at_step = idx
-                            stopped_reason = "navigation_or_popup"
-                            break
+                        elif kind == "wait":
+                            ms = max(50, min(5000, int(step.get("ms") or 500)))
+                            await asyncio.sleep(ms / 1000.0)
+                            step_results.append({"step": idx, "type": "wait", "ms": ms})
 
-                    if idx in expected:
-                        check_start = clock() if include_timing else 0
-                        check = await checkpoints.wait_for_page(
-                            cdp, expected[idx], refresh=idx + 1 == len(actions) or kind in ("navigate", "wait_until"),
-                            timeout_ms=step.get("expect_timeout_ms", const.DEFAULT_WAIT_UNTIL_MS if kind == "wait_until" else 0),
-                        )
-                        step_results[-1]["checkpoint"] = {"ok": not check.code, "unmatched": check.unmatched}
+                        else:
+                            raise AssertionError(f"Validated action is not implemented: {kind}")
+
                         if include_timing:
-                            step_results[-1]["checkpoint"]["reads"] = check.reads
-                            step_results[-1]["checkpoint_ms"] = round((clock() - check_start) / 1e6, 3)
-                        if check.code:
-                            stopped_at_step = idx
-                            stopped_reason = check.code
-                            break
+                            step_results[-1]["action_ms"] = round((clock() - step_start) / 1e6, 3)
+                        if step_deferred:
+                            nav_fn = getattr(cdp, "_nav_started_since", None)
+                            if cdp.open_dialogs or not callable(nav_fn) or nav_fn(deferred_mark):
+                                await flush_deferred(True)
+                        if idx + 1 < len(actions) and kind not in ("navigate", "wait_until"):
+                            later_needs_page = any(self._step_depends_on_page_coords_or_refs(s) for s in actions[idx + 1:])
+                            key_l = str(step.get("key") or "").strip().lower()
+                            # Non-navigating keys feeding more key presses cannot need a
+                            # tab-list round trip; navigation and dialogs are event-driven.
+                            passive_keys = kind == "press" and key_l not in ("enter", "return", "space") and not later_needs_page
+                            if not (passive_keys or step_deferred):
+                                await cdp.refresh_tab_list()
+                                if (
+                                    not cdp.active_target_id
+                                    or not cdp.active_session_id
+                                    or cdp.active_target_id not in cdp.known_pages
+                                ):
+                                    await cdp.ensure_active_page()
+                            post_url = self._url_without_hash(cdp.active_url)
+                            nav_changed = (
+                                cdp.active_target_id != pre_tid
+                                or (pre_url and post_url and post_url != pre_url)
+                                or (pre_loader and cdp.active_loader_id and cdp.active_loader_id != pre_loader)
+                            )
+                            if cdp.open_dialogs:
+                                stopped_at_step = idx
+                                stopped_reason = "js_dialog_opened"
+                                break
+                            if nav_changed and (later_needs_page or in_repeat):
+                                stopped_at_step = idx
+                                stopped_reason = "navigation_or_popup"
+                                break
 
-                    if origin.get("g"):
-                        if stop := await macro.after_step(cdp, origin, idx, group_state):
-                            stopped_at_step, stopped_reason = stop
-                            break
+                        if idx in expected:
+                            check_start = clock() if include_timing else 0
+                            check = await checkpoints.wait_for_page(
+                                cdp, expected[idx], refresh=idx + 1 == len(actions) or kind in ("navigate", "wait_until"),
+                                timeout_ms=step.get("expect_timeout_ms", const.DEFAULT_WAIT_UNTIL_MS if kind == "wait_until" else 0),
+                            )
+                            step_results[-1]["checkpoint"] = {"ok": not check.code, "unmatched": check.unmatched}
+                            if include_timing:
+                                step_results[-1]["checkpoint"]["reads"] = check.reads
+                                step_results[-1]["checkpoint_ms"] = round((clock() - check_start) / 1e6, 3)
+                            if check.code:
+                                stopped_at_step = idx
+                                stopped_reason = check.code
+                                break
+
+                        if origin.get("g"):
+                            if stop := await macro.after_step(cdp, origin, idx, group_state):
+                                stopped_at_step, stopped_reason = stop
+                                break
+
+                except const.HarnessError as stale_he:
+                    if stale_he.error_code != "STALE_REF" or not step_results:
+                        raise
+                    fail_idx = active_step if active_step is not None else len(step_results) - 1
+                    stopped_at_step, stopped_reason = fail_idx, "stale_ref"
+                    failed_step = {
+                        "step": fail_idx, "type": kinds[fail_idx] if fail_idx < len(kinds) else "?",
+                        "error": "STALE_REF", "message": str(stale_he.message)[:200],
+                    }
 
                 if deferred_pending:
                     await flush_deferred(False)
@@ -948,8 +893,10 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                 if stopped_at_step is not None:
                     summary_obj["stopped_at_step"] = stopped_at_step
                     summary_obj["reason"] = stopped_reason
+                if failed_step is not None:
+                    summary_obj["failed_step"] = failed_step
 
-                if stopped_reason and stopped_reason.startswith("checkpoint_"):
+                if stopped_reason and (stopped_reason.startswith("checkpoint_") or stopped_reason == "stale_ref"):
                     summary_obj["next_action"] = "observe_before_retry"
                 if group_state:
                     summary_obj["repeat"] = macro.finalize_repeat(group_state, origins, stopped_at_step, stopped_reason)
@@ -959,6 +906,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     summary_line += f" | stopped_at_step={stopped_at_step} reason={stopped_reason}"
                 if "next_action" in summary_obj:
                     summary_line += f" | next_action={summary_obj['next_action']}"
+                if failed_step is not None:
+                    summary_line += f" | failed_step={json.dumps(failed_step, ensure_ascii=False)}"
                 summary_line += macro.steps_suffix(step_results, summary_obj)
 
                 observation_start = clock() if include_timing else 0
@@ -971,7 +920,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     try:
                         obs_text, obs_img, obs_meta = await self._observe_unlocked(
                             clean_eid, mode=obs_mode, max_retries=max_retries, action_session=(cdp, action_lease),
-                            full_ax=full_ax,
+                            full_ax=full_ax, crop=crop, zoom=zoom,
                         )
                     except const.HarnessError as exc:
                         if exc.error_code not in ("TRANSIENT_EXHAUSTED", "OBSERVATION_PAGE_CHANGED"):

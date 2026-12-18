@@ -143,6 +143,10 @@ class StaleRefError(HarnessError):
         )
 
 
+class DocumentChanged(HarnessError):
+    """Only a torn read within one live target can be retried in place."""
+
+
 class CoordValidationError(HarnessError):
     def __init__(self, message: str):
         super().__init__(message, error_code="INVALID_COORDINATES", status=400)
