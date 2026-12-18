@@ -633,13 +633,33 @@ async def cull_occluded_refs(
     parent_map: dict[int, int],
     *,
     max_candidates: int = 80,
+    tail: int = 5,
+    truncation: dict[str, Any] | None = None,
     page_scroll_x: float = 0.0,
     page_scroll_y: float = 0.0,
 ) -> list[const.InteractiveRef]:
-    """Zero-JS C++ Blink hit-test occlusion culling via DOM.getNodeForLocation."""
+    """Zero-JS C++ Blink hit-test occlusion culling via DOM.getNodeForLocation.
+
+    When more candidates exist than `max_candidates`, keep the leading
+    `max_candidates - tail` refs plus the last `tail` refs so offscreen tail
+    controls stay reachable; `truncation` (if given) reports what was omitted.
+    """
     if not refs:
+        if truncation is not None:
+            truncation.update({"total": 0, "kept": 0, "omitted": 0})
         return []
-    subset = refs[: max_candidates + 25]
+    n = len(refs)
+    truncated = n > max_candidates
+    tail = max(0, min(tail, max_candidates - 1)) if truncated else 0
+    head = max_candidates - tail
+    if truncated:
+        head_probe_end = min(n, head + 30)
+        tail_start = max(0, n - (tail + 10))
+        tail_indices = [i for i in range(tail_start, n) if i >= head_probe_end] if tail else []
+        indices = list(range(head_probe_end)) + tail_indices
+    else:
+        head_probe_end, tail_start = min(n, max_candidates + 25), n
+        indices = list(range(head_probe_end))
 
     async def _probe(r: const.InteractiveRef) -> bool:
         if r.in_subframe or r.frame_offset != (0.0, 0.0):
@@ -662,13 +682,32 @@ async def cull_occluded_refs(
         except Exception:
             return True
 
-    keep_flags = await asyncio.gather(*(_probe(r) for r in subset))
+    probe_refs = [refs[i] for i in indices]
+    keep_flags = await asyncio.gather(*(_probe(r) for r in probe_refs))
+    flags = dict(zip(indices, keep_flags))
     kept: list[const.InteractiveRef] = []
-    for r, ok in zip(subset, keep_flags):
-        if ok:
-            kept.append(r)
-            if len(kept) >= max_candidates:
-                break
+    if truncated:
+        for i in range(head_probe_end):
+            if flags.get(i):
+                kept.append(refs[i])
+                if len(kept) >= head:
+                    break
+        tail_kept = [refs[i] for i in range(tail_start, n) if flags.get(i)][-tail:] if tail else []
+        kept.extend(tail_kept)
+    else:
+        for i in indices:
+            if flags.get(i):
+                kept.append(refs[i])
+                if len(kept) >= max_candidates:
+                    break
+        tail_kept = []
+
+    if truncation is not None:
+        truncation.update({
+            "total": n, "kept": len(kept),
+            "omitted": n - len(kept) if truncated else 0,
+            "tail_kept": len(tail_kept),
+        })
 
     for new_idx, r in enumerate(kept, start=1):
         r.index = new_idx

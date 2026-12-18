@@ -147,13 +147,14 @@ async def verify(env, real_exec, *, records=False, field=False):
         checkpoint = steps[1]["checkpoint"]
         assert checkpoint["reads"] >= 1 and checkpoint["ok"] is not fault, reply
         lines = [line.strip() for line in (await see()).splitlines() if line.startswith("  ")]
+        summary = " | ".join(lines)
         if fault:
             assert "executed=2/3" in reply and "stopped_at_step=1 reason=checkpoint_failed" in reply, reply
             assert "next_action=observe_before_retry" in reply
-            assert "保存失败" in lines and "已进入下一步 0 次" in lines and "写入完成" not in lines, lines
+            assert "保存失败" in summary and "已进入下一步 0 次" in summary and "写入完成" not in summary, summary
         else:
             assert "executed=3/3" in reply and "stopped_at_step=" not in reply, reply
-            assert "已保存 1 次" in lines and name in lines and "已进入下一步 1 次" in lines, lines
+            assert "已保存 1 次" in summary and name in summary and "已进入下一步 1 次" in summary, summary
         print(f"record fault={fault} reads={checkpoint['reads']} check_ms={steps[1]['checkpoint_ms']}")
 
     async def keys(text):

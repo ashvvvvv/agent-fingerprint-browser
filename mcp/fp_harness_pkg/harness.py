@@ -14,7 +14,7 @@ import urllib.parse
 from PIL import Image
 
 from . import cdp_session
-from . import action_target, batch_validation, checkpoints
+from . import action_target, batch_validation, checkpoints, macro
 from . import config as cfg
 from . import constants as const
 from . import http_client
@@ -158,11 +158,13 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         if mode == "receipt":
             return obs.build_action_receipt(cdp, ax_texts, raw_refs, total_dom_nodes)
 
+        truncation: dict[str, Any] = {}
         refs = await obs.cull_occluded_refs(
             cdp,
             raw_refs,
             parent_map,
             max_candidates=max_elements,
+            truncation=truncation,
             page_scroll_x=page_x,
             page_scroll_y=page_y,
         )
@@ -247,16 +249,13 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
         if not refs:
             body_lines.append("(no interactive elements in current viewport)")
+        if truncation.get("omitted"):
+            body_lines.append(f"[... {truncation['omitted']} more interactive elements omitted; scroll or narrow the view to reach them]")
 
         if full_ax and ax_texts:
             body_lines.append("--- Accessible Text Summary (may include offscreen text) ---")
-            seen_t: set[str] = set()
-            for t in ax_texts:
-                if t not in seen_t:
-                    seen_t.add(t)
-                    body_lines.append(f"  {t}")
-                    if len(seen_t) >= 40:
-                        break
+            if merged := macro.merge_ax_text(ax_texts):
+                body_lines.append(merged)
 
         meta = {
             "url": cdp.active_url,
@@ -266,6 +265,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             "css_viewport": {"width": cdp.css_w, "height": cdp.css_h, "dpr": cdp.dpr},
             "image_size": {"width": cdp.sent_img_w, "height": cdp.sent_img_h} if want_image else None,
         }
+        if truncation.get("omitted"):
+            meta["truncated"] = {"omitted": truncation["omitted"], "candidates_total": truncation["total"]}
         if mode == "compact":
             meta["keyboard_focus_ref"] = focus_ref
             meta["root_scroll_css"] = None if root_scroll is None else {"x": root_scroll[0], "y": root_scroll[1]}
@@ -594,10 +595,14 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         max_retries: int = 3,
         include_timing: bool = False,
         full_ax: bool = False,
+        settle: str = "each",
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         clean_eid = cfg._validate_env_id(env_id, allow_auto=False)
         if not isinstance(actions, list) or not actions:
             raise const.HarnessError("'actions' must be a non-empty list of action objects.", "BAD_REQUEST", 400)
+        macro_plan = macro.expand(actions)
+        actions, origins = macro_plan.steps, macro_plan.origins
+        settle_mode = "end" if str(settle or "each").strip().lower() == "end" else "each"
 
         kinds = [batch_validation.action_kind(step, i) for i, step in enumerate(actions)]
         for i, (kind, step) in enumerate(zip(kinds, actions)):
@@ -644,10 +649,53 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                 def settle_mark() -> Any:
                     return getattr(cdp, "settle_mark", lambda: None)()
 
+                deferred_pending = False
+                deferred_mark: Any = None
+                step_deferred = False
+                macro_deadline: float | None = None
+                group_state = {g["id"]: {"count": g["count"], "done": 0, "stop": ""} for g in macro_plan.groups}
+
+                async def maybe_settle(defer: bool, **kw: Any) -> None:
+                    nonlocal deferred_pending, deferred_mark, step_deferred
+                    if defer and settle_mode == "end":
+                        if not deferred_pending:
+                            deferred_pending, deferred_mark = True, kw.get("nav_mark")
+                        step_deferred = True
+                    else:
+                        await timed_settle(**kw)
+
+                async def flush_deferred(only_if_nav: bool) -> None:
+                    nonlocal deferred_pending
+                    if not deferred_pending:
+                        return
+                    mark_d, deferred_pending = deferred_mark, False
+                    nav_fn = getattr(cdp, "_nav_started_since", None)
+                    if not only_if_nav:
+                        await timed_settle(base_wait_ms=120, max_settle_ms=1500, nav_window_ms=140, nav_mark=mark_d)
+                    elif cdp.open_dialogs or not callable(nav_fn) or nav_fn(mark_d):
+                        await timed_settle(base_wait_ms=150, max_settle_ms=2500, nav_mark=mark_d)
+
                 for idx, (kind, step) in enumerate(zip(kinds, actions)):
+                    origin = origins[idx] if idx < len(origins) else {}
+                    in_repeat = bool(origin.get("g"))
+                    if in_repeat and macro_deadline is None:
+                        macro_deadline = time.monotonic() + macro.MAX_MACRO_MS / 1000.0
+                    if in_repeat and time.monotonic() > macro_deadline:
+                        stopped_at_step, stopped_reason = idx, "macro_time_limit"
+                        break
+                    step_deferred = False
                     if getattr(cdp, "open_dialogs", None) and kind != "dismiss_dialog":
                         stopped_at_step, stopped_reason = idx, "js_dialog_opened"
                         break
+                    needs_fresh = (kind in inp.MOUSE_CLICKS or kind in ("hover", "type", "fill", *_REF_ACTIONS)
+                                   or any(k in step for k in ("ref", "mark", "x", "y")))
+                    if deferred_pending and needs_fresh:
+                        prev_id = (cdp.active_target_id, self._url_without_hash(cdp.active_url), cdp.active_loader_id)
+                        await flush_deferred(False)
+                        if (cdp.active_target_id != prev_id[0] or (prev_id[1] and self._url_without_hash(cdp.active_url) != prev_id[1])
+                                or (prev_id[2] and cdp.active_loader_id != prev_id[2])):
+                            stopped_at_step, stopped_reason = idx - 1, "navigation_or_popup"
+                            break
                     active_step = idx
                     step_start = clock() if include_timing else 0
                     pre_tid = cdp.active_target_id
@@ -699,7 +747,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             await inp.dispatch_key_chord(cdp, "Enter")
                             await timed_settle(base_wait_ms=160, max_settle_ms=2500, nav_mark=enter_mark)
                         else:
-                            await timed_settle(base_wait_ms=80, max_settle_ms=1500, nav_window_ms=120, nav_mark=mark)
+                            await maybe_settle(True, base_wait_ms=80, max_settle_ms=1500, nav_window_ms=120, nav_mark=mark)
                         step_results.append({
                             "step": idx,
                             "type": kind,
@@ -712,8 +760,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                         mark = settle_mark()
                         await inp.dispatch_key_chord(cdp, key_name)
                         navigates = key_name.lower() in ("enter", "return", "space")
-                        await timed_settle(
-                            base_wait_ms=150 if navigates else 80, max_settle_ms=2500 if navigates else 450,
+                        await maybe_settle(
+                            not navigates, base_wait_ms=150 if navigates else 80, max_settle_ms=2500 if navigates else 450,
                             network_wait=navigates, nav_window_ms=0 if navigates else 100, nav_mark=mark)
                         step_results.append({"step": idx, "type": "press", "key": key_name})
 
@@ -726,7 +774,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             qy = inp.quantize_coord(cdp.css_h / 2.0, cdp.css_h, cdp.dpr)
                         mark = settle_mark()
                         dx, dy = await inp.dispatch_scroll(cdp, qx, qy, step)
-                        await timed_settle(base_wait_ms=100, max_settle_ms=600, network_wait=False,
+                        await maybe_settle(True, base_wait_ms=100, max_settle_ms=600, network_wait=False,
                                            nav_window_ms=100, nav_mark=mark)
                         step_results.append({"step": idx, "type": "scroll", "delta_x": dx, "delta_y": dy})
 
@@ -835,13 +883,17 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                     if include_timing:
                         step_results[-1]["action_ms"] = round((clock() - step_start) / 1e6, 3)
+                    if step_deferred:
+                        nav_fn = getattr(cdp, "_nav_started_since", None)
+                        if cdp.open_dialogs or not callable(nav_fn) or nav_fn(deferred_mark):
+                            await flush_deferred(True)
                     if idx + 1 < len(actions) and kind not in ("navigate", "wait_until"):
                         later_needs_page = any(self._step_depends_on_page_coords_or_refs(s) for s in actions[idx + 1:])
                         key_l = str(step.get("key") or "").strip().lower()
                         # Non-navigating keys feeding more key presses cannot need a
                         # tab-list round trip; navigation and dialogs are event-driven.
                         passive_keys = kind == "press" and key_l not in ("enter", "return", "space") and not later_needs_page
-                        if not passive_keys:
+                        if not (passive_keys or step_deferred):
                             await cdp.refresh_tab_list()
                             if (
                                 not cdp.active_target_id
@@ -859,7 +911,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             stopped_at_step = idx
                             stopped_reason = "js_dialog_opened"
                             break
-                        if nav_changed and later_needs_page:
+                        if nav_changed and (later_needs_page or in_repeat):
                             stopped_at_step = idx
                             stopped_reason = "navigation_or_popup"
                             break
@@ -879,6 +931,13 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                             stopped_reason = check.code
                             break
 
+                    if origin.get("g"):
+                        if stop := await macro.after_step(cdp, origin, idx, group_state):
+                            stopped_at_step, stopped_reason = stop
+                            break
+
+                if deferred_pending:
+                    await flush_deferred(False)
                 active_step = None
                 executed_steps = len(step_results)
                 summary_obj: dict[str, Any] = {
@@ -892,13 +951,15 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                 if stopped_reason and stopped_reason.startswith("checkpoint_"):
                     summary_obj["next_action"] = "observe_before_retry"
+                if group_state:
+                    summary_obj["repeat"] = macro.finalize_repeat(group_state, origins, stopped_at_step, stopped_reason)
 
                 summary_line = f"[BATCH_ACT: executed={executed_steps}/{len(actions)}"
                 if stopped_at_step is not None:
                     summary_line += f" | stopped_at_step={stopped_at_step} reason={stopped_reason}"
                 if "next_action" in summary_obj:
                     summary_line += f" | next_action={summary_obj['next_action']}"
-                summary_line += f" | steps={json.dumps(step_results, ensure_ascii=False)}]"
+                summary_line += macro.steps_suffix(step_results, summary_obj)
 
                 observation_start = clock() if include_timing else 0
                 obs_text, obs_img, obs_meta = "", None, {}

@@ -177,10 +177,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "name": "fp_act",
         "description": (
             "Start with click, fill, press or scroll on fresh @eN refs. Use scroll with the panel ref for scroll-y/x. "
-            "Batch predictable steps and check executed/stopped. For scrolling alone use the default receipt (root offset). "
-            "Request observe_after=compact for fresh refs. "
-            "For coordinates specify x, y and coord_space. If action outcome is unknown, "
-            "observe the page before retrying; do not replay the batch."
+            "Batch predictable steps and check executed/stopped. Use type=repeat with count/actions (optional stop_on) "
+            "for short loops; settle=end defers non-navigating settle to batch end. For scrolling alone use the default "
+            "receipt (root offset). Request observe_after=compact for fresh refs. For coordinates specify x, y and "
+            "coord_space. If action outcome is unknown, observe the page before retrying; do not replay the batch."
         ),
         "annotations": {"readOnlyHint": False, "destructiveHint": False},
         "inputSchema": {
@@ -351,9 +351,30 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                 "type": "integer",
                                 "description": "Wait duration in milliseconds (50..5000) for 'wait' action.",
                             },
+                            "count": {
+                                "type": "integer", "minimum": 1, "maximum": 100,
+                                "description": "repeat: iteration count (expanded batch max 60 steps).",
+                            },
+                            "actions": {
+                                "type": "array",
+                                "description": "repeat: ordered sub-actions; session-changing actions like navigate are not allowed.",
+                                "items": {"type": "object"},
+                            },
+                            "stop_on": {
+                                "type": "object", "additionalProperties": False,
+                                "description": "repeat: after each iteration stop early when expect matches.",
+                                "properties": {
+                                    "expect": {"type": "object"},
+                                    "expect_timeout_ms": {"type": "integer", "minimum": 0, "maximum": 8000},
+                                },
+                            },
                         },
                         "required": ["type"],
                     },
+                },
+                "settle": {
+                    "type": "string", "enum": ["each", "end"], "default": "each",
+                    "description": "end defers settle for non-navigating press/scroll/type steps to batch end or before a step needing fresh page state.",
                 },
                 "full_ax": {
                     "type": "boolean", "default": False,
@@ -578,12 +599,14 @@ class DualFramingStdioServer:
                 actions = args.get("actions")
                 if not isinstance(actions, list):
                     raise HarnessError("Parameter 'actions' must be a list.", "BAD_REQUEST", 400)
+                extra = {"settle": str(args["settle"])} if args.get("settle") else {}
                 text, img, _ = await self.core.act(
                     env_id,
                     actions,
                     observe_after=str(args.get("observe_after") or "receipt"),
                     include_timing=args.get("include_timing") is True,
                     full_ax=args.get("full_ax") is True,
+                    **extra,
                 )
                 return {
                     "content": self._build_content_blocks(text, img),

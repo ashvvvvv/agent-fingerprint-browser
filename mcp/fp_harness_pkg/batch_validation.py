@@ -9,6 +9,7 @@ ACTION_TYPES = (
     "set_checked", "move_select", "drag_to", "drag_slider", "activate_button", "scroll_panel", "menu_key",
     "double_click", "triple_click", "middle_click", "right_click",
     "back", "forward", "reload", "new_tab", "switch_tab", "close_popup", "back_or_close_popup", "wait", "dismiss_dialog",
+    "repeat",
 )
 _POINTER_TARGETS = {"click", "double_click", "triple_click", "middle_click", "right_click", "hover",
                     "type", "fill", "scroll"}
@@ -28,6 +29,9 @@ def action_kind(step, index):
     kind = value.strip().lower()
     if kind not in ACTION_TYPES:
         raise bad("unsupported action type; check the fp_act schema.")
+    if kind == "repeat":
+        # Expanded and validated by fp_harness_pkg.macro before execution.
+        return kind
 
     for field in ({"press": ("key",), "navigate": ("url",)}.get(kind) or ()):
         if not isinstance(step.get(field), str) or not step[field].strip():
