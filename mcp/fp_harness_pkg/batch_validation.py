@@ -9,7 +9,7 @@ ACTION_TYPES = (
     "set_checked", "move_select", "drag_to", "drag_slider", "activate_button", "scroll_panel", "menu_key",
     "double_click", "triple_click", "middle_click", "right_click",
     "back", "forward", "reload", "new_tab", "switch_tab", "close_popup", "back_or_close_popup", "wait", "dismiss_dialog",
-    "repeat",
+    "repeat", "drag_xy",
 )
 _POINTER_TARGETS = {"click", "double_click", "triple_click", "middle_click", "right_click", "hover",
                     "type", "fill", "scroll"}
@@ -31,6 +31,18 @@ def action_kind(step, index):
         raise bad("unsupported action type; check the fp_act schema.")
     if kind == "repeat":
         # Expanded and validated by fp_harness_pkg.macro before execution.
+        return kind
+    if kind == "drag_xy":
+        try:
+            pts = [float(step[f]) for f in ("from_x", "from_y", "to_x", "to_y")]
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise bad("drag_xy requires numeric from_x, from_y, to_x, to_y.") from None
+        if not all(math.isfinite(v) for v in pts):
+            raise bad("drag_xy coordinates must be finite numbers.")
+        if str(step.get("coord_space") or "").strip().lower() not in const.VALID_COORD_SPACES:
+            raise bad("drag_xy requires coord_space ('viewport_css', 'norm_1000' or 'image_px').")
+        if "steps" in step and (type(step["steps"]) is not int or not 2 <= step["steps"] <= 30):
+            raise bad("drag_xy 'steps' must be an integer 2..30.")
         return kind
 
     for field in ({"press": ("key",), "navigate": ("url",)}.get(kind) or ()):

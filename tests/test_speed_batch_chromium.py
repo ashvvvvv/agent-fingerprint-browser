@@ -17,10 +17,21 @@ HTML = b"""<!doctype html><html><head><title>Speed Batch Fixture</title></head><
 <div style="height:650px"></div>
 <button style="height:200px;width:200px" onclick="document.getElementById('out').textContent='Far clicked'">Far Button</button>
 <div id="out">not clicked</div>
+<div id="dragsrc" style="position:absolute;left:20px;top:260px;width:60px;height:40px;background:#333"></div>
+<div id="dragdst" style="position:absolute;left:400px;top:260px;width:120px;height:60px;border:2px solid #888"></div>
+<div id="dragpos">idle</div>
 <script>
 let n = 0;
 document.addEventListener('keydown', e => {
   if (e.key === 'ArrowRight') { n += 1; document.getElementById('count').textContent = 'Count ' + n; }
+});
+let dragging = false;
+document.getElementById('dragsrc').addEventListener('mousedown', () => { dragging = true; });
+document.addEventListener('mousemove', e => {
+  if (dragging) { document.getElementById('dragpos').textContent = 'Moving ' + Math.round(e.clientX) + ',' + Math.round(e.clientY); }
+});
+document.addEventListener('mouseup', e => {
+  if (dragging) { dragging = false; document.getElementById('dragpos').textContent = 'Dropped ' + Math.round(e.clientX) + ',' + Math.round(e.clientY); }
 });
 </script></body></html>"""
 
@@ -127,5 +138,13 @@ async def verify(env, real_exec):
     ], observe_after="none")
     assert "executed=1/2" in reply and "stopped_at_step=1 reason=stale_ref" in reply, reply
     assert "next_action=observe_before_retry" in reply and "failed_step=" in reply, reply
+
+    # 7) coordinate drag (canvas/iframe drag challenges): press, interpolated moves, release.
+    reply = await tool("fp_act", actions=[{
+        "type": "drag_xy", "from_x": 50, "from_y": 280, "to_x": 460, "to_y": 290,
+        "coord_space": "viewport_css", "steps": 10,
+        "expect_timeout_ms": 1500, "expect": {"accessible_text_contains": "Dropped"},
+    }], observe_after="none")
+    assert "executed=1/1" in reply and "stopped_at_step=" not in reply, reply
 
     await tool("fp_act", actions=[{"type": "close_popup"}], observe_after="none")

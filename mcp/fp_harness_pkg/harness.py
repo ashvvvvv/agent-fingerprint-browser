@@ -733,6 +733,19 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                                                nav_window_ms=100, nav_mark=mark)
                             step_results.append({"step": idx, "type": "scroll", "delta_x": dx, "delta_y": dy})
 
+                        elif kind == "drag_xy":
+                            cs = str(step.get("coord_space") or "").strip().lower()
+                            conv = dict(css_w=cdp.css_w, css_h=cdp.css_h, sent_img_w=cdp.sent_img_w, sent_img_h=cdp.sent_img_h,
+                                        dpr=cdp.dpr, shot_css_w=cdp.shot_css_w, shot_css_h=cdp.shot_css_h,
+                                        img_crop_css=getattr(cdp, "img_crop_css", None),
+                                        img_is_montage=bool(getattr(cdp, "img_is_montage", False)))
+                            x1, y1 = inp.convert_tier3_coords(step["from_x"], step["from_y"], cs, **conv)
+                            x2, y2 = inp.convert_tier3_coords(step["to_x"], step["to_y"], cs, **conv)
+                            mark = settle_mark()
+                            await inp.dispatch_mouse_drag(cdp, x1, y1, x2, y2, steps=int(step.get("steps") or 12))
+                            await timed_settle(base_wait_ms=120, max_settle_ms=1500, nav_window_ms=140, nav_mark=mark)
+                            step_results.append({"step": idx, "type": "drag_xy", "from": [x1, y1], "to": [x2, y2]})
+
                         elif kind == "reload":
                             mark = settle_mark()
                             await cdp.send("Page.reload", session_id=cdp.active_session_id, timeout=12.0)

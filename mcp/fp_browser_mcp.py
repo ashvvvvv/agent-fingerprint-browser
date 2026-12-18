@@ -375,6 +375,11 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                 "type": "integer",
                                 "description": "Wait duration in milliseconds (50..5000) for 'wait' action.",
                             },
+                            "from_x": {"type": "number", "description": "drag_xy: start x with from_y, to_x, to_y and coord_space."},
+                            "from_y": {"type": "number"},
+                            "to_x": {"type": "number"},
+                            "to_y": {"type": "number"},
+                            "steps": {"type": "integer", "minimum": 2, "maximum": 30, "description": "drag_xy: interpolated move steps."},
                             "count": {
                                 "type": "integer", "minimum": 1, "maximum": 100,
                                 "description": "repeat: iteration count (expanded batch max 60 steps).",

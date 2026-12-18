@@ -397,6 +397,41 @@ def _pointer_identity(cdp):
     return cdp.active_session_id, cdp.active_target_id, cdp.active_loader_id, cdp.active_url
 
 
+async def dispatch_mouse_drag(
+    cdp: cdp_session.NativeCDPSession,
+    x1: int | float,
+    y1: int | float,
+    x2: int | float,
+    y2: int | float,
+    *,
+    steps: int = 12,
+    button: str = "left",
+) -> None:
+    """Press at (x1,y1), move in interpolated steps to (x2,y2), release: one pipelined drag."""
+    btn = button if button in ("left", "right", "middle") else "left"
+    btn_mask = {"left": 1, "right": 2, "middle": 4}[btn]
+    steps = max(2, min(30, int(steps)))
+    events: list[tuple[str, dict[str, Any]]] = [
+        ("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x1, "y": y1, "button": "none",
+                                      "buttons": 0, "pointerType": "mouse"}),
+        ("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x1, "y": y1, "button": btn,
+                                      "buttons": btn_mask, "clickCount": 1, "pointerType": "mouse"}),
+    ]
+    for i in range(1, steps + 1):
+        frac = i / float(steps)
+        ix = quantize_coord(float(x1) + (float(x2) - float(x1)) * frac, cdp.css_w, cdp.dpr)
+        iy = quantize_coord(float(y1) + (float(y2) - float(y1)) * frac, cdp.css_h, cdp.dpr)
+        events.append(("Input.dispatchMouseEvent", {
+            "type": "mouseMoved", "x": ix, "y": iy, "button": btn, "buttons": btn_mask, "pointerType": "mouse",
+        }))
+    events.append(("Input.dispatchMouseEvent", {
+        "type": "mouseReleased", "x": x2, "y": y2, "button": btn, "buttons": 0,
+        "clickCount": 1, "pointerType": "mouse",
+    }))
+    await _send_events(cdp, events)
+    cdp.last_mouse_xy = (x2, y2)
+
+
 async def dispatch_mouse_click_sequence(
     cdp: cdp_session.NativeCDPSession,
     qx: int | float,

@@ -16,7 +16,7 @@ MAX_MACRO_MS = 30000
 REPEAT_ALLOWED = frozenset({
     "click", "double_click", "triple_click", "middle_click", "right_click", "hover",
     "type", "fill", "press", "scroll", "set_checked", "move_select", "drag_to",
-    "drag_slider", "activate_button", "scroll_panel", "menu_key", "wait", "wait_until",
+    "drag_slider", "drag_xy", "activate_button", "scroll_panel", "menu_key", "wait", "wait_until",
 })
 
 
