@@ -505,8 +505,17 @@ def validate_key_chord(key_spec, *, action_index=None):
     return main_part, mods, mod_downs
 
 
-async def _send_events(cdp: cdp_session.NativeCDPSession, events: list[tuple[str, dict[str, Any]]]) -> None:
-    """Write ordered input events in one round trip when the real transport supports it."""
+async def _send_events(
+    cdp: cdp_session.NativeCDPSession,
+    events: list[tuple[str, dict[str, Any]]],
+    *,
+    tolerate_first: bool = False,
+) -> None:
+    """Write ordered input events in one round trip when the real transport supports it.
+
+    `tolerate_first` marks the leading event as best-effort (used for DOM.focus):
+    a CDP error on it is ignored so the remaining input events still go out.
+    """
     if not events:
         return
     sid = cdp.active_session_id
@@ -514,10 +523,20 @@ async def _send_events(cdp: cdp_session.NativeCDPSession, events: list[tuple[str
     socket = getattr(cdp, "_ws", None)
     if (callable(getattr(type(cdp), "send_batch", None)) and callable(getattr(socket, "send", None))
             and "send" not in overrides and "send_batch" not in overrides):
-        await cdp.send_batch([(method, params, sid) for method, params in events])
+        commands = [
+            (method, params, sid, True) if (tolerate_first and i == 0) else (method, params, sid)
+            for i, (method, params) in enumerate(events)
+        ]
+        await cdp.send_batch(commands)
         return
-    for method, params in events:
-        await cdp.send(method, params, session_id=sid)
+    for i, (method, params) in enumerate(events):
+        if tolerate_first and i == 0:
+            try:
+                await cdp.send(method, params, session_id=sid, timeout=4.0)
+            except Exception:
+                pass
+        else:
+            await cdp.send(method, params, session_id=sid)
 
 
 def _key_chord_events(key_spec: str) -> list[tuple[str, dict[str, Any]]]:
@@ -667,15 +686,18 @@ async def dispatch_text_input(
     verify_focus=None,
 ) -> None:
     sid = cdp.active_session_id
-    if backend_node_id:
-        try:
-            await cdp.send("DOM.focus", {"backendNodeId": backend_node_id}, session_id=sid, timeout=4.0)
-        except Exception:
-            pass
-
     pending: list[tuple[str, dict[str, Any]]] = []
+    focus_pending = bool(backend_node_id)
+    if focus_pending:
+        # DOM.focus is best-effort (the pointer click normally focused the field);
+        # it rides at the head of the input batch to save a round trip.
+        pending.append(("DOM.focus", {"backendNodeId": backend_node_id}))
+
     if clear_first:
         if verify_focus:
+            if pending:
+                await _send_events(cdp, pending, tolerate_first=True)
+                pending, focus_pending = [], False
             await dispatch_key_chord(cdp, "Control+a")
             await asyncio.sleep(0.02)
             await verify_focus("clear")
@@ -690,7 +712,7 @@ async def dispatch_text_input(
             pending.extend(_key_chord_events("Backspace"))
 
     if not text:
-        await _send_events(cdp, pending)
+        await _send_events(cdp, pending, tolerate_first=focus_pending)
         return
 
     is_ascii_printable = all((32 <= ord(c) < 127) or c in ("\n", "\t") for c in text)
@@ -736,9 +758,9 @@ async def dispatch_text_input(
                         "Input.dispatchKeyEvent",
                         {"type": "keyUp", "key": "Shift", "code": "ShiftLeft", "windowsVirtualKeyCode": 16, "modifiers": 0},
                     ))
-        await _send_events(cdp, events)
+        await _send_events(cdp, events, tolerate_first=focus_pending)
     elif pending:
         pending.append(("Input.insertText", {"text": text}))
-        await _send_events(cdp, pending)
+        await _send_events(cdp, pending, tolerate_first=focus_pending)
     else:
         await cdp.send("Input.insertText", {"text": text}, session_id=sid)

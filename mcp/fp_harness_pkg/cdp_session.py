@@ -536,7 +536,7 @@ class NativeCDPSession:
 
     async def send_batch(
         self,
-        commands: list[tuple[str, dict[str, Any] | None, str | None]],
+        commands: list[tuple[str, dict[str, Any] | None, str | None] | tuple[str, dict[str, Any] | None, str | None, bool]],
         *,
         timeout: float = 15.0,
     ) -> list[dict[str, Any]]:
@@ -544,24 +544,30 @@ class NativeCDPSession:
 
         Frames are written in order and Chromium executes them in the same
         order; replies are awaited together. Only use this for already-validated
-        input events whose intermediate replies are not inspected.
+        input events whose intermediate replies are not inspected. A 4-tuple
+        `(method, params, session_id, True)` marks a best-effort command whose
+        CDP error is tolerated (an empty result is returned for it).
         """
         if not commands:
             return []
-        for method, params, _ in commands:
+        norm = [
+            (c[0], c[1], c[2], bool(c[3])) if len(c) > 3 else (c[0], c[1], c[2], False)
+            for c in commands
+        ]
+        for method, params, _, _ in norm:
             self._validate_outbound(method, params)
         if not self.is_open:
             raise self._build_disconnect_error()
         page_input = [
             method.split(".", 1)[0] == "Input" and bool(session_id) and session_id == self.active_session_id
-            for method, _, session_id in commands
+            for method, _, session_id, _ in norm
         ]
         if any(page_input) and self.open_dialogs:
             raise self._dialog_input_error()
 
         loop = asyncio.get_running_loop()
         entries: list[tuple[int, asyncio.Future, str, dict[str, Any]]] = []
-        for (method, params, session_id), is_input in zip(commands, page_input):
+        for (method, params, session_id, _), is_input in zip(norm, page_input):
             req_id = self._next_id
             self._next_id += 1
             pkt: dict[str, Any] = {"id": req_id, "method": method}
@@ -606,8 +612,11 @@ class NativeCDPSession:
                     fut.cancel()
 
         results: list[dict[str, Any]] = []
-        for (_, _, method, _), resp in zip(entries, resps):
+        for (_, _, method, _), (_, _, _, tolerate), resp in zip(entries, norm, resps):
             if "error" in resp:
+                if tolerate:
+                    results.append({})
+                    continue
                 err_obj = resp["error"] if isinstance(resp["error"], dict) else {"message": str(resp["error"])}
                 code = int(err_obj.get("code") or -32000)
                 msg = str(err_obj.get("message") or "CDP Error")

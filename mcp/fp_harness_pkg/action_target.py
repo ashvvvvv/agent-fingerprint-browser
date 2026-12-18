@@ -48,6 +48,43 @@ def parse_reference(act: dict[str, Any]) -> int | None:
     return idx
 
 
+def _can_batch(cdp: Any) -> bool:
+    """True only for a real transport (mocked sessions keep sequential sends)."""
+    overrides = getattr(cdp, "__dict__", {})
+    socket = getattr(cdp, "_ws", None)
+    return (callable(getattr(type(cdp), "send_batch", None)) and callable(getattr(socket, "send", None))
+            and "send" not in overrides and "send_batch" not in overrides)
+
+
+def _raise_if_stale_scroll(he: const.HarnessError, idx: int) -> None:
+    if he.error_code != "CDP_ERROR":
+        raise he
+    msg_low = (he.message or "").lower()
+    if "no node with given id" in msg_low or "detached" in msg_low or "layout object" in msg_low:
+        raise const.StaleRefError(f"@e{idx}") from None
+
+
+def _raise_quads_error(he: const.HarnessError, idx: int) -> None:
+    msg_low = (he.message or "").lower()
+    if (
+        he.error_code == "CDP_ERROR"
+        or "no node with given id" in msg_low
+        or "could not compute content quads" in msg_low
+        or "detached" in msg_low
+        or "layout object" in msg_low
+    ):
+        raise const.StaleRefError(f"@e{idx}") from None
+    raise he
+
+
+async def _get_quads(cdp: cdp_session.NativeCDPSession, params: dict[str, Any], sid: str | None, idx: int) -> dict[str, Any]:
+    try:
+        return await cdp.send("DOM.getContentQuads", params, session_id=sid, timeout=4.0)
+    except const.HarnessError as he:
+        _raise_quads_error(he, idx)
+        return {}
+
+
 async def resolve(
     cdp: cdp_session.NativeCDPSession,
     act: dict[str, Any],
@@ -58,64 +95,63 @@ async def resolve(
         if entry is None:
             raise const.StaleRefError(f"@e{idx}")
         sid = cdp.active_session_id
-        try:
-            # A wheel event over a partially visible panel must not first move the root.
-            if str(act.get("type") or act.get("action")).strip().lower() != "scroll":
-                await cdp.send(
-                    "DOM.scrollIntoViewIfNeeded",
-                    {"backendNodeId": entry.backend_node_id},
-                    session_id=sid,
-                    timeout=4.0,
-                )
-            if act.get("focus_mode") == "element":
+        scroll_params = {"backendNodeId": entry.backend_node_id}
+        quad_params = {"backendNodeId": entry.backend_node_id}
+        # A wheel event over a partially visible panel must not first move the root.
+        is_scroll = str(act.get("type") or act.get("action")).strip().lower() == "scroll"
+        element_focus = act.get("focus_mode") == "element"
+
+        if element_focus:
+            if is_scroll:
+                return None, None, entry
+            try:
+                await cdp.send("DOM.scrollIntoViewIfNeeded", scroll_params, session_id=sid, timeout=4.0)
                 return None, None, entry  # DOM focus must be verified; it never uses a pointer point.
-        except const.HarnessError as he:
-            if he.error_code != "CDP_ERROR":
-                raise
-            msg_low = (he.message or "").lower()
-            if (
-                "no node with given id" in msg_low
-                or "detached" in msg_low
-                or "layout object" in msg_low
-            ):
-                raise const.StaleRefError(f"@e{idx}") from None
+            except const.HarnessError as he:
+                if he.error_code != "CDP_ERROR":
+                    raise
+                msg_low = (he.message or "").lower()
+                if "no node with given id" in msg_low or "detached" in msg_low or "layout object" in msg_low:
+                    raise const.StaleRefError(f"@e{idx}") from None
+                # Non-stale scroll failure: fall through and validate the node via quads.
+            qres = await _get_quads(cdp, quad_params, sid, idx)
+        elif is_scroll:
+            qres = await _get_quads(cdp, quad_params, sid, idx)
+        elif _can_batch(cdp):
+            # Scroll and quad read travel in one round trip; Chromium runs the
+            # frames in order, and a scroll failure is tolerated (quads decide).
+            res: list[dict[str, Any]] = []
+            try:
+                res = await cdp.send_batch([
+                    ("DOM.scrollIntoViewIfNeeded", scroll_params, sid, True),
+                    ("DOM.getContentQuads", quad_params, sid),
+                ])
+            except const.HarnessError as he:
+                _raise_quads_error(he, idx)
+            qres = res[1]
+        else:
+            try:
+                await cdp.send("DOM.scrollIntoViewIfNeeded", scroll_params, session_id=sid, timeout=4.0)
+            except const.HarnessError as he:
+                _raise_if_stale_scroll(he, idx)
+            qres = await _get_quads(cdp, quad_params, sid, idx)
 
         live_box: tuple[float, float, float, float] | None = None
-        try:
-            qres = await cdp.send(
-                "DOM.getContentQuads",
-                {"backendNodeId": entry.backend_node_id},
-                session_id=sid,
-                timeout=4.0,
-            )
-            quads = qres.get("quads") if isinstance(qres.get("quads"), list) else []
-            if not quads:
-                raise const.StaleRefError(f"@e{idx}")
-            for raw_q in quads:
-                if isinstance(raw_q, list) and len(raw_q) >= 8:
-                    q = [float(v) for v in raw_q[:8]]
-                    xs = q[0::2]
-                    ys = q[1::2]
-                    min_x, max_x = min(xs), max(xs)
-                    min_y, max_y = min(ys), max(ys)
-                    if (max_x - min_x) >= 2.0 and (max_y - min_y) >= 2.0:
-                        live_box = (min_x, min_y, max_x - min_x, max_y - min_y)
-                        break
-            if live_box is None:
-                raise const.StaleRefError(f"@e{idx}")
-        except const.StaleRefError:
-            raise
-        except const.HarnessError as he:
-            msg_low = (he.message or "").lower()
-            if (
-                he.error_code == "CDP_ERROR"
-                or "no node with given id" in msg_low
-                or "could not compute content quads" in msg_low
-                or "detached" in msg_low
-                or "layout object" in msg_low
-            ):
-                raise const.StaleRefError(f"@e{idx}") from None
-            raise
+        quads = qres.get("quads") if isinstance(qres.get("quads"), list) else []
+        if not quads:
+            raise const.StaleRefError(f"@e{idx}")
+        for raw_q in quads:
+            if isinstance(raw_q, list) and len(raw_q) >= 8:
+                q = [float(v) for v in raw_q[:8]]
+                xs = q[0::2]
+                ys = q[1::2]
+                min_x, max_x = min(xs), max(xs)
+                min_y, max_y = min(ys), max(ys)
+                if (max_x - min_x) >= 2.0 and (max_y - min_y) >= 2.0:
+                    live_box = (min_x, min_y, max_x - min_x, max_y - min_y)
+                    break
+        if live_box is None:
+            raise const.StaleRefError(f"@e{idx}")
 
         bx, by, bw, bh = live_box
         vis_x1 = max(0.0, bx)
