@@ -115,10 +115,20 @@ def test_render_observation_applies_enhance_and_reports_hud():
     assert plain != sharp
 
 
+def _header_skeleton_png(w=800, h=600):
+    """Teal header with a white/unloaded puzzle body (real hCaptcha loading state)."""
+    im = Image.new("RGB", (w, h), (255, 255, 255))
+    d = ImageDraw.Draw(im)
+    d.rectangle((0, 0, w, 120), fill=(0, 130, 145))
+    d.text((20, 20), "Click the FOUR matching shapes", fill=(255, 255, 255))
+    return _png(im)
+
+
 def test_canvas_crop_unready_flags_blank_and_skeleton():
     crop = (100.0, 50.0, 500.0, 400.0)
     assert som.canvas_crop_unready(_blank_canvas_png(), crop, 800, 600, 1.0) is True
     assert som.canvas_crop_unready(_skeleton_png(), crop, 800, 600, 1.0) is True
+    assert som.canvas_crop_unready(_header_skeleton_png(), crop, 800, 600, 1.0) is True
     assert som.canvas_crop_unready(_colorful_png(), crop, 800, 600, 1.0) is False
     # Small canvases are ignored (avoids waiting on decorative canvases).
     assert som.canvas_crop_unready(_blank_canvas_png(), (0.0, 0.0, 200.0, 100.0), 800, 600, 1.0) is False
@@ -241,8 +251,8 @@ def test_canvas_blank_auto_wait_recovers_inside_observe(monkeypatch):
         page, lease=lease, env_meta=None, mode="raw", full_ax=False, max_elements=10,
         crop="canvas", zoom=2.5,
     ))
-    assert img is not None and meta["render_wait"] == "recovered_after_0.6s"
-    assert "[RENDER_WAIT: canvas recovered_after_0.6s]" in text
+    assert img is not None and meta["render_wait"] == "recovered_after_0.7s"
+    assert "[RENDER_WAIT: canvas recovered_after_0.7s]" in text
     assert state["shots"] == 2 and meta["image_crop"]["w"] == 500.0
 
 

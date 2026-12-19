@@ -164,9 +164,20 @@ def canvas_crop_unready(
         lum = [0.299 * r + 0.587 * g + 0.114 * b for r, g, b in px]
         mean_l = sum(lum) / n
         std = math.sqrt(sum((v - mean_l) ** 2 for v in lum) / n)
-        sat = sum((max(p) - min(p)) / (max(p) + 1e-6) for p in px) / n
+        pale = sum(1 for r, g, b in px if min(r, g, b) >= 215 and max(r, g, b) - min(r, g, b) <= 25) / n
         colors = {(r // 32, g // 32, b // 32) for r, g, b in px}
-        return std < 8.0 or (sat < 0.12 and len(colors) <= 6)
+        # Flat 2x2 patches on a 32x32 grid: skeletons are mostly featureless.
+        grid = rgb.crop(box).resize((32, 32), Image.Resampling.BILINEAR).tobytes()
+        lums = [0.299 * grid[i] + 0.587 * grid[i + 1] + 0.114 * grid[i + 2] for i in range(0, len(grid), 3)]
+        flat = 0
+        for y in range(31):
+            row = y * 32
+            for x in range(31):
+                vals = (lums[row + x], lums[row + x + 1], lums[row + 32 + x], lums[row + 33 + x])
+                m = sum(vals) / 4.0
+                if sum((v - m) ** 2 for v in vals) / 4.0 < 2.0:
+                    flat += 1
+        return std < 8.0 or len(colors) <= 12 or pale >= 0.8 or flat >= 0.85 * 31 * 31
     except Exception:
         return False
 

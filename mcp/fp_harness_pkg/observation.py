@@ -78,8 +78,8 @@ async def refresh_blank_canvas(
     css_w: int,
     css_h: int,
     dpr: float,
-    attempts: int = 2,
-    delay: float = 0.6,
+    attempts: int = 4,
+    delay: float = 0.7,
 ) -> tuple[bytes, int, int, str]:
     """Re-capture the screenshot briefly when a canvas crop is blank or a gray skeleton."""
     if not som.canvas_crop_unready(raw_png, crop_css, css_w, css_h, dpr):
