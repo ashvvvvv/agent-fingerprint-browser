@@ -219,6 +219,38 @@ def build_montage_image(im: Image.Image, tiles: list[tuple[int, int, int, int]],
     return canvas, info
 
 
+def _foreground_hit(im: Image.Image, box: tuple[int, int, int, int]) -> tuple[float, float] | None:
+    """Return (fx, fy) fractional centroid of foreground pixels inside `box`, or None when unclear."""
+    x1, y1, x2, y2 = box
+    tile = im.crop((x1, y1, x2, y2)).convert("RGB")
+    w, h = tile.size
+    if w < 4 or h < 4:
+        return None
+    # Background colour = median of border pixels.
+    px = tile.load()
+    border: list[tuple[int, int, int]] = []
+    for x in range(0, w, max(1, w // 24)):
+        border.append(px[x, 0])
+        border.append(px[x, h - 1])
+    for y in range(0, h, max(1, h // 24)):
+        border.append(px[0, y])
+        border.append(px[w - 1, y])
+    bg = tuple(sorted(c[i] for c in border)[len(border) // 2] for i in range(3))
+    sx = sy = 0.0
+    n = 0
+    total = w * h
+    for y in range(h):
+        for x in range(w):
+            r, g, b = px[x, y]
+            if max(abs(r - bg[0]), abs(g - bg[1]), abs(b - bg[2])) > 34:
+                sx += x + 0.5
+                sy += y + 0.5
+                n += 1
+    if n < total * 0.015 or n > total * 0.92:
+        return None
+    return (sx / n) / float(w), (sy / n) / float(h)
+
+
 def _resolve_box_tiles(
     boxes: list[tuple[float, float, float, float]],
     space: str,
@@ -305,6 +337,18 @@ def render_montage_for_session(
         buf = io.BytesIO()
         montage.save(buf, format="PNG", optimize=True)
         data = buf.getvalue()
+        for tile, raw_box in zip(tiles_info, tiles):
+            hit = _foreground_hit(im, raw_box)
+            if hit is not None:
+                bx = tile["x"] / sx
+                by = tile["y"] / sy
+                bw = tile["w"] / sx
+                bh = tile["h"] / sy
+                tile["hit_cx"] = round(bx + hit[0] * bw, 1)
+                tile["hit_cy"] = round(by + hit[1] * bh, 1)
+            else:
+                tile["hit_cx"] = None
+                tile["hit_cy"] = None
         info: dict[str, Any] = {
             "mode": "boxes", "rows": 0, "cols": parsed["cols"], "region_css": None,
             "tiles": tiles_info, "image_size": [montage.size[0], montage.size[1]],
@@ -370,7 +414,12 @@ def montage_hud(info: dict[str, Any], *, max_listed: int = 16) -> str:
         label = "boxes"
     else:
         label = "auto"
-    parts = [f"#{t['index']} ({t['css_cx']:.0f},{t['css_cy']:.0f})" for t in tiles[:max_listed]]
+    def _pt(t: dict[str, Any]) -> str:
+        hx, hy = t.get("hit_cx"), t.get("hit_cy")
+        if hx is not None and hy is not None:
+            return f"#{t['index']} ({hx:.0f},{hy:.0f})"
+        return f"#{t['index']} ({t['css_cx']:.0f},{t['css_cy']:.0f})"
+    parts = [_pt(t) for t in tiles[:max_listed]]
     more = f" +{len(tiles) - max_listed} more" if len(tiles) > max_listed else ""
     return (f"[MONTAGE: {label} tiles={len(tiles)}{more} | click centers in viewport_css: "
             + " ".join(parts) + "]")

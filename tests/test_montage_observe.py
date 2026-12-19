@@ -101,6 +101,31 @@ def test_observe_boxes_montage_from_image_px_after_crop(monkeypatch):
     assert err.value.error_code == "BAD_REQUEST"
 
 
+def test_boxes_montage_reports_foreground_hit_point(monkeypatch):
+    core = harness.BrowserHarnessCore()
+    # 400x300 board: a single coloured box at raw (40,30)-(100,70); the requested crop is larger and off-centre.
+    png = _board_png(400, 300, boxes=[(40, 30, 100, 70)])
+    page = _mock_page(png, 400, 300)
+    monkeypatch.setattr(observation, "_extract_candidates_from_snapshot", lambda *a, **k: ([], {}, 5))
+    lease = constants.LeaseRecord("env-01", "exclusive", "lease", "tester", 90, "", "", 0)
+    text, _img, meta = asyncio.run(core._capture_once_on_session(
+        page, lease=lease, env_meta=None, mode="som", full_ax=False, max_elements=10,
+        montage={"boxes": [[20, 10, 140, 120]], "cols": 1, "cell": 200},
+    ))
+    tile = meta["montage"]["tiles"][0]
+    assert tile["css_cx"] == 90.0 and tile["css_cy"] == 70.0
+    # Foreground centroid sits on the box centre (70, 50), not the crop centre.
+    assert abs(tile["hit_cx"] - 70.0) <= 2.0 and abs(tile["hit_cy"] - 50.0) <= 2.0
+    assert "#1 (70,50)" in text or "#1 (71,50)" in text or "#1 (69,50)" in text, text[:600]
+    # A crop with no clear foreground falls back to the box centre.
+    text2, _img2, meta2 = asyncio.run(core._capture_once_on_session(
+        page, lease=lease, env_meta=None, mode="som", full_ax=False, max_elements=10,
+        montage={"boxes": [[250, 200, 80, 60]], "cols": 1, "cell": 200},
+    ))
+    tile2 = meta2["montage"]["tiles"][0]
+    assert tile2["hit_cx"] is None and "#1 (290,230)" in text2, text2[:600]
+
+
 def _mock_page(png, w, h):
     page = fixture_page("Fixture")
     page.css_w, page.css_h, page.dpr = w, h, 1.0
