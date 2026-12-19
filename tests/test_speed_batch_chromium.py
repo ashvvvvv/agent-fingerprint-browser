@@ -145,6 +145,12 @@ async def verify(env, real_exec):
     }], observe_after="compact", post_wait_ms=50)
     assert "executed=1/1" in reply and "stopped_at_step=" not in reply, reply
 
+    # 5d) multi-box montage enlarges chosen regions (viewport_css or previous-image px).
+    btext, brsp = await tool_rsp("fp_observe", montage={"boxes": [[0, 0, 300, 80]], "cols": 1, "cell": 200})
+    assert "[MONTAGE: boxes tiles=1" in btext and "#1 (150,40)" in btext, btext[:600]
+    bimg = base64.b64decode([b for b in brsp["content"] if b.get("type") == "image"][0]["data"])
+    assert struct.unpack(">II", bimg[16:24]) == (216, 238)
+
     # 6) stale ref mid-batch returns a partial receipt instead of swallowing completed steps.
     reply = await tool("fp_act", actions=[
         {"type": "press", "key": "ArrowRight"},

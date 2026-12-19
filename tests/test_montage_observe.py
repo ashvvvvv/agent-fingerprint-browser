@@ -40,6 +40,67 @@ def test_parse_montage_spec():
         assert err.value.error_code == "BAD_REQUEST"
 
 
+def test_parse_montage_boxes_spec():
+    spec = tiles.parse_montage_spec({"boxes": [[10, 20, 30, 40], {"x": 1, "y": 2, "w": 3, "h": 4}]})
+    assert spec == {"mode": "boxes", "boxes": [(10.0, 20.0, 30.0, 40.0), (1.0, 2.0, 3.0, 4.0)],
+                    "space": "viewport_css", "rows": 0, "cols": 2, "cell": 280}
+    spec2 = tiles.parse_montage_spec({"boxes": [[0, 0, 10, 10]], "space": "image_px", "cols": 1, "cell": 160})
+    assert spec2["space"] == "image_px" and spec2["cols"] == 1 and spec2["cell"] == 160
+    for bad in ({"boxes": []}, {"boxes": [[0, 0, 0, 5]]}, {"boxes": [[0, 0, 5, 5]], "space": "page"},
+                {"boxes": [[0, 0, 5, 5]], "cols": 9}, {"boxes": [[0, 0, 5, 5]], "cell": 100},
+                {"boxes": "x"}, {"boxes": [[0, 0, 5]]}, {"boxes": [[0, 0, 5, 5]] * 25}):
+        with pytest.raises(constants.HarnessError) as err:
+            tiles.parse_montage_spec(bad)
+        assert err.value.error_code == "BAD_REQUEST"
+
+
+def test_observe_boxes_montage_from_viewport_css(monkeypatch):
+    core = harness.BrowserHarnessCore()
+    page = _mock_page(_board_png(400, 300), 400, 300)
+    monkeypatch.setattr(observation, "_extract_candidates_from_snapshot", lambda *a, **k: ([], {}, 5))
+    lease = constants.LeaseRecord("env-01", "exclusive", "lease", "tester", 90, "", "", 0)
+    text, img, meta = asyncio.run(core._capture_once_on_session(
+        page, lease=lease, env_meta=None, mode="som", full_ax=False, max_elements=10,
+        montage={"boxes": [[20, 20, 60, 40], [120, 20, 60, 40]], "cols": 2, "cell": 200},
+    ))
+    assert img is not None and Image.open(io.BytesIO(img)).size == (424, 238)
+    assert "[MONTAGE: boxes tiles=2" in text and "#1 (50,40)" in text and "#2 (150,40)" in text
+    assert meta["montage"]["mode"] == "boxes" and meta["montage"]["tiles"][0]["css_cx"] == 50.0
+    assert page.img_is_montage is True and page.sent_img_w == 424
+    with pytest.raises(constants.CoordValidationError):
+        asyncio.run(action_target.resolve(page, {"type": "click", "x": 10, "y": 10, "coord_space": "image_px"}))
+
+
+def test_observe_boxes_montage_from_image_px_after_crop(monkeypatch):
+    core = harness.BrowserHarnessCore()
+    page = _mock_page(_board_png(400, 300), 400, 300)
+    monkeypatch.setattr(observation, "_extract_candidates_from_snapshot", lambda *a, **k: ([], {}, 5))
+    monkeypatch.setattr(observation, "cull_occluded_refs", AsyncMock(return_value=[]))
+    lease = constants.LeaseRecord("env-01", "exclusive", "lease", "tester", 90, "", "", 0)
+    # First: crop+zoom observation sets the image mapping: css (100,50 200x100) at zoom 2 -> 400x200 image
+    _t1, _img1, m1 = asyncio.run(core._capture_once_on_session(
+        page, lease=lease, env_meta=None, mode="som", full_ax=False, max_elements=10,
+        crop=(100.0, 50.0, 200.0, 100.0), zoom=2.0,
+    ))
+    assert m1["image_crop"]["x"] == 100.0 and page.img_crop_css == (100.0, 50.0, 200.0, 100.0)
+    # Boxes read off that image (image_px) map back through crop/zoom: (40,20,40,40) -> css (120,60,20,20)
+    _t2, _img2, m2 = asyncio.run(core._capture_once_on_session(
+        page, lease=lease, env_meta=None, mode="som", full_ax=False, max_elements=10,
+        montage={"boxes": [[40, 20, 40, 40]], "space": "image_px"},
+    ))
+    assert m2["montage"]["mode"] == "boxes" and len(m2["montage"]["tiles"]) == 1
+    tile = m2["montage"]["tiles"][0]
+    assert tile["css_cx"] == 130.0 and tile["css_cy"] == 70.0
+    assert tile["w"] == 20 and tile["h"] == 20
+    # A second image_px montage after a montage observation is rejected.
+    with pytest.raises(constants.HarnessError) as err:
+        asyncio.run(core._capture_once_on_session(
+            page, lease=lease, env_meta=None, mode="som", full_ax=False, max_elements=10,
+            montage={"boxes": [[0, 0, 10, 10]], "space": "image_px"},
+        ))
+    assert err.value.error_code == "BAD_REQUEST"
+
+
 def _mock_page(png, w, h):
     page = fixture_page("Fixture")
     page.css_w, page.css_h, page.dpr = w, h, 1.0

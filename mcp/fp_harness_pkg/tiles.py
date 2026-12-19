@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 import re
 from collections import deque
 from typing import Any
@@ -24,11 +25,56 @@ def _font(size: int = 14):
     return ImageFont.load_default()
 
 
+def _parse_montage_boxes(raw: Any) -> list[tuple[float, float, float, float]]:
+    if not isinstance(raw, (list, tuple)) or not (1 <= len(raw) <= 24):
+        raise const.HarnessError(
+            "montage.boxes must be a list of 1..24 rects {x,y,w,h}.", "BAD_REQUEST", 400,
+        )
+    out: list[tuple[float, float, float, float]] = []
+    for item in raw:
+        if isinstance(item, dict):
+            vals = [item.get(k) for k in ("x", "y", "w", "h")]
+        elif isinstance(item, (list, tuple)) and len(item) == 4:
+            vals = list(item)
+        else:
+            raise const.HarnessError(
+                "each montage box must be {x,y,w,h} or [x,y,w,h].", "BAD_REQUEST", 400,
+            )
+        try:
+            fx, fy, fw, fh = [float(v) for v in vals]
+        except (TypeError, ValueError):
+            raise const.HarnessError("montage box values must be numbers.", "BAD_REQUEST", 400) from None
+        if (not all(math.isfinite(v) for v in (fx, fy, fw, fh)) or fw <= 0 or fh <= 0
+                or fx < 0 or fy < 0 or fw > 20000 or fh > 20000):
+            raise const.HarnessError(
+                "montage box requires finite x>=0, y>=0, w>0, h>0.", "BAD_REQUEST", 400,
+            )
+        out.append((fx, fy, fw, fh))
+    return out
+
+
 def parse_montage_spec(spec: Any) -> dict[str, Any] | None:
-    """Parse `montage`: None, 'auto' or 'ROWSxCOLS' (e.g. '4x4')."""
+    """Parse `montage`: None, 'auto', 'ROWSxCOLS' (e.g. '4x4'), or {'boxes': [...], ...}."""
     if spec is None:
         return None
     if isinstance(spec, dict):
+        if spec.get("boxes") is not None:
+            boxes = _parse_montage_boxes(spec["boxes"])
+            space = str(spec.get("space") or "viewport_css").strip().lower()
+            if space not in ("viewport_css", "image_px"):
+                raise const.HarnessError(
+                    "montage.space must be 'viewport_css' or 'image_px'.", "BAD_REQUEST", 400,
+                )
+            try:
+                cols = int(spec["cols"]) if spec.get("cols") is not None else min(4, len(boxes))
+                cell = int(spec["cell"]) if spec.get("cell") is not None else 280
+            except (TypeError, ValueError):
+                raise const.HarnessError("montage.cols/cell must be integers.", "BAD_REQUEST", 400) from None
+            if not 1 <= cols <= 8:
+                raise const.HarnessError("montage.cols must be 1..8.", "BAD_REQUEST", 400)
+            if not 120 <= cell <= 480:
+                raise const.HarnessError("montage.cell must be 120..480.", "BAD_REQUEST", 400)
+            return {"mode": "boxes", "boxes": boxes, "space": space, "rows": 0, "cols": cols, "cell": cell}
         grid = spec.get("grid")
         if grid is None and spec.get("auto"):
             return {"mode": "auto", "rows": 0, "cols": 0}
@@ -42,7 +88,8 @@ def parse_montage_spec(spec: Any) -> dict[str, Any] | None:
         if 1 <= rows <= 8 and 1 <= cols <= 8 and rows * cols <= 36:
             return {"mode": "grid", "rows": rows, "cols": cols}
     raise const.HarnessError(
-        "montage must be 'auto' or 'ROWSxCOLS' such as '4x4' (max 8x8, 36 cells).", "BAD_REQUEST", 400,
+        "montage must be 'auto', 'ROWSxCOLS' such as '4x4' (max 8x8, 36 cells), "
+        "or {'boxes': [[x,y,w,h], ...]} with optional space/cols/cell.", "BAD_REQUEST", 400,
     )
 
 
@@ -172,6 +219,60 @@ def build_montage_image(im: Image.Image, tiles: list[tuple[int, int, int, int]],
     return canvas, info
 
 
+def _resolve_box_tiles(
+    boxes: list[tuple[float, float, float, float]],
+    space: str,
+    *,
+    raw_w: int,
+    raw_h: int,
+    shot_w: float,
+    shot_h: float,
+    prev_crop: tuple[float, float, float, float] | None,
+    prev_zoom: float,
+    prev_img_w: int,
+    prev_img_h: int,
+    prev_is_montage: bool,
+    prev_shot_w: float,
+    prev_shot_h: float,
+) -> list[tuple[int, int, int, int]]:
+    """Map requested boxes (viewport CSS px, or px of the previous observation image) to raw-px tiles."""
+    sx = raw_w / float(shot_w)
+    sy = raw_h / float(shot_h)
+    out: list[tuple[int, int, int, int]] = []
+    for bx, by, bw, bh in boxes:
+        if space == "image_px":
+            if prev_is_montage:
+                raise const.HarnessError(
+                    "montage boxes in image_px cannot follow a montage observation; use viewport_css.",
+                    "BAD_REQUEST", 400,
+                )
+            if prev_crop:
+                cx, cy, _cw, _ch = [float(v) for v in prev_crop]
+                z = max(0.01, float(prev_zoom or 1.0))
+                x, y, w, h = cx + bx / z, cy + by / z, bw / z, bh / z
+            else:
+                if prev_img_w <= 0 or prev_img_h <= 0:
+                    raise const.HarnessError(
+                        "no previous observation image for image_px montage boxes; use viewport_css.",
+                        "BAD_REQUEST", 400,
+                    )
+                fx = float(prev_shot_w) / float(prev_img_w)
+                fy = float(prev_shot_h) / float(prev_img_h)
+                x, y, w, h = bx * fx, by * fy, bw * fx, bh * fy
+        else:
+            x, y, w, h = bx, by, bw, bh
+        x = max(0.0, min(float(shot_w) - 1.0, x))
+        y = max(0.0, min(float(shot_h) - 1.0, y))
+        w = max(1.0, min(float(shot_w) - x, w))
+        h = max(1.0, min(float(shot_h) - y, h))
+        x1 = max(0, min(raw_w - 1, int(round(x * sx))))
+        y1 = max(0, min(raw_h - 1, int(round(y * sy))))
+        x2 = max(x1 + 1, min(raw_w, int(round((x + w) * sx))))
+        y2 = max(y1 + 1, min(raw_h, int(round((y + h) * sy))))
+        out.append((x1, y1, x2, y2))
+    return out
+
+
 def render_montage_for_session(
     cdp: Any,
     raw_png: bytes,
@@ -188,6 +289,31 @@ def render_montage_for_session(
     im = Image.open(io.BytesIO(raw_png)).convert("RGB")
     sx = raw_w / float(shot_w)
     sy = raw_h / float(shot_h)
+    if parsed["mode"] == "boxes":
+        tiles = _resolve_box_tiles(
+            parsed["boxes"], parsed["space"], raw_w=raw_w, raw_h=raw_h, shot_w=shot_w, shot_h=shot_h,
+            prev_crop=getattr(cdp, "img_crop_css", None), prev_zoom=float(getattr(cdp, "img_zoom", 1.0) or 1.0),
+            prev_img_w=int(getattr(cdp, "sent_img_w", 0) or 0), prev_img_h=int(getattr(cdp, "sent_img_h", 0) or 0),
+            prev_is_montage=bool(getattr(cdp, "img_is_montage", False)),
+            prev_shot_w=float(getattr(cdp, "shot_css_w", shot_w) or shot_w),
+            prev_shot_h=float(getattr(cdp, "shot_css_h", shot_h) or shot_h),
+        )
+        montage, tiles_info = build_montage_image(
+            im, tiles, map_rect=(0.0, 0.0, float(shot_w), float(shot_h)),
+            cols=parsed["cols"], cell=parsed["cell"],
+        )
+        buf = io.BytesIO()
+        montage.save(buf, format="PNG", optimize=True)
+        data = buf.getvalue()
+        info: dict[str, Any] = {
+            "mode": "boxes", "rows": 0, "cols": parsed["cols"], "region_css": None,
+            "tiles": tiles_info, "image_size": [montage.size[0], montage.size[1]],
+        }
+        cdp.shot_css_w, cdp.shot_css_h = shot_w, shot_h
+        cdp.sent_img_w, cdp.sent_img_h = int(info["image_size"][0]), int(info["image_size"][1])
+        cdp.img_crop_css, cdp.img_zoom = None, 1.0
+        cdp.img_is_montage = True
+        return data, info
     region_css: tuple[float, float, float, float]
     if crop is not None:
         region_css = crop
@@ -238,7 +364,12 @@ def montage_hud(info: dict[str, Any], *, max_listed: int = 16) -> str:
     tiles = info.get("tiles") or []
     if not tiles:
         return "[MONTAGE: no tiles detected; pass montage='RxC' with crop]"
-    label = f"{info.get('rows')}x{info.get('cols')}" if info.get("mode") == "grid" else "auto"
+    if info.get("mode") == "grid":
+        label = f"{info.get('rows')}x{info.get('cols')}"
+    elif info.get("mode") == "boxes":
+        label = "boxes"
+    else:
+        label = "auto"
     parts = [f"#{t['index']} ({t['css_cx']:.0f},{t['css_cy']:.0f})" for t in tiles[:max_listed]]
     more = f" +{len(tiles) - max_listed} more" if len(tiles) > max_listed else ""
     return (f"[MONTAGE: {label} tiles={len(tiles)}{more} | click centers in viewport_css: "

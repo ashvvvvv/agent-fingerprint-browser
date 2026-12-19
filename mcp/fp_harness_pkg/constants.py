@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import re
 
-BACKOFF_DELAYS: tuple[float, ...] = (1.2, 2.5, 4.0)
+BACKOFF_DELAYS: tuple[float, ...] = (0.5, 1.0, 2.0)
 
 TRANSIENT_NET_ERROR_SUBSTRINGS: tuple[str, ...] = (
     "ERR_TIMED_OUT",

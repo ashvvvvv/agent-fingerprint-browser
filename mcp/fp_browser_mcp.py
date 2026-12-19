@@ -196,8 +196,30 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "description": "Upscale factor for the cropped image; defaults to auto (up to 3x) when crop is set.",
                 },
                 "montage": {
-                    "type": "string",
-                    "description": "Return one enlarged labeled tile montage instead of the plain screenshot: 'auto' detects tiles (region: crop, else largest canvas, else viewport) or 'ROWSxCOLS' like '4x4'. Implies mode som; click using viewport_css centers listed in [MONTAGE].",
+                    "anyOf": [
+                        {"type": "string"},
+                        {
+                            "type": "object",
+                            "properties": {
+                                "boxes": {
+                                    "type": "array",
+                                    "items": {
+                                        "anyOf": [
+                                            {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+                                            {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"}}, "required": ["x", "y", "w", "h"]},
+                                        ],
+                                    },
+                                    "description": "1..24 rects to crop and enlarge into one labeled montage.",
+                                },
+                                "space": {"type": "string", "enum": ["viewport_css", "image_px"], "default": "viewport_css",
+                                          "description": "Coordinate space of boxes: viewport CSS px, or pixel coordinates of the previous observation image."},
+                                "cols": {"type": "integer", "minimum": 1, "maximum": 8},
+                                "cell": {"type": "integer", "minimum": 120, "maximum": 480, "default": 280},
+                                "grid": {"type": "string"},
+                            },
+                        },
+                    ],
+                    "description": "Return one enlarged labeled tile montage instead of the plain screenshot: 'auto' detects tiles (region: crop, else largest canvas, else viewport), 'ROWSxCOLS' like '4x4', or {'boxes': [[x,y,w,h], ...]} to enlarge chosen regions (space=viewport_css|image_px; use image_px with coordinates read off the previous crop/zoom image). Implies mode som; click using viewport_css centers listed in [MONTAGE].",
                 },
             },
             "required": ["env_id"],
@@ -428,8 +450,28 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "description": "Upscale factor for the cropped post-action image; auto (up to 3x) when crop is set.",
                 },
                 "montage": {
-                    "type": "string",
-                    "description": "Post-action image becomes one enlarged labeled tile montage ('auto' or 'ROWSxCOLS'); implies som observation.",
+                    "anyOf": [
+                        {"type": "string"},
+                        {
+                            "type": "object",
+                            "properties": {
+                                "boxes": {
+                                    "type": "array",
+                                    "items": {
+                                        "anyOf": [
+                                            {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+                                            {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"}}, "required": ["x", "y", "w", "h"]},
+                                        ],
+                                    },
+                                },
+                                "space": {"type": "string", "enum": ["viewport_css", "image_px"], "default": "viewport_css"},
+                                "cols": {"type": "integer", "minimum": 1, "maximum": 8},
+                                "cell": {"type": "integer", "minimum": 120, "maximum": 480, "default": 280},
+                                "grid": {"type": "string"},
+                            },
+                        },
+                    ],
+                    "description": "Post-action image becomes one enlarged labeled tile montage ('auto', 'ROWSxCOLS' or {'boxes': [[x,y,w,h], ...], 'space': 'viewport_css'|'image_px'}); implies som observation.",
                 },
                 "post_wait_ms": {
                     "type": "integer", "minimum": 0, "maximum": 5000, "default": 0,
@@ -644,7 +686,7 @@ class DualFramingStdioServer:
                 env_id = _validate_mcp_env_id(args.get("env_id"), allow_auto=False)
                 extra = _crop_zoom_kwargs(args)
                 if args.get("montage") is not None:
-                    extra["montage"] = str(args["montage"])
+                    extra["montage"] = args["montage"] if isinstance(args["montage"], dict) else str(args["montage"])
                 text, img, _ = await self.core.observe(
                     env_id,
                     mode=str(args.get("mode") or "compact"),
@@ -665,7 +707,7 @@ class DualFramingStdioServer:
                 extra = {"settle": str(args["settle"])} if args.get("settle") else {}
                 extra.update(_crop_zoom_kwargs(args))
                 if args.get("montage") is not None:
-                    extra["montage"] = str(args["montage"])
+                    extra["montage"] = args["montage"] if isinstance(args["montage"], dict) else str(args["montage"])
                 if args.get("post_wait_ms"):
                     extra["post_wait_ms"] = int(args["post_wait_ms"])
                 text, img, _ = await self.core.act(
