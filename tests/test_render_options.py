@@ -75,6 +75,7 @@ def test_parse_enhance_validation():
     assert som.parse_enhance(" Sharp ") == "sharp"
     assert som.parse_enhance("gray+contrast+gray") == "gray+contrast"
     assert som.parse_enhance("edges, invert") == "edges+invert"
+    assert som.parse_enhance("Vivid+anomaly") == "vivid+anomaly"
     for bad in ("blur", "sharp+unknown", 3):
         with pytest.raises(constants.HarnessError) as err:
             som.parse_enhance(bad)
@@ -85,7 +86,7 @@ def test_apply_enhance_ops_keep_size_and_mode():
     im = Image.new("RGB", (40, 30), (120, 130, 140))
     d = ImageDraw.Draw(im)
     d.rectangle((5, 5, 25, 20), fill=(160, 170, 180))
-    for spec in ("contrast", "gray", "edges", "sharp", "invert", "gray+contrast"):
+    for spec in ("contrast", "gray", "edges", "sharp", "invert", "vivid", "anomaly", "gray+contrast"):
         out = som.apply_enhance(im, spec)
         assert out.size == (40, 30) and out.mode == "RGB"
     gray = som.apply_enhance(im, "gray")
@@ -93,6 +94,16 @@ def test_apply_enhance_ops_keep_size_and_mode():
     assert r == g == b
     inv = som.apply_enhance(im, "invert")
     assert inv.getpixel((0, 0)) == (255 - 120, 255 - 130, 255 - 140)
+    # vivid boosts chroma of a tinted patch; anomaly turns a flat patch dark and its edge bright.
+    tinted = Image.new("RGB", (60, 60), (90, 90, 90))
+    ImageDraw.Draw(tinted).rectangle((15, 15, 45, 45), fill=(170, 70, 70))
+    vv = som.apply_enhance(tinted, "vivid")
+    base_spread = max(tinted.getpixel((30, 30))) - min(tinted.getpixel((30, 30)))
+    vivid_spread = max(vv.getpixel((30, 30))) - min(vv.getpixel((30, 30)))
+    assert vivid_spread >= base_spread
+    an = som.apply_enhance(tinted, "anomaly")
+    edge_l, center_l = an.getpixel((15, 30))[0], an.getpixel((30, 30))[0]
+    assert edge_l > center_l
     assert som.apply_enhance(im, None) is im
 
 

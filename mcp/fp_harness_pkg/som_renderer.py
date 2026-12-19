@@ -7,7 +7,7 @@ import math
 import os
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from . import constants as const
 from . import input_dispatch as inp
@@ -100,11 +100,11 @@ def resolve_crop(crop: Any, canvases: list[dict[str, Any]] | None) -> tuple[floa
     return (x, y, w, h)
 
 
-_ENHANCE_OPS = ("contrast", "gray", "edges", "sharp", "invert")
+_ENHANCE_OPS = ("contrast", "gray", "edges", "sharp", "invert", "vivid", "anomaly")
 
 
 def parse_enhance(value: Any) -> str | None:
-    """Validate optional image enhancement: contrast, gray, edges, sharp, invert or '+'-joined combos."""
+    """Validate optional image enhancement: contrast, gray, edges, sharp, invert, vivid, anomaly (or '+'-joined combos)."""
     if value is None:
         return None
     tokens = [t.strip().lower() for t in str(value).replace(",", "+").split("+") if t.strip()]
@@ -112,7 +112,8 @@ def parse_enhance(value: Any) -> str | None:
         return None
     if any(t not in _ENHANCE_OPS for t in tokens):
         raise const.HarnessError(
-            "enhance must be one of contrast, gray, edges, sharp, invert (or '+'-joined, e.g. 'gray+contrast').",
+            "enhance must be one of contrast, gray, edges, sharp, invert, vivid, anomaly "
+            "(or '+'-joined, e.g. 'gray+contrast').",
             "BAD_REQUEST", 400,
         )
     return "+".join(dict.fromkeys(tokens))
@@ -137,6 +138,16 @@ def apply_enhance(img: Image.Image, spec: str | None) -> Image.Image:
             out = ImageOps.autocontrast(out, cutoff=2).convert("RGB")
         elif op == "invert":
             out = ImageOps.invert(out)
+        elif op == "vivid":
+            # Saturation boost: makes translucent tinted overlays pop out of a busy scene.
+            out = ImageOps.autocontrast(ImageEnhance.Color(out).enhance(2.3), cutoff=1)
+        elif op == "anomaly":
+            # Local high-pass: highlights faint ghost outlines / translucent shapes.
+            blur = out.filter(ImageFilter.GaussianBlur(10))
+            diff = ImageChops.difference(out, blur)
+            r, g, b = diff.split()
+            m = ImageChops.lighter(ImageChops.lighter(r, g), b)
+            out = ImageOps.autocontrast(m, cutoff=1).convert("RGB")
     return out
 
 

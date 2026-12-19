@@ -156,7 +156,8 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "inspection, mode='som' to attach an out-of-band annotated screenshot with [N] visual "
             "boxes matching @eN, or mode='raw' for an unannotated screenshot. Optional crop "
             "({x,y,w,h} viewport CSS px) and zoom (1-5) return a magnified region; image_px "
-            "coordinates then map inside that crop. Automatically "
+            "coordinates then map inside that crop. Pass mode='raw' with crop/zoom/montage for a "
+            "clean image with no [N] boxes (omitting mode upgrades to som and draws marks). Automatically "
             "retries transient network jitter without triggering handoff."
         ),
         "annotations": {"readOnlyHint": True, "destructiveHint": False},
@@ -171,7 +172,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "type": "string",
                     "enum": ["compact", "som", "raw"],
                     "default": "compact",
-                    "description": "Observation mode: 'compact' (text refs only), 'som' (text + [N] visual marks), or 'raw' (text + clean image).",
+                    "description": "Observation mode: 'compact' (text refs only), 'som' (text + [N] visual marks), or 'raw' (text + clean image; best for crop/zoom puzzle reading).",
                 },
                 "full_ax": {
                     "type": "boolean",
@@ -201,7 +202,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "enhance": {
                     "type": "string",
-                    "description": "Optional image enhancement for crop/montage/zoom: contrast, gray, edges, sharp, invert (or '+'-joined, e.g. 'sharp' for blurry tiles).",
+                    "description": "Optional image enhancement for crop/montage/zoom: contrast, gray, edges, sharp, invert, vivid (saturation boost for tinted translucent shapes), anomaly (local high-pass for faint ghost outlines) or '+'-joined (e.g. 'sharp' for blurry tiles).",
                 },
                 "montage": {
                     "anyOf": [
@@ -461,7 +462,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "enhance": {
                     "type": "string",
-                    "description": "Optional image enhancement for crop/montage/zoom: contrast, gray, edges, sharp, invert (or '+'-joined, e.g. 'sharp' for blurry tiles).",
+                    "description": "Optional image enhancement for crop/montage/zoom: contrast, gray, edges, sharp, invert, vivid (saturation boost for tinted translucent shapes), anomaly (local high-pass for faint ghost outlines) or '+'-joined (e.g. 'sharp' for blurry tiles).",
                 },
                 "montage": {
                     "anyOf": [
