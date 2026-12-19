@@ -43,7 +43,9 @@ def test_parse_montage_spec():
 def test_parse_montage_boxes_spec():
     spec = tiles.parse_montage_spec({"boxes": [[10, 20, 30, 40], {"x": 1, "y": 2, "w": 3, "h": 4}]})
     assert spec == {"mode": "boxes", "boxes": [(10.0, 20.0, 30.0, 40.0), (1.0, 2.0, 3.0, 4.0)],
-                    "space": "viewport_css", "rows": 0, "cols": 2, "cell": 280}
+                    "space": "viewport_css", "rows": 0, "cols": 2, "cell": 280, "tighten": True}
+    spec_loose = tiles.parse_montage_spec({"boxes": [[0, 0, 10, 10]], "tighten": False})
+    assert spec_loose["tighten"] is False
     spec2 = tiles.parse_montage_spec({"boxes": [[0, 0, 10, 10]], "space": "image_px", "cols": 1, "cell": 160})
     assert spec2["space"] == "image_px" and spec2["cols"] == 1 and spec2["cell"] == 160
     for bad in ({"boxes": []}, {"boxes": [[0, 0, 0, 5]]}, {"boxes": [[0, 0, 5, 5]], "space": "page"},
@@ -113,10 +115,19 @@ def test_boxes_montage_reports_foreground_hit_point(monkeypatch):
         montage={"boxes": [[20, 10, 140, 120]], "cols": 1, "cell": 200},
     ))
     tile = meta["montage"]["tiles"][0]
-    assert tile["css_cx"] == 90.0 and tile["css_cy"] == 70.0
-    # Foreground centroid sits on the box centre (70, 50), not the crop centre.
+    # Boxes are tightened to the coloured rect by default: the crop is centred on it.
+    assert abs(tile["css_cx"] - 70.5) <= 2.0 and abs(tile["css_cy"] - 50.5) <= 2.0
+    assert tile["w"] < 140 and tile["h"] < 120
+    # Foreground centroid sits on the box centre (70, 50), not the requested crop centre.
     assert abs(tile["hit_cx"] - 70.0) <= 2.0 and abs(tile["hit_cy"] - 50.0) <= 2.0
     assert "#1 (70,50)" in text or "#1 (71,50)" in text or "#1 (69,50)" in text, text[:600]
+    # tighten=False keeps the requested box framing.
+    _t3, _img3, meta3 = asyncio.run(core._capture_once_on_session(
+        page, lease=lease, env_meta=None, mode="som", full_ax=False, max_elements=10,
+        montage={"boxes": [[20, 10, 140, 120]], "cols": 1, "cell": 200, "tighten": False},
+    ))
+    tile3 = meta3["montage"]["tiles"][0]
+    assert tile3["css_cx"] == 90.0 and tile3["css_cy"] == 70.0 and tile3["w"] == 140 and tile3["h"] == 120
     # A crop with no clear foreground falls back to the box centre.
     text2, _img2, meta2 = asyncio.run(core._capture_once_on_session(
         page, lease=lease, env_meta=None, mode="som", full_ax=False, max_elements=10,

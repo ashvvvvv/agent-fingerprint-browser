@@ -108,7 +108,7 @@ def test_action_receipt_reuses_open_session_without_fetching_presentation_metada
     out = asyncio.run(c._observe_unlocked("env-01", mode="receipt", action_session=(session, lease)))
     assert out[0] == "fixture"
     c._capture_once_on_session.assert_awaited_once_with(
-        session, lease=lease, env_meta=None, mode="receipt", full_ax=False, max_elements=80
+        session, lease=lease, env_meta=None, mode="receipt", full_ax=False, max_elements=80, timeout_scale=0.6
     )
 
 

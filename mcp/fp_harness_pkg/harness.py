@@ -78,6 +78,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         crop: tuple[float, float, float, float] | str | None = None,
         zoom: float | None = None,
         montage: Any = None,
+        enhance: str | None = None,
+        timeout_scale: float = 1.0,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         """Overlap independent observation reads; build the view after all finish."""
         if not cdp.active_session_id or not cdp.active_target_id:
@@ -115,7 +117,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             mode = "receipt"
 
         results = await obs.capture_read_bundle(
-            cdp, sid, want_image=want_image, load_profile_meta=load_profile_meta
+            cdp, sid, want_image=want_image, load_profile_meta=load_profile_meta, timeout_scale=timeout_scale,
         )
         require_same_page()
         if load_profile_meta is not None:
@@ -197,22 +199,28 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
         img_bytes: bytes | None = None
         montage_info: dict[str, Any] | None = None
+        canvas_wait = ""
         if raw_png is not None:
             resolved_crop = som.resolve_crop(crop, canvases)
+            if isinstance(crop, str) and resolved_crop is not None:
+                raw_png, raw_png_w, raw_png_h, canvas_wait = await obs.refresh_blank_canvas(
+                    cdp, sid, raw_png, raw_png_w, raw_png_h, resolved_crop,
+                    css_w=cdp.css_w, css_h=cdp.css_h, dpr=cdp.dpr,
+                )
             if montage is not None:
                 img_bytes, montage_info = tiles.render_montage_for_session(
-                    cdp, raw_png, raw_png_w, raw_png_h, canvases, crop=resolved_crop, spec=montage)
+                    cdp, raw_png, raw_png_w, raw_png_h, canvases, crop=resolved_crop, spec=montage, enhance=enhance)
             else:
                 img_bytes = som.render_observation_for_session(
                     cdp, raw_png, raw_png_w, raw_png_h, refs, annotate=(mode == "som"),
-                    crop=resolved_crop, zoom=zoom,
+                    crop=resolved_crop, zoom=zoom, enhance=enhance,
                 )
         else:
             if not (0.0 <= (cdp.shot_css_w - float(cdp.css_w)) <= 28.0):
                 cdp.shot_css_w = float(cdp.css_w)
             if not (0.0 <= (cdp.shot_css_h - float(cdp.css_h)) <= 28.0):
                 cdp.shot_css_h = float(cdp.css_h)
-            cdp.img_crop_css, cdp.img_zoom, cdp.img_is_montage = None, 1.0, False
+            cdp.img_crop_css, cdp.img_zoom, cdp.img_is_montage, cdp.img_enhance = None, 1.0, False, None
 
         env_name = str((env_meta or {}).get("name") or lease.env_id)
         ttl_rem = max(0, int(round(lease.expires_mono - time.monotonic())))
@@ -239,6 +247,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             )
         if montage_info:
             hud_lines.append(tiles.montage_hud(montage_info))
+        if canvas_wait:
+            hud_lines.append(f"[RENDER_WAIT: canvas {canvas_wait}]")
         focus_ref = root_scroll = None
         if mode == "compact" and not cdp.open_dialogs:
             focus_ref = obs.keyboard_focus_ref(ax_by_backend, refs)
@@ -257,7 +267,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         mark_new = 0 < sum(r.is_new for r in refs) < len(refs)
         body_lines.append("--- Interactive Elements (@eN == [N]) ---")
         for r in refs:
-            body_lines.append(self._format_ref_line(r, prefix="+ [NEW] " if mark_new and r.is_new else ""))
+            body_lines.append(obs.format_ref_line(r, prefix="+ [NEW] " if mark_new and r.is_new else ""))
 
         if not refs:
             body_lines.append("(no interactive elements in current viewport)")
@@ -287,18 +297,12 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             meta["canvases"] = canvases
         if montage_info:
             meta["montage"] = montage_info
+        if canvas_wait:
+            meta["render_wait"] = canvas_wait
         if mode == "compact":
             meta["keyboard_focus_ref"] = focus_ref
             meta["root_scroll_css"] = None if root_scroll is None else {"x": root_scroll[0], "y": root_scroll[1]}
         return "\n".join(hud_lines + body_lines), img_bytes, meta
-
-    @staticmethod
-    def _format_ref_line(r: const.InteractiveRef, prefix: str = "") -> str:
-        x, y, w, h = r.bbox_css
-        lbl = f' "{r.name}"' if r.name else ""
-        val = f' val="{r.value}"' if r.value else ""
-        st = f" [{','.join(r.states)}]" if r.states else ""
-        return f"{prefix}@e{r.index} [{r.role}]{lbl}{val}{st} ({int(round(x))},{int(round(y))} {int(round(w))}x{int(round(h))})"
 
     @staticmethod
     async def _can_reread_document(cdp, binding, attempt: int) -> bool:
@@ -322,12 +326,13 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         crop: tuple[float, float, float, float] | str | None = None,
         zoom: float | None = None,
         montage: Any = None,
+        enhance: str | None = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         """Observe under the workspace lock, retrying reads only, within a single budget."""
         eff_mode = str(mode or "compact").strip().lower()
         if eff_mode not in ("compact", "som", "raw", "raw_image", "receipt", "scroll_receipt"):
             eff_mode = "compact"
-        if (montage is not None or crop is not None or zoom is not None) and eff_mode not in (
+        if (montage is not None or crop is not None or zoom is not None or enhance is not None) and eff_mode not in (
             "som", "raw", "raw_image"
         ):
             eff_mode = "som"
@@ -349,9 +354,13 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                 # A receipt gets its gate signals from a fresh page read and does
                 # not publish profile metadata. Authorization stays at the gateway.
                 async def load_profile_meta() -> dict[str, Any] | None:
-                    st, pdata = await self._http.request_json(
-                        "GET", f"{gw.http_base}/profiles/{urllib.parse.quote(env_id, safe='')}", gw=gw, retries=1
-                    )
+                    try:
+                        st, pdata = await self._http.request_json(
+                            "GET", f"{gw.http_base}/profiles/{urllib.parse.quote(env_id, safe='')}",
+                            gw=gw, retries=0, timeout=4.0,
+                        )
+                    except Exception:
+                        return None
                     val = pdata.get("profile") if st == 200 and isinstance(pdata, dict) else None
                     return val if isinstance(val, dict) else None
 
@@ -360,6 +369,9 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     capture_options.update(crop=crop, zoom=zoom)
                 if montage is not None:
                     capture_options["montage"] = montage
+                if enhance is not None:
+                    capture_options["enhance"] = enhance
+                capture_options["timeout_scale"] = 0.6 if attempt == 0 else 1.0
                 binding = (getattr(cdp, "active_session_id", None), getattr(cdp, "active_target_id", None))
                 try:
                     text, img_bytes, meta = await self._capture_once_on_session(
@@ -448,6 +460,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         crop: tuple[float, float, float, float] | str | None = None,
         zoom: float | None = None,
         montage: Any = None,
+        enhance: str | None = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         clean_eid = cfg._validate_env_id(env_id, allow_auto=False)
         async with self._op_lock_for(clean_eid):
@@ -460,6 +473,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                 crop=crop,
                 zoom=zoom,
                 montage=montage,
+                enhance=enhance,
             )
 
     async def verify_readonly(
@@ -528,16 +542,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                 ) from None
         raise const.HarnessError(f"Navigation failed after {retries_used} retries: {last_err}", error_code="NAVIGATION_ERROR")
 
-    @staticmethod
-    def _step_depends_on_page_coords_or_refs(step: dict[str, Any]) -> bool:
-        kind = str(step.get("type") or step.get("action") or "").strip().lower()
-        if kind in inp.MOUSE_CLICKS or kind in ("hover", "type", "fill", "scroll", *_REF_ACTIONS):
-            return True
-        return any(k in step for k in ("ref", "mark", "x", "y"))
-
-    @staticmethod
-    def _url_without_hash(u: str) -> str:
-        return (u or "").split("#", 1)[0]
+    _step_depends_on_page_coords_or_refs = staticmethod(obs.step_depends_on_page_coords_or_refs)
+    _url_without_hash = staticmethod(obs.url_without_hash)
 
     async def act(
         self,
@@ -552,6 +558,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         crop: tuple[float, float, float, float] | str | None = None,
         zoom: float | None = None,
         montage: Any = None,
+        enhance: str | None = None,
         post_wait_ms: int = 0,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         clean_eid = cfg._validate_env_id(env_id, allow_auto=False)
@@ -949,7 +956,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                 if post_wait_ms:
                     await asyncio.sleep(max(0, min(5000, int(post_wait_ms))) / 1000.0)
-                if obs_mode == "receipt" and (montage is not None or crop is not None or zoom is not None):
+                if obs_mode == "receipt" and (montage is not None or crop is not None or zoom is not None or enhance is not None):
                     obs_mode = "som"
                 observation_start = clock() if include_timing else 0
                 obs_text, obs_img, obs_meta = "", None, {}
@@ -961,7 +968,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     try:
                         obs_text, obs_img, obs_meta = await self._observe_unlocked(
                             clean_eid, mode=obs_mode, max_retries=max_retries, action_session=(cdp, action_lease),
-                            full_ax=full_ax, crop=crop, zoom=zoom, montage=montage,
+                            full_ax=full_ax, crop=crop, zoom=zoom, montage=montage, enhance=enhance,
                         )
                     except const.HarnessError as exc:
                         if exc.error_code not in ("TRANSIENT_EXHAUSTED", "OBSERVATION_PAGE_CHANGED"):

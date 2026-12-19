@@ -144,6 +144,10 @@ async def verify(env, real_exec):
         "expect_timeout_ms": 1500, "expect": {"accessible_text_contains": "Canvas hit"},
     }], observe_after="compact", post_wait_ms=50)
     assert "executed=1/1" in reply and "stopped_at_step=" not in reply, reply
+    etext, ersp = await tool_rsp("fp_observe", crop="canvas", zoom=2, mode="raw", enhance="gray+contrast")
+    assert "enhance=gray+contrast" in etext, etext[:600]
+    eimg = base64.b64decode([b for b in ersp["content"] if b.get("type") == "image"][0]["data"])
+    assert struct.unpack(">II", eimg[16:24]) == (404, 204)
 
     # 5d) multi-box montage enlarges chosen regions (viewport_css or previous-image px).
     btext, brsp = await tool_rsp("fp_observe", montage={"boxes": [[0, 0, 300, 80]], "cols": 1, "cell": 200})

@@ -7,7 +7,7 @@ import math
 import os
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from . import constants as const
 from . import input_dispatch as inp
@@ -100,6 +100,77 @@ def resolve_crop(crop: Any, canvases: list[dict[str, Any]] | None) -> tuple[floa
     return (x, y, w, h)
 
 
+_ENHANCE_OPS = ("contrast", "gray", "edges", "sharp", "invert")
+
+
+def parse_enhance(value: Any) -> str | None:
+    """Validate optional image enhancement: contrast, gray, edges, sharp, invert or '+'-joined combos."""
+    if value is None:
+        return None
+    tokens = [t.strip().lower() for t in str(value).replace(",", "+").split("+") if t.strip()]
+    if not tokens:
+        return None
+    if any(t not in _ENHANCE_OPS for t in tokens):
+        raise const.HarnessError(
+            "enhance must be one of contrast, gray, edges, sharp, invert (or '+'-joined, e.g. 'gray+contrast').",
+            "BAD_REQUEST", 400,
+        )
+    return "+".join(dict.fromkeys(tokens))
+
+
+def apply_enhance(img: Image.Image, spec: str | None) -> Image.Image:
+    """Apply a validated enhancement chain (used for faint/low-contrast puzzle crops)."""
+    if not spec:
+        return img
+    out = img.convert("RGB")
+    for op in spec.split("+"):
+        if op == "contrast":
+            out = ImageOps.autocontrast(out, cutoff=1)
+        elif op == "gray":
+            out = ImageOps.autocontrast(out.convert("L"), cutoff=1).convert("RGB")
+        elif op == "sharp":
+            out = ImageOps.autocontrast(
+                out.filter(ImageFilter.UnsharpMask(radius=2.5, percent=200, threshold=2)), cutoff=1,
+            )
+        elif op == "edges":
+            out = ImageOps.autocontrast(out.convert("L"), cutoff=1).filter(ImageFilter.FIND_EDGES)
+            out = ImageOps.autocontrast(out, cutoff=2).convert("RGB")
+        elif op == "invert":
+            out = ImageOps.invert(out)
+    return out
+
+
+def canvas_crop_unready(
+    raw_png: bytes,
+    crop_css: tuple[float, float, float, float],
+    css_w: int,
+    css_h: int,
+    dpr: float,
+) -> bool:
+    """True when a sizeable canvas crop looks blank or like a gray loading skeleton."""
+    try:
+        with Image.open(io.BytesIO(raw_png)) as im:
+            rgb = im.convert("RGB")
+        raw_w, raw_h = rgb.size
+        cx, cy, cw, ch = crop_css
+        if css_w <= 0 or css_h <= 0 or raw_w <= 0 or raw_h <= 0 or cw * ch < 60000.0:
+            return False
+        shot_w, shot_h = inp.compute_shot_css_size(raw_w, raw_h, css_w, css_h, dpr)
+        box, _ = _raw_crop_box(crop_css, raw_w, raw_h, shot_w, shot_h)
+        sub = rgb.crop(box).resize((48, 48), Image.Resampling.BILINEAR)
+        raw = sub.tobytes()
+        px = [(raw[i], raw[i + 1], raw[i + 2]) for i in range(0, len(raw), 3)]
+        n = len(px)
+        lum = [0.299 * r + 0.587 * g + 0.114 * b for r, g, b in px]
+        mean_l = sum(lum) / n
+        std = math.sqrt(sum((v - mean_l) ** 2 for v in lum) / n)
+        sat = sum((max(p) - min(p)) / (max(p) + 1e-6) for p in px) / n
+        colors = {(r // 32, g // 32, b // 32) for r, g, b in px}
+        return std < 8.0 or (sat < 0.12 and len(colors) <= 6)
+    except Exception:
+        return False
+
+
 def _raw_crop_box(crop: tuple[float, float, float, float], raw_w: int, raw_h: int,
                   shot_css_w: float, shot_css_h: float) -> tuple[tuple[int, int, int, int], tuple[float, float, float, float]]:
     sx = raw_w / float(shot_css_w)
@@ -129,6 +200,7 @@ def render_out_of_band_som_png(
     max_dim: int = 1344,
     crop: tuple[float, float, float, float] | None = None,
     zoom: float | None = None,
+    enhance: str | None = None,
 ) -> tuple[bytes, int, int]:
     """Composite Set-of-Marks `[N]` strictly on local decoded PNG pixels (ZERO DOM injection!).
 
@@ -231,6 +303,8 @@ def render_out_of_band_som_png(
                 (max(1, int(round(out_img.size[0] * eff_zoom))), max(1, int(round(out_img.size[1] * eff_zoom)))),
                 resample=resample,
             )
+    if enhance:
+        out_img = apply_enhance(out_img, enhance)
     sent_w, sent_h = out_img.size
     if max_dim and max(sent_w, sent_h) > max_dim:
         ratio = max_dim / float(max(sent_w, sent_h))
@@ -254,15 +328,18 @@ def render_observation_for_session(
     annotate: bool,
     crop: tuple[float, float, float, float] | None = None,
     zoom: float | None = None,
+    enhance: str | None = None,
 ) -> bytes:
     """Render the observation image, update session geometry, and remember any crop mapping."""
     shot_w, shot_h = inp.compute_shot_css_size(raw_w, raw_h, cdp.css_w, cdp.css_h, cdp.dpr)
     img, sent_w, sent_h = render_out_of_band_som_png(
-        raw_png, refs, css_w=cdp.css_w, css_h=cdp.css_h, dpr=cdp.dpr, annotate=annotate, crop=crop, zoom=zoom,
+        raw_png, refs, css_w=cdp.css_w, css_h=cdp.css_h, dpr=cdp.dpr, annotate=annotate,
+        crop=crop, zoom=zoom, enhance=enhance,
     )
     cdp.shot_css_w, cdp.shot_css_h = shot_w, shot_h
     cdp.sent_img_w, cdp.sent_img_h = sent_w, sent_h
     cdp.img_crop_css, cdp.img_zoom, cdp.img_is_montage = None, 1.0, False
+    cdp.img_enhance = enhance
     if crop is not None:
         box, eff = _raw_crop_box(crop, raw_w, raw_h, shot_w, shot_h)
         cdp.img_crop_css = eff
@@ -272,8 +349,10 @@ def render_observation_for_session(
 
 def crop_hud(cdp: Any) -> str:
     crop = getattr(cdp, "img_crop_css", None)
+    enh = getattr(cdp, "img_enhance", None)
+    suffix = f" enhance={enh}" if enh else ""
     if not crop:
-        return ""
+        return suffix
     x, y, w, h = crop
     z = float(getattr(cdp, "img_zoom", 1.0) or 1.0)
-    return f" crop_css=({x:.0f},{y:.0f} {w:.0f}x{h:.0f}) zoom={z:g} [image_px maps inside this crop rect]"
+    return f" crop_css=({x:.0f},{y:.0f} {w:.0f}x{h:.0f}) zoom={z:g}{suffix} [image_px maps inside this crop rect]"

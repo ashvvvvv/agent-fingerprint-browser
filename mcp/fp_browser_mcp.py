@@ -37,6 +37,7 @@ from fp_harness_core import (  # noqa: E402
     HarnessError,
     normalize_tags,
     parse_crop_zoom,
+    parse_enhance,
     redact_secrets,
     sanitize_public_dict,
 )
@@ -49,10 +50,13 @@ ENV_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,31}\Z")
 
 
 def _crop_zoom_kwargs(args: dict[str, Any]) -> dict[str, Any]:
-    if args.get("crop") is None and args.get("zoom") is None:
-        return {}
-    crop, zoom = parse_crop_zoom(args.get("crop"), args.get("zoom"))
-    return {"crop": crop, "zoom": zoom}
+    extra: dict[str, Any] = {}
+    if args.get("crop") is not None or args.get("zoom") is not None:
+        crop, zoom = parse_crop_zoom(args.get("crop"), args.get("zoom"))
+        extra.update(crop=crop, zoom=zoom)
+    if args.get("enhance") is not None:
+        extra["enhance"] = parse_enhance(args.get("enhance"))
+    return extra
 _MAX_LSP_CONTENT_LENGTH = 64 * 1024 * 1024  # 64 MiB
 _LSP_HEADER_LINE_RE = re.compile(rb"^[A-Za-z][A-Za-z0-9-]*\s*:")
 
@@ -195,6 +199,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "type": "number", "minimum": 1, "maximum": 5,
                     "description": "Upscale factor for the cropped image; defaults to auto (up to 3x) when crop is set.",
                 },
+                "enhance": {
+                    "type": "string",
+                    "description": "Optional image enhancement for crop/montage/zoom: contrast, gray, edges, sharp, invert (or '+'-joined, e.g. 'sharp' for blurry tiles).",
+                },
                 "montage": {
                     "anyOf": [
                         {"type": "string"},
@@ -215,11 +223,13 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                           "description": "Coordinate space of boxes: viewport CSS px, or pixel coordinates of the previous observation image."},
                                 "cols": {"type": "integer", "minimum": 1, "maximum": 8},
                                 "cell": {"type": "integer", "minimum": 120, "maximum": 480, "default": 280},
+                                "tighten": {"type": "boolean", "default": True,
+                                            "description": "boxes mode: shrink each box to its foreground content for tighter, centred cells (false keeps the exact box)."},
                                 "grid": {"type": "string"},
                             },
                         },
                     ],
-                    "description": "Return one enlarged labeled tile montage instead of the plain screenshot: 'auto' detects tiles (region: crop, else largest canvas, else viewport), 'ROWSxCOLS' like '4x4', or {'boxes': [[x,y,w,h], ...]} to enlarge chosen regions (space=viewport_css|image_px; use image_px with coordinates read off the previous crop/zoom image). Implies mode som; click using viewport_css centers listed in [MONTAGE].",
+                    "description": "Return one enlarged labeled tile montage instead of the plain screenshot: 'auto' detects tiles (region: crop, else largest canvas, else viewport), 'ROWSxCOLS' like '4x4', or {'boxes': [[x,y,w,h], ...]} to enlarge chosen regions (space=viewport_css|image_px; boxes are tightened to foreground by default; use image_px with coordinates read off the previous crop/zoom image). Implies mode som; click using viewport_css centers listed in [MONTAGE].",
                 },
             },
             "required": ["env_id"],
@@ -449,6 +459,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "type": "number", "minimum": 1, "maximum": 5,
                     "description": "Upscale factor for the cropped post-action image; auto (up to 3x) when crop is set.",
                 },
+                "enhance": {
+                    "type": "string",
+                    "description": "Optional image enhancement for crop/montage/zoom: contrast, gray, edges, sharp, invert (or '+'-joined, e.g. 'sharp' for blurry tiles).",
+                },
                 "montage": {
                     "anyOf": [
                         {"type": "string"},
@@ -467,6 +481,8 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                                 "space": {"type": "string", "enum": ["viewport_css", "image_px"], "default": "viewport_css"},
                                 "cols": {"type": "integer", "minimum": 1, "maximum": 8},
                                 "cell": {"type": "integer", "minimum": 120, "maximum": 480, "default": 280},
+                                "tighten": {"type": "boolean", "default": True,
+                                            "description": "boxes mode: shrink each box to its foreground content for tighter, centred cells (false keeps the exact box)."},
                                 "grid": {"type": "string"},
                             },
                         },

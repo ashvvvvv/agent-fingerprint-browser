@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import math
 import re
 from typing import Any, Awaitable, Callable
 
+from PIL import Image
+
 from . import cdp_session
 from . import constants as const
+from . import input_dispatch as inp
+from . import som_renderer as som
 
 
 SNAPSHOT_OPTIONS = {
@@ -23,16 +29,26 @@ async def capture_read_bundle(
     *,
     want_image: bool,
     load_profile_meta: Callable[[], Awaitable[dict[str, Any] | None]] | None = None,
+    timeout_scale: float = 1.0,
 ) -> list[Any]:
-    """Collect fresh read-only CDP data and optional HTTP metadata together."""
+    """Collect fresh read-only CDP data and optional HTTP metadata together.
+
+    `timeout_scale` < 1 shortens per-read timeouts for a fast first attempt so a
+    stalled read fails quickly and the retry can run with full timeouts.
+    """
+    scale = max(0.25, float(timeout_scale))
+
+    def _t(base: float) -> float:
+        return max(2.5, base * scale)
+
     coros: list[Any] = [
-        cdp.send("Page.getLayoutMetrics", session_id=sid, timeout=10.0),
-        cdp.send("Accessibility.getFullAXTree", session_id=sid, timeout=12.0),
+        cdp.send("Page.getLayoutMetrics", session_id=sid, timeout=_t(10.0)),
+        cdp.send("Accessibility.getFullAXTree", session_id=sid, timeout=_t(12.0)),
         cdp.send(
             "DOMSnapshot.captureSnapshot",
             SNAPSHOT_OPTIONS,
             session_id=sid,
-            timeout=12.0,
+            timeout=_t(12.0),
         ),
         cdp.refresh_tab_list(),
     ]
@@ -42,13 +58,75 @@ async def capture_read_bundle(
                 "Page.captureScreenshot",
                 {"format": "png", "captureBeyondViewport": False},
                 session_id=sid,
-                timeout=15.0,
+                timeout=_t(15.0),
             )
         )
 
     if load_profile_meta is not None:
         coros.append(load_profile_meta())
     return await gather_reads(*coros)
+
+
+async def refresh_blank_canvas(
+    cdp: cdp_session.NativeCDPSession,
+    sid: str,
+    raw_png: bytes,
+    raw_w: int,
+    raw_h: int,
+    crop_css: tuple[float, float, float, float],
+    *,
+    css_w: int,
+    css_h: int,
+    dpr: float,
+    attempts: int = 2,
+    delay: float = 0.6,
+) -> tuple[bytes, int, int, str]:
+    """Re-capture the screenshot briefly when a canvas crop is blank or a gray skeleton."""
+    if not som.canvas_crop_unready(raw_png, crop_css, css_w, css_h, dpr):
+        return raw_png, raw_w, raw_h, ""
+    for i in range(max(1, int(attempts))):
+        await asyncio.sleep(delay)
+        try:
+            shot = await cdp.send(
+                "Page.captureScreenshot",
+                {"format": "png", "captureBeyondViewport": False},
+                session_id=sid,
+                timeout=8.0,
+            )
+            data = shot.get("data") if isinstance(shot, dict) else None
+            if not data:
+                continue
+            png = base64.b64decode(data)
+            with Image.open(io.BytesIO(png)) as im:
+                w, h = im.size
+            if not som.canvas_crop_unready(png, crop_css, css_w, css_h, dpr):
+                return png, w, h, f"recovered_after_{round((i + 1) * delay, 1):g}s"
+            raw_png, raw_w, raw_h = png, w, h
+        except Exception:
+            continue
+    return raw_png, raw_w, raw_h, f"still_blank_after_{round(attempts * delay, 1):g}s"
+
+
+def format_ref_line(r: const.InteractiveRef, prefix: str = "") -> str:
+    x, y, w, h = r.bbox_css
+    lbl = f' "{r.name}"' if r.name else ""
+    val = f' val="{r.value}"' if r.value else ""
+    st = f" [{','.join(r.states)}]" if r.states else ""
+    return f"{prefix}@e{r.index} [{r.role}]{lbl}{val}{st} ({int(round(x))},{int(round(y))} {int(round(w))}x{int(round(h))})"
+
+
+_REF_ACTION_KINDS = ("drag_slider", "drag_to", "set_checked", "move_select", "activate_button", "scroll_panel", "menu_key")
+
+
+def step_depends_on_page_coords_or_refs(step: dict[str, Any]) -> bool:
+    kind = str(step.get("type") or step.get("action") or "").strip().lower()
+    if kind in inp.MOUSE_CLICKS or kind in ("hover", "type", "fill", "scroll", *_REF_ACTION_KINDS):
+        return True
+    return any(k in step for k in ("ref", "mark", "x", "y"))
+
+
+def url_without_hash(u: str) -> str:
+    return (u or "").split("#", 1)[0]
 
 
 async def gather_reads(*coros: Awaitable[Any]) -> list[Any]:

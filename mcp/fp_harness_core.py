@@ -97,6 +97,7 @@ _load_som_font = _som._load_som_font
 _rect_overlap_ratio = _som._rect_overlap_ratio
 render_out_of_band_som_png = _som.render_out_of_band_som_png
 parse_crop_zoom = _som.parse_crop_zoom
+parse_enhance = _som.parse_enhance
 
 # Main orchestrator
 HarnessLeaseMixin = _lease.HarnessLeaseMixin

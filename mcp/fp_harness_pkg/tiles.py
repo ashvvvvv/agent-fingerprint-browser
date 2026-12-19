@@ -12,6 +12,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from . import constants as const
 from . import input_dispatch as inp
+from . import som_renderer as som
 
 
 def _font(size: int = 14):
@@ -74,7 +75,11 @@ def parse_montage_spec(spec: Any) -> dict[str, Any] | None:
                 raise const.HarnessError("montage.cols must be 1..8.", "BAD_REQUEST", 400)
             if not 120 <= cell <= 480:
                 raise const.HarnessError("montage.cell must be 120..480.", "BAD_REQUEST", 400)
-            return {"mode": "boxes", "boxes": boxes, "space": space, "rows": 0, "cols": cols, "cell": cell}
+            tighten = spec.get("tighten")
+            if tighten is not None and not isinstance(tighten, bool):
+                raise const.HarnessError("montage.tighten must be a boolean.", "BAD_REQUEST", 400)
+            return {"mode": "boxes", "boxes": boxes, "space": space, "rows": 0, "cols": cols, "cell": cell,
+                    "tighten": True if tighten is None else tighten}
         grid = spec.get("grid")
         if grid is None and spec.get("auto"):
             return {"mode": "auto", "rows": 0, "cols": 0}
@@ -186,7 +191,7 @@ def grid_tiles(region: tuple[int, int, int, int], rows: int, cols: int) -> list[
 
 def build_montage_image(im: Image.Image, tiles: list[tuple[int, int, int, int]], *,
                         map_rect: tuple[float, float, float, float], cell: int = 220, cols: int = 4,
-                        font_size: int = 14) -> tuple[Image.Image, list[dict[str, Any]]]:
+                        font_size: int = 14, enhance: str | None = None) -> tuple[Image.Image, list[dict[str, Any]]]:
     """Compose enlarged labeled tiles into one PNG; returns (image, tile info with CSS centers)."""
     img_w, img_h = im.size
     mx, my, mw, mh = map_rect
@@ -207,6 +212,8 @@ def build_montage_image(im: Image.Image, tiles: list[tuple[int, int, int, int]],
             scale = min(cell / float(tw), cell / float(th))
             resample = Image.Resampling.LANCZOS if hasattr(Image, "Resampling") else Image.LANCZOS
             tile = tile.resize((max(1, int(tw * scale)), max(1, int(th * scale))), resample=resample)
+            if enhance:
+                tile = som.apply_enhance(tile, enhance)
             canvas.paste(tile, (ox + (cell - tile.size[0]) // 2, oy + (cell - tile.size[1]) // 2))
         cx_img, cy_img = (x1 + x2) / 2.0, (y1 + y2) / 2.0
         css_x = mx + (cx_img / float(img_w)) * mw
@@ -217,6 +224,55 @@ def build_montage_image(im: Image.Image, tiles: list[tuple[int, int, int, int]],
         info.append({"index": i + 1, "css_cx": round(css_x, 1), "css_cy": round(css_y, 1),
                      "x": x1, "y": y1, "w": x2 - x1, "h": y2 - y1})
     return canvas, info
+
+
+def _tighten_box(im: Image.Image, box: tuple[int, int, int, int], *, margin: float = 0.07,
+                 max_side: int = 180) -> tuple[int, int, int, int] | None:
+    """Shrink a requested box to its foreground content (tighter, centred montage cells)."""
+    x1, y1, x2, y2 = box
+    bw, bh = x2 - x1, y2 - y1
+    if bw < 8 or bh < 8:
+        return None
+    scale = min(1.0, max_side / float(max(bw, bh)))
+    crop = im.crop(box).convert("RGB")
+    small = crop if scale >= 1.0 else crop.resize(
+        (max(4, int(round(bw * scale))), max(4, int(round(bh * scale)))), Image.BILINEAR,
+    )
+    w, h = small.size
+    raw = small.tobytes()
+    px = [(raw[i], raw[i + 1], raw[i + 2]) for i in range(0, len(raw), 3)]
+    border: list[tuple[int, int, int]] = []
+    for x in range(0, w, max(1, w // 20)):
+        border.append(px[x])
+        border.append(px[(h - 1) * w + x])
+    for y in range(0, h, max(1, h // 20)):
+        border.append(px[y * w])
+        border.append(px[y * w + w - 1])
+    bg = tuple(sorted(c[i] for c in border)[len(border) // 2] for i in range(3))
+    data = bytes(255 if max(abs(r - bg[0]), abs(g - bg[1]), abs(b - bg[2])) > 36 else 0 for r, g, b in px)
+    mask = Image.frombytes("L", (w, h), data)
+    comps = _components(mask, min_area=w * h * 0.02, max_area=w * h * 0.98)
+    if not comps:
+        return None
+    ranked = sorted(comps, key=lambda c: (c[2] - c[0]) * (c[3] - c[1]), reverse=True)
+    big = (ranked[0][2] - ranked[0][0]) * (ranked[0][3] - ranked[0][1])
+    ux1, uy1, ux2, uy2 = w, h, 0, 0
+    for c in ranked:
+        if (c[2] - c[0]) * (c[3] - c[1]) < big * 0.15:
+            continue
+        ux1, uy1 = min(ux1, c[0]), min(uy1, c[1])
+        ux2, uy2 = max(ux2, c[2]), max(uy2, c[3])
+    if ux2 - ux1 < 4 or uy2 - uy1 < 4 or (ux2 - ux1) * (uy2 - uy1) >= w * h * 0.88:
+        return None
+    inv = 1.0 / scale
+    nx1, ny1 = x1 + int(ux1 * inv), y1 + int(uy1 * inv)
+    nx2, ny2 = x1 + int(math.ceil(ux2 * inv)), y1 + int(math.ceil(uy2 * inv))
+    mx, my = int(round((nx2 - nx1) * margin)), int(round((ny2 - ny1) * margin))
+    tx1, ty1 = max(x1, nx1 - mx), max(y1, ny1 - my)
+    tx2, ty2 = min(x2, nx2 + mx), min(y2, ny2 + my)
+    if tx2 - tx1 < 6 or ty2 - ty1 < 6 or (tx2 - tx1) * (ty2 - ty1) >= bw * bh * 0.92:
+        return None
+    return (tx1, ty1, tx2, ty2)
 
 
 def _foreground_hit(im: Image.Image, box: tuple[int, int, int, int]) -> tuple[float, float] | None:
@@ -314,6 +370,7 @@ def render_montage_for_session(
     *,
     crop: tuple[float, float, float, float] | None = None,
     spec: Any = "auto",
+    enhance: str | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
     """Crop/montage the observation screenshot; updates cdp image geometry and montage flag."""
     parsed = parse_montage_spec(spec) or {"mode": "auto", "rows": 0, "cols": 0}
@@ -330,9 +387,11 @@ def render_montage_for_session(
             prev_shot_w=float(getattr(cdp, "shot_css_w", shot_w) or shot_w),
             prev_shot_h=float(getattr(cdp, "shot_css_h", shot_h) or shot_h),
         )
+        if parsed.get("tighten", True):
+            tiles = [_tighten_box(im, t) or t for t in tiles]
         montage, tiles_info = build_montage_image(
             im, tiles, map_rect=(0.0, 0.0, float(shot_w), float(shot_h)),
-            cols=parsed["cols"], cell=parsed["cell"],
+            cols=parsed["cols"], cell=parsed["cell"], enhance=enhance,
         )
         buf = io.BytesIO()
         montage.save(buf, format="PNG", optimize=True)
@@ -357,6 +416,7 @@ def render_montage_for_session(
         cdp.sent_img_w, cdp.sent_img_h = int(info["image_size"][0]), int(info["image_size"][1])
         cdp.img_crop_css, cdp.img_zoom = None, 1.0
         cdp.img_is_montage = True
+        cdp.img_enhance = enhance
         return data, info
     region_css: tuple[float, float, float, float]
     if crop is not None:
@@ -388,7 +448,7 @@ def render_montage_for_session(
     }
     if tiles:
         montage, tiles_info = build_montage_image(im, tiles, map_rect=(0.0, 0.0, float(shot_w), float(shot_h)),
-                                                  cols=cols)
+                                                  cols=cols, enhance=enhance)
         buf = io.BytesIO()
         montage.save(buf, format="PNG", optimize=True)
         data = buf.getvalue()
@@ -401,6 +461,7 @@ def render_montage_for_session(
     cdp.sent_img_w, cdp.sent_img_h = int(info["image_size"][0]), int(info["image_size"][1])
     cdp.img_crop_css, cdp.img_zoom = None, 1.0
     cdp.img_is_montage = bool(tiles)
+    cdp.img_enhance = enhance
     return data, info
 
 

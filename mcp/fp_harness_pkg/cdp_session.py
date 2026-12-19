@@ -97,6 +97,7 @@ class NativeCDPSession:
         self.img_crop_css: tuple[float, float, float, float] | None = None
         self.img_zoom: float = 1.0
         self.img_is_montage: bool = False
+        self.img_enhance: str | None = None
         # Lead only for overlapping read-only pointer probes. Never used without fresh metrics.
         self.pointer_viewport_hint: tuple[tuple[str, str, str, str], tuple[float, float]] | None = None
         self.last_mouse_xy: tuple[int | float, int | float] = (640, 430)
@@ -119,7 +120,7 @@ class NativeCDPSession:
         self.nav_load_pending = False
         self.inflight_requests.clear()
         self.open_dialogs.clear()
-        self.img_crop_css, self.img_zoom, self.img_is_montage = None, 1.0, False
+        self.img_crop_css, self.img_zoom, self.img_is_montage, self.img_enhance = None, 1.0, False, None
         self.invalidate_page_refs()
 
     @property
@@ -698,7 +699,7 @@ class NativeCDPSession:
         self.invalidate_page_refs()
         self.shot_css_w = float(self.css_w)
         self.shot_css_h = float(self.css_h)
-        self.img_crop_css, self.img_zoom, self.img_is_montage = None, 1.0, False
+        self.img_crop_css, self.img_zoom, self.img_is_montage, self.img_enhance = None, 1.0, False, None
 
         # Detach previous session ONLY after updating active_session_id and only when prev_sid != sid
         if prev_sid and prev_sid != sid:
@@ -740,9 +741,9 @@ class NativeCDPSession:
         except Exception:
             pass
 
-    async def refresh_tab_list(self) -> tuple[list[dict[str, Any]], int]:
+    async def refresh_tab_list(self, *, timeout: float = 5.0) -> tuple[list[dict[str, Any]], int]:
         """Never report stale tab metadata as a successful read after a transport error."""
-        res = await self.send("Target.getTargets", timeout=5.0)
+        res = await self.send("Target.getTargets", timeout=timeout)
         infos = res.get("targetInfos") if isinstance(res.get("targetInfos"), list) else []
         fresh_pages: dict[str, dict[str, Any]] = {}
         ordered: list[dict[str, Any]] = []
