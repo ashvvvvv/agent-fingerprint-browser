@@ -371,7 +371,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     capture_options["montage"] = montage
                 if enhance is not None:
                     capture_options["enhance"] = enhance
-                capture_options["timeout_scale"] = 0.6 if attempt == 0 else 1.0
+                capture_options["timeout_scale"] = 0.5 if attempt == 0 else 1.0
                 binding = (getattr(cdp, "active_session_id", None), getattr(cdp, "active_target_id", None))
                 try:
                     text, img_bytes, meta = await self._capture_once_on_session(

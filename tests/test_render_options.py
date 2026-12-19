@@ -263,13 +263,13 @@ def test_fast_first_attempt_scales_read_timeouts(monkeypatch):
     lease = constants.LeaseRecord("env-01", "exclusive", "lease", "tester", 90, "", "", 0)
     core = harness.BrowserHarnessCore()
     asyncio.run(core._capture_once_on_session(
-        page, lease=lease, env_meta=None, mode="som", full_ax=False, max_elements=10, timeout_scale=0.6,
+        page, lease=lease, env_meta=None, mode="som", full_ax=False, max_elements=10, timeout_scale=0.5,
     ))
     sent = {c.args[0]: c.kwargs.get("timeout") for c in page.send.await_args_list}
-    assert sent["Page.getLayoutMetrics"] == pytest.approx(6.0)
-    assert sent["Accessibility.getFullAXTree"] == pytest.approx(7.2)
-    assert sent["DOMSnapshot.captureSnapshot"] == pytest.approx(7.2)
-    assert sent["Page.captureScreenshot"] == pytest.approx(9.0)
+    assert sent["Page.getLayoutMetrics"] == pytest.approx(5.0)
+    assert sent["Accessibility.getFullAXTree"] == pytest.approx(6.0)
+    assert sent["DOMSnapshot.captureSnapshot"] == pytest.approx(6.0)
+    assert sent["Page.captureScreenshot"] == pytest.approx(7.5)
     page.send.reset_mock()
     asyncio.run(core._capture_once_on_session(
         page, lease=lease, env_meta=None, mode="som", full_ax=False, max_elements=10,
