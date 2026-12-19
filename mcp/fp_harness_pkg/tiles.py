@@ -12,7 +12,11 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from . import constants as const
 from . import input_dispatch as inp
+from . import puzzle_cv as pcv
 from . import som_renderer as som
+
+PUZZLE_KINDS = ("piles",)
+PUZZLE_DEFAULT_COLS = {"piles": 4}
 
 
 def _font(size: int = 14):
@@ -80,6 +84,25 @@ def parse_montage_spec(spec: Any) -> dict[str, Any] | None:
                 raise const.HarnessError("montage.tighten must be a boolean.", "BAD_REQUEST", 400)
             return {"mode": "boxes", "boxes": boxes, "space": space, "rows": 0, "cols": cols, "cell": cell,
                     "tighten": True if tighten is None else tighten}
+        detect = spec.get("detect")
+        if detect is not None:
+            kind = str(detect).strip().lower()
+            if kind not in PUZZLE_KINDS:
+                raise const.HarnessError("montage.detect must be 'piles'.", "BAD_REQUEST", 400)
+            try:
+                cols = int(spec["cols"]) if spec.get("cols") is not None else PUZZLE_DEFAULT_COLS[kind]
+                cell = int(spec["cell"]) if spec.get("cell") is not None else 360
+            except (TypeError, ValueError):
+                raise const.HarnessError("montage.cols/cell must be integers.", "BAD_REQUEST", 400) from None
+            if not 1 <= cols <= 8:
+                raise const.HarnessError("montage.cols must be 1..8.", "BAD_REQUEST", 400)
+            if not 120 <= cell <= 480:
+                raise const.HarnessError("montage.cell must be 120..480.", "BAD_REQUEST", 400)
+            tighten = spec.get("tighten")
+            if tighten is not None and not isinstance(tighten, bool):
+                raise const.HarnessError("montage.tighten must be a boolean.", "BAD_REQUEST", 400)
+            return {"mode": "detect", "detect": kind, "rows": 0, "cols": cols, "cell": cell,
+                    "tighten": False if tighten is None else tighten}
         grid = spec.get("grid")
         if grid is None and spec.get("auto"):
             return {"mode": "auto", "rows": 0, "cols": 0}
@@ -378,6 +401,67 @@ def render_montage_for_session(
     im = Image.open(io.BytesIO(raw_png)).convert("RGB")
     sx = raw_w / float(shot_w)
     sy = raw_h / float(shot_h)
+    if parsed["mode"] == "detect":
+        kind = parsed["detect"]
+        if crop is not None:
+            region_css = crop
+        elif canvases:
+            cv = max(canvases, key=lambda c: float(c.get("w") or 0) * float(c.get("h") or 0))
+            pad = 6.0
+            region_css = (max(0.0, float(cv["x"]) - pad), max(0.0, float(cv["y"]) - pad),
+                          min(float(shot_w), float(cv["x"]) + float(cv["w"]) + pad) - max(0.0, float(cv["x"]) - pad),
+                          min(float(shot_h), float(cv["y"]) + float(cv["h"]) + pad) - max(0.0, float(cv["y"]) - pad))
+        else:
+            region_css = (0.0, 0.0, float(shot_w), float(shot_h))
+        rx = max(0, min(raw_w - 1, int(round(region_css[0] * sx))))
+        ry = max(0, min(raw_h - 1, int(round(region_css[1] * sy))))
+        rw = max(1, min(raw_w - rx, int(round(region_css[2] * sx))))
+        rh = max(1, min(raw_h - ry, int(round(region_css[3] * sy))))
+        rel_boxes, notes = pcv.detect_puzzle(im.crop((rx, ry, rx + rw, ry + rh)), kind)
+        tiles = []
+        for bx, by, bw, bh in rel_boxes:
+            x1, y1 = max(0, rx + int(bx)), max(0, ry + int(by))
+            x2, y2 = min(raw_w, rx + int(bx) + int(bw)), min(raw_h, ry + int(by) + int(bh))
+            if x2 - x1 >= 4 and y2 - y1 >= 4:
+                tiles.append((x1, y1, x2, y2))
+        if parsed.get("tighten"):
+            tiles = [_tighten_box(im, t) or t for t in tiles]
+        info: dict[str, Any] = {
+            "mode": "detect", "detect": kind, "rows": 0, "cols": parsed["cols"],
+            "region_css": [round(rx / sx, 1), round(ry / sy, 1), round(rw / sx, 1), round(rh / sy, 1)],
+            "tiles": [], "image_size": [0, 0], "notes": notes,
+        }
+        if tiles:
+            montage, tiles_info = build_montage_image(
+                im, tiles, map_rect=(0.0, 0.0, float(shot_w), float(shot_h)),
+                cols=parsed["cols"], cell=parsed["cell"], enhance=enhance,
+            )
+            buf = io.BytesIO()
+            montage.save(buf, format="PNG", optimize=True)
+            data = buf.getvalue()
+            for tile, raw_box in zip(tiles_info, tiles):
+                hit = _foreground_hit(im, raw_box)
+                if hit is not None:
+                    bx = tile["x"] / sx
+                    by = tile["y"] / sy
+                    bw = tile["w"] / sx
+                    bh = tile["h"] / sy
+                    tile["hit_cx"] = round(bx + hit[0] * bw, 1)
+                    tile["hit_cy"] = round(by + hit[1] * bh, 1)
+                else:
+                    tile["hit_cx"] = None
+                    tile["hit_cy"] = None
+            info["tiles"] = tiles_info
+            info["image_size"] = [montage.size[0], montage.size[1]]
+        else:
+            data = raw_png
+            info["image_size"] = [raw_w, raw_h]
+        cdp.shot_css_w, cdp.shot_css_h = shot_w, shot_h
+        cdp.sent_img_w, cdp.sent_img_h = int(info["image_size"][0]), int(info["image_size"][1])
+        cdp.img_crop_css, cdp.img_zoom = None, 1.0
+        cdp.img_is_montage = bool(tiles)
+        cdp.img_enhance = enhance
+        return data, info
     if parsed["mode"] == "boxes":
         tiles = _resolve_box_tiles(
             parsed["boxes"], parsed["space"], raw_w=raw_w, raw_h=raw_h, shot_w=shot_w, shot_h=shot_h,
@@ -473,6 +557,8 @@ def montage_hud(info: dict[str, Any], *, max_listed: int = 16) -> str:
         label = f"{info.get('rows')}x{info.get('cols')}"
     elif info.get("mode") == "boxes":
         label = "boxes"
+    elif info.get("mode") == "detect":
+        label = f"detect:{info.get('detect')}"
     else:
         label = "auto"
     def _pt(t: dict[str, Any]) -> str:
@@ -482,5 +568,7 @@ def montage_hud(info: dict[str, Any], *, max_listed: int = 16) -> str:
         return f"#{t['index']} ({t['css_cx']:.0f},{t['css_cy']:.0f})"
     parts = [_pt(t) for t in tiles[:max_listed]]
     more = f" +{len(tiles) - max_listed} more" if len(tiles) > max_listed else ""
-    return (f"[MONTAGE: {label} tiles={len(tiles)}{more} | click centers in viewport_css: "
+    notes = " | ".join(info.get("notes") or [])
+    note_str = f" | {notes}" if notes else ""
+    return (f"[MONTAGE: {label} tiles={len(tiles)}{more}{note_str} | click centers in viewport_css: "
             + " ".join(parts) + "]")
