@@ -850,11 +850,13 @@ class ClusterTestEnv:
         self._patches.clear()
         # Windows Edge/Chromium crashpad handlers may keep profile files (for example
         # CrashpadMetrics-active.pma) locked for a short moment after the browser process exits.
+        # On POSIX a still-exiting browser child can recreate files while the tree is removed,
+        # surfacing as ENOTEMPTY (OSError), so retry on any OSError rather than PermissionError only.
         for attempt in range(100):
             try:
                 self.tmp_obj.cleanup()
                 break
-            except PermissionError:
+            except OSError:
                 if attempt == 99:
                     # A lingering crashpad handler can outlast the retry window;
                     # leave the temp directory behind rather than failing the test.

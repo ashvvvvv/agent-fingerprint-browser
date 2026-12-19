@@ -3,6 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
+import signal
 import sys
 from unittest import mock
 
@@ -39,17 +40,37 @@ async def real_chromium_gateway():
                                 "--headless", "--no-first-run", "--no-default-browser-check",
                                 *sandbox, "--disable-background-networking", "--no-proxy-server",
                                 "--window-size=1280,860", "about:blank",
-                                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-            procs.append(p)
+                                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                                **({"start_new_session": True} if os.name == "posix" else {}))
+            pgid = None
+            if os.name == "posix":
+                try:
+                    pgid = os.getpgid(p.pid)
+                except OSError:
+                    pgid = None
+            procs.append((p, pgid))
             return p
         try:
             with mock.patch("asyncio.create_subprocess_exec", side_effect=launch):
                 yield env, real_exec
         finally:
-            for proc in procs:
+            for proc, pgid in procs:
                 if proc.returncode is None:
                     proc.terminate()
-                    await proc.wait()
+                    try:
+                        await asyncio.wait_for(proc.wait(), 5)
+                    except asyncio.TimeoutError:
+                        proc.kill()
+                        await proc.wait()
+                # Chrome child processes can outlive the main process briefly and
+                # recreate profile files while the temp tree is removed.
+                if pgid is not None:
+                    try:
+                        os.killpg(pgid, signal.SIGKILL)
+                    except OSError:
+                        pass
+            if procs:
+                await asyncio.sleep(0.2)
 
 
 @requires_chromium
