@@ -79,6 +79,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         zoom: float | None = None,
         montage: Any = None,
         enhance: str | None = None,
+        grid: float | None = None,
         timeout_scale: float = 1.0,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         """Overlap independent observation reads; build the view after all finish."""
@@ -213,14 +214,14 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
             else:
                 img_bytes = som.render_observation_for_session(
                     cdp, raw_png, raw_png_w, raw_png_h, refs, annotate=(mode == "som"),
-                    crop=resolved_crop, zoom=zoom, enhance=enhance,
+                    crop=resolved_crop, zoom=zoom, enhance=enhance, grid=grid,
                 )
         else:
             if not (0.0 <= (cdp.shot_css_w - float(cdp.css_w)) <= 28.0):
                 cdp.shot_css_w = float(cdp.css_w)
             if not (0.0 <= (cdp.shot_css_h - float(cdp.css_h)) <= 28.0):
                 cdp.shot_css_h = float(cdp.css_h)
-            cdp.img_crop_css, cdp.img_zoom, cdp.img_is_montage, cdp.img_enhance = None, 1.0, False, None
+            cdp.img_crop_css, cdp.img_zoom, cdp.img_is_montage, cdp.img_enhance, cdp.img_grid = None, 1.0, False, None, None
 
         env_name = str((env_meta or {}).get("name") or lease.env_id)
         ttl_rem = max(0, int(round(lease.expires_mono - time.monotonic())))
@@ -327,12 +328,13 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         zoom: float | None = None,
         montage: Any = None,
         enhance: str | None = None,
+        grid: float | None = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         """Observe under the workspace lock, retrying reads only, within a single budget."""
         eff_mode = str(mode or "compact").strip().lower()
         if eff_mode not in ("compact", "som", "raw", "raw_image", "receipt", "scroll_receipt"):
             eff_mode = "compact"
-        if (montage is not None or crop is not None or zoom is not None or enhance is not None) and eff_mode not in (
+        if (montage is not None or crop is not None or zoom is not None or enhance is not None or grid is not None) and eff_mode not in (
             "som", "raw", "raw_image"
         ):
             eff_mode = "som"
@@ -371,6 +373,8 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     capture_options["montage"] = montage
                 if enhance is not None:
                     capture_options["enhance"] = enhance
+                if grid is not None:
+                    capture_options["grid"] = grid
                 capture_options["timeout_scale"] = 0.5 if attempt == 0 else 1.0
                 binding = (getattr(cdp, "active_session_id", None), getattr(cdp, "active_target_id", None))
                 try:
@@ -461,19 +465,13 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         zoom: float | None = None,
         montage: Any = None,
         enhance: str | None = None,
+        grid: float | None = None,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         clean_eid = cfg._validate_env_id(env_id, allow_auto=False)
         async with self._op_lock_for(clean_eid):
             return await self._observe_unlocked(
-                clean_eid,
-                mode=mode,
-                full_ax=full_ax,
-                max_elements=max_elements,
-                max_retries=max_retries,
-                crop=crop,
-                zoom=zoom,
-                montage=montage,
-                enhance=enhance,
+                clean_eid, mode=mode, full_ax=full_ax, max_elements=max_elements, max_retries=max_retries,
+                crop=crop, zoom=zoom, montage=montage, enhance=enhance, grid=grid,
             )
 
     async def verify_readonly(
@@ -559,6 +557,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
         zoom: float | None = None,
         montage: Any = None,
         enhance: str | None = None,
+        grid: float | None = None,
         post_wait_ms: int = 0,
     ) -> tuple[str, bytes | None, dict[str, Any]]:
         clean_eid = cfg._validate_env_id(env_id, allow_auto=False)
@@ -956,7 +955,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
 
                 if post_wait_ms:
                     await asyncio.sleep(max(0, min(5000, int(post_wait_ms))) / 1000.0)
-                if obs_mode == "receipt" and (montage is not None or crop is not None or zoom is not None or enhance is not None):
+                if obs_mode == "receipt" and (montage is not None or crop is not None or zoom is not None or enhance is not None or grid is not None):
                     obs_mode = "som"
                 observation_start = clock() if include_timing else 0
                 obs_text, obs_img, obs_meta = "", None, {}
@@ -968,7 +967,7 @@ class BrowserHarnessCore(lease_mixin.HarnessLeaseMixin):
                     try:
                         obs_text, obs_img, obs_meta = await self._observe_unlocked(
                             clean_eid, mode=obs_mode, max_retries=max_retries, action_session=(cdp, action_lease),
-                            full_ax=full_ax, crop=crop, zoom=zoom, montage=montage, enhance=enhance,
+                            full_ax=full_ax, crop=crop, zoom=zoom, montage=montage, enhance=enhance, grid=grid,
                         )
                     except const.HarnessError as exc:
                         if exc.error_code not in ("TRANSIENT_EXHAUSTED", "OBSERVATION_PAGE_CHANGED"):

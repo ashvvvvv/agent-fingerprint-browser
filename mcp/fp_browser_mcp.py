@@ -38,6 +38,7 @@ from fp_harness_core import (  # noqa: E402
     normalize_tags,
     parse_crop_zoom,
     parse_enhance,
+    parse_grid,
     redact_secrets,
     sanitize_public_dict,
 )
@@ -56,6 +57,8 @@ def _crop_zoom_kwargs(args: dict[str, Any]) -> dict[str, Any]:
         extra.update(crop=crop, zoom=zoom)
     if args.get("enhance") is not None:
         extra["enhance"] = parse_enhance(args.get("enhance"))
+    if args.get("grid") is not None:
+        extra["grid"] = parse_grid(args.get("grid"))
     return extra
 _MAX_LSP_CONTENT_LENGTH = 64 * 1024 * 1024  # 64 MiB
 _LSP_HEADER_LINE_RE = re.compile(rb"^[A-Za-z][A-Za-z0-9-]*\s*:")
@@ -199,6 +202,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "zoom": {
                     "type": "number", "minimum": 1, "maximum": 5,
                     "description": "Upscale factor for the cropped image; defaults to auto (up to 3x) when crop is set.",
+                },
+                "grid": {
+                    "anyOf": [{"type": "boolean"}, {"type": "number", "minimum": 10, "maximum": 200}],
+                    "description": "Optional viewport-CSS coordinate grid drawn over the crop/zoom image (true = 25 CSS px step, or a step in CSS px 10-200): lines and edge labels show viewport CSS x/y so click/drag coordinates can be read straight off one image.",
                 },
                 "enhance": {
                     "type": "string",
@@ -461,6 +468,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "zoom": {
                     "type": "number", "minimum": 1, "maximum": 5,
                     "description": "Upscale factor for the cropped post-action image; auto (up to 3x) when crop is set.",
+                },
+                "grid": {
+                    "anyOf": [{"type": "boolean"}, {"type": "number", "minimum": 10, "maximum": 200}],
+                    "description": "Optional viewport-CSS coordinate grid drawn over the crop/zoom image (true = 25 CSS px step, or a step in CSS px 10-200): lines and edge labels show viewport CSS x/y so click/drag coordinates can be read straight off one image.",
                 },
                 "enhance": {
                     "type": "string",

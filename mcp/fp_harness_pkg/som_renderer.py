@@ -10,7 +10,10 @@ from typing import Any
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from . import constants as const
+from . import grid_overlay
 from . import input_dispatch as inp
+
+parse_grid = grid_overlay.parse_grid
 
 
 def _load_som_font(size: int = 11) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -223,6 +226,7 @@ def render_out_of_band_som_png(
     crop: tuple[float, float, float, float] | None = None,
     zoom: float | None = None,
     enhance: str | None = None,
+    grid: float | None = None,
 ) -> tuple[bytes, int, int]:
     """Composite Set-of-Marks `[N]` strictly on local decoded PNG pixels (ZERO DOM injection!).
 
@@ -327,6 +331,14 @@ def render_out_of_band_som_png(
             )
     if enhance:
         out_img = apply_enhance(out_img, enhance)
+    if grid:
+        shot_w, shot_h = inp.compute_shot_css_size(raw_w, raw_h, css_w or raw_w, css_h or raw_h, dpr)
+        if crop is not None and css_w > 0 and css_h > 0:
+            gbox, geff = _raw_crop_box(crop, raw_w, raw_h, shot_w, shot_h)
+            origin, pps = (geff[0], geff[1]), (raw_w / float(max(1.0, shot_w))) * _effective_zoom(gbox, zoom)
+        else:
+            origin, pps = (0.0, 0.0), raw_w / float(max(1.0, shot_w))
+        out_img = grid_overlay.draw_css_grid(out_img, origin_css=origin, px_per_css=pps, step=grid)
     sent_w, sent_h = out_img.size
     if max_dim and max(sent_w, sent_h) > max_dim:
         ratio = max_dim / float(max(sent_w, sent_h))
@@ -351,17 +363,19 @@ def render_observation_for_session(
     crop: tuple[float, float, float, float] | None = None,
     zoom: float | None = None,
     enhance: str | None = None,
+    grid: float | None = None,
 ) -> bytes:
     """Render the observation image, update session geometry, and remember any crop mapping."""
     shot_w, shot_h = inp.compute_shot_css_size(raw_w, raw_h, cdp.css_w, cdp.css_h, cdp.dpr)
     img, sent_w, sent_h = render_out_of_band_som_png(
         raw_png, refs, css_w=cdp.css_w, css_h=cdp.css_h, dpr=cdp.dpr, annotate=annotate,
-        crop=crop, zoom=zoom, enhance=enhance,
+        crop=crop, zoom=zoom, enhance=enhance, grid=grid,
     )
     cdp.shot_css_w, cdp.shot_css_h = shot_w, shot_h
     cdp.sent_img_w, cdp.sent_img_h = sent_w, sent_h
     cdp.img_crop_css, cdp.img_zoom, cdp.img_is_montage = None, 1.0, False
     cdp.img_enhance = enhance
+    cdp.img_grid = grid
     if crop is not None:
         box, eff = _raw_crop_box(crop, raw_w, raw_h, shot_w, shot_h)
         cdp.img_crop_css = eff
@@ -372,7 +386,10 @@ def render_observation_for_session(
 def crop_hud(cdp: Any) -> str:
     crop = getattr(cdp, "img_crop_css", None)
     enh = getattr(cdp, "img_enhance", None)
+    grd = getattr(cdp, "img_grid", None)
     suffix = f" enhance={enh}" if enh else ""
+    if grd:
+        suffix += f" grid={grd:g}"
     if not crop:
         return suffix
     x, y, w, h = crop

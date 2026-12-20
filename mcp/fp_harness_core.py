@@ -98,6 +98,7 @@ _rect_overlap_ratio = _som._rect_overlap_ratio
 render_out_of_band_som_png = _som.render_out_of_band_som_png
 parse_crop_zoom = _som.parse_crop_zoom
 parse_enhance = _som.parse_enhance
+parse_grid = _som.parse_grid
 
 # Main orchestrator
 HarnessLeaseMixin = _lease.HarnessLeaseMixin

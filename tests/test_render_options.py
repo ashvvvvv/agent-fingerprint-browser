@@ -306,3 +306,49 @@ def test_observe_survives_profile_meta_failure_and_upgrades_mode_for_enhance(mon
     # Profile fetch is best-effort with a short timeout and no retry.
     kwargs = core._http.request_json.await_args.kwargs
     assert kwargs["timeout"] == 4.0 and kwargs["retries"] == 0
+
+
+def test_parse_grid_validation():
+    assert som.parse_grid(None) is None and som.parse_grid(False) is None
+    assert som.parse_grid(True) == 25.0
+    assert som.parse_grid(40) == 40.0 and som.parse_grid("50") == 50.0
+    for bad in (5, 500, "abc", [], object()):
+        with pytest.raises(constants.HarnessError) as err:
+            som.parse_grid(bad)
+        assert err.value.error_code == "BAD_REQUEST"
+
+
+def test_render_grid_overlay_draws_css_lines_and_hud():
+    png = _colorful_png(200, 100)
+    cdp = SimpleNamespace(css_w=200, css_h=100, dpr=1.0, shot_css_w=200.0, shot_css_h=100.0,
+                          sent_img_w=200, sent_img_h=100, img_crop_css=None, img_zoom=1.0,
+                          img_is_montage=False, img_enhance=None, img_grid=None)
+    kw = dict(annotate=False, crop=(0.0, 0.0, 100.0, 50.0), zoom=2.0)
+    plain = Image.open(io.BytesIO(som.render_observation_for_session(cdp, png, 200, 100, [], **kw))).convert("RGB")
+    assert cdp.img_grid is None and "grid=" not in som.crop_hud(cdp)
+    gridded = Image.open(io.BytesIO(som.render_observation_for_session(cdp, png, 200, 100, [], grid=25.0, **kw))).convert("RGB")
+    assert gridded.size == plain.size == (200, 100)
+    assert cdp.img_grid == 25.0 and "crop_css=(0,0 100x50) zoom=2 grid=25" in som.crop_hud(cdp)
+    # CSS x=25 -> image px 50 (vertical line); CSS y=25 -> image px 50 (horizontal line).
+    assert gridded.getpixel((50, 40)) != plain.getpixel((50, 40))
+    assert gridded.getpixel((20, 50)) != plain.getpixel((20, 50))
+    # A cell interior away from lines/labels stays untouched.
+    assert gridded.getpixel((60, 80)) == plain.getpixel((60, 80))
+    # Omitting grid clears the marker on the next render.
+    som.render_observation_for_session(cdp, png, 200, 100, [], **kw)
+    assert cdp.img_grid is None and "grid=" not in som.crop_hud(cdp)
+
+
+def test_observe_grid_upgrades_mode_and_reaches_hud(monkeypatch):
+    page = _canvas_page(_colorful_png(), 400, 300)
+    monkeypatch.setattr(observation, "_extract_candidates_from_snapshot", lambda *a, **k: ([], {}, 5))
+    monkeypatch.setattr(observation, "cull_occluded_refs", AsyncMock(return_value=[]))
+    core = harness.BrowserHarnessCore()
+    core._gw = constants.GatewayEndpointConfig("https://x", "wss://x", "https://x", "wss://x", "")
+    core._http = SimpleNamespace(request_json=AsyncMock(side_effect=ConnectionError("meta down")))
+    lease = constants.LeaseRecord("env-01", "exclusive", "lease", "tester", 90, "", "", 0)
+    text, img, meta = asyncio.run(core._observe_unlocked(
+        "env-01", mode="compact", crop=(0.0, 0.0, 200.0, 150.0), zoom=2.0, grid=50.0, action_session=(page, lease),
+    ))
+    assert img is not None and "grid=50" in text and "[VIEWPORT:" in text
+    assert meta["image_crop"]["zoom"] == 2.0
